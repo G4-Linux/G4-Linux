@@ -131,7 +131,7 @@ typedef struct {
 	int n_ifs;
 	/* Power (g4-power's /run/g4linux/power and the PMU's battery) */
 	gboolean have_power, adapter, have_battery, charging;
-	double battery_pc, watts;   /* -1: not known */
+	double battery_pc, watts;   /* -1: not known (a battery that has nonsense for its capacity: g4battery.h) */
 	long minutes_left;          /* -1: not known */
 	char mode[16], adapter_mode[16], battery_mode[16], governor[24];
 	double cpu_mhz, cpu_min_mhz, cpu_max_mhz, gpu_core, gpu_mem;

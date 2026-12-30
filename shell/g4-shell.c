@@ -38,6 +38,8 @@
 #include "volume.h"
 #include "brightness.h"
 #include "g4tr.h"
+#include "g4battery.h"
+#include "geforce.h"
 #include <glib/gstdio.h>
 #include <glib-unix.h>
 #include <unistd.h>
@@ -2233,6 +2235,7 @@ static void gm_rest(void);
 static cairo_surface_t *bar_glass;
 static gboolean bar_dark;
 static double battery = -1, volume = -1;
+static gboolean battery_unknown;       /* there is one, but how full it is isn't known (g4battery.h) */
 static gboolean charging, muted;
 static int wifi = -1;         /* -1 no card, 0 not connected, 1-3 bars */
 #define WIFI_STRENGTH(cdbm) ((cdbm) > -6000 ? 3 : (cdbm) > -7200 ? 2 : 1)      /* (iwd counts in hundredths of a dBm) */
@@ -4561,7 +4564,7 @@ static double number_in(const char *dir, const char *file)
 static void read_battery(void)
 {
 	battery = -1;
-	charging = FALSE;
+	charging = battery_unknown = FALSE;
 	GDir *d = g_dir_open("/sys/class/power_supply", 0, NULL);
 	const char *n;
 	while (d && (n = g_dir_read_name(d))) {
@@ -4569,8 +4572,10 @@ static void read_battery(void)
 		double full = number_in(dir, "energy_full"), now = number_in(dir, "energy_avg"), pc = number_in(dir, "capacity");
 		if (now < 0)
 			now = number_in(dir, "energy_now");
-		if (full > 0 && now >= 0)
+		if (g4_battery_sys_full_known(n, full) && now >= 0)
 			battery = CLAMP(100 * now / full, 0, 100);
+		else if (full >= 0 && number_in(dir, "present") == 1)
+			battery_unknown = TRUE;
 		else if (pc >= 0)
 			battery = pc;
 		else
@@ -4881,10 +4886,10 @@ static void read_hardware(void)
 		if (!sound_waits)
 			read_sound();
 	}
-	gtk_widget_set_visible(battery_item, battery >= 0 && bar_battery);
+	gtk_widget_set_visible(battery_item, (battery >= 0 || battery_unknown) && bar_battery);
 	gtk_widget_set_visible(wifi_item, wifi >= 0);
 	gtk_widget_set_visible(sound_item, volume >= 0 || (sound_waits && g_file_test("/proc/asound/card0", G_FILE_TEST_EXISTS)));
-	gtk_widget_set_visible(battery_label, bar_percentage);
+	gtk_widget_set_visible(battery_label, bar_percentage && !battery_unknown);
 	if (battery >= 0 && bar_percentage) {
 		g_autofree char *t = g_strdup_printf("%.0f%%", battery);
 		gtk_label_set_text(GTK_LABEL(battery_label), t);
@@ -4925,6 +4930,17 @@ static gboolean draw_battery(GtkWidget *w, cairo_t *cr, gpointer u)
 	cairo_stroke(cr);
 	rounded(cr, 22.5, y + 4, 1.8, 4, .9);
 	cairo_fill(cr);
+	if (battery_unknown) {                  /* (a question mark in place of the charge) */
+		ink(w, cr, 1);
+		cairo_set_line_width(cr, 1.3);
+		cairo_new_sub_path(cr);
+		cairo_arc(cr, 11, y + 4.6, 1.9, -G_PI, G_PI * .4);
+		cairo_line_to(cr, 11, y + 7.6);
+		cairo_stroke(cr);
+		cairo_rectangle(cr, 10.3, y + 8.6, 1.4, 1.4);
+		cairo_fill(cr);
+		return TRUE;
+	}
 	if (battery <= 10 && !charging)
 		cairo_set_source_rgb(cr, .93, .22, .2);
 	else

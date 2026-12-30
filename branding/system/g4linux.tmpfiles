@@ -1,0 +1,9 @@
+# G4 Linux: files and folders that programs look for and nobody makes, made at each start and as this package is
+# installed or updated. Without them there was a line in the log each time.
+# Failed logins (pam_lastlog reads it at each login; lastb shows it)
+f /var/log/btmp 0600 root utmp -
+# Where polkitd looks for more rules: as polkit's own /etc/polkit-1/rules.d (its polkit-tmpfiles.conf)
+d /run/polkit-1 0755 root root -
+d /run/polkit-1/rules.d 0750 root polkitd -
+d /usr/local/share/polkit-1 0755 root root -
+d /usr/local/share/polkit-1/rules.d 0750 root polkitd -

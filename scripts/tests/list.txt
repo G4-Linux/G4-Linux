@@ -79,6 +79,7 @@ small-settings.sh              test   700  installer/g4-update,installer/g4-inde
 split-home-qemu.sh             hand   -    installer/g4-install       # a disc, an emulated Mac and three hours
 start-file-qemu.sh             hand   -    forge/start-file.sh        # a disc and an emulated Mac
 static-libraries.sh            quick  60   branding/system/g4-setup
+tmpfiles.sh                    quick  60   branding/system/g4linux.tmpfiles
 tls-settings-update.sh         test   300  branding/system/g4-setup,branding/system/gnutls.config
 update-e2e.sh                  hand   -    forge/release.sh           # the image and a release's packages; forge/release.sh runs it
 update-from-disc.sh            hand   -    forge/release.sh,installer/g4-update       # VERSION N: a release, a disc, and an hour
@@ -126,6 +127,7 @@ kernel-switch/kit-stops.sh     hand   -    kernel/patches/linux       # what ker
 kernel-switch/kit.sh           hand   -    kernel/patches/linux       # a real Mac
 kernel-switch/qemu.sh          hand   -    kernel/patches/linux       # what kernel-switch/build.sh made
 light-sensor.sh                test   300  branding/system/g4-setup
+pbbuttonsd-eject.sh            quick  60   overlay/app-laptop/pbbuttonsd
 live-boot-chain.sh             part   -    disk-boot.sh,grub-cd.sh,macos-disk.sh
 live-late-disc.sh              hand   -    live/initramfs             # an emulated Mac
 live-welcome.sh                hand   -    shell,branding/desktop/g4-session      # the preview (scripts/preview.sh)
@@ -268,6 +270,7 @@ shell-otherbus.sh              test   300  shell
 shell-still.sh                 test   300  shell
 shell-u27.sh                   look   -    shell
 sidebar-glass.sh               test   900  shell/g4-compositor.c,branding/desktop/theme
+battery-capacity.py            quick  60   shell,apps/activity,apps/settings/pane-energy.c
 sysinfo-processor.py           quick  60   shell/g4-sysinfo.c
 text-view.sh                   test   300  branding/desktop/theme
 theme-ready.sh                 hand   -    branding/desktop/theme     # TOOL=: the program that makes the theme ready
@@ -406,6 +409,7 @@ modern-apps.sh                 look   -    apps
 modern-productivity-screens.sh look   -    apps
 modern-productivity.sh         look   -    apps
 music-cd.sh                    test   300  apps/music
+music-eject.sh                 quick  60   apps/music
 music-info-reread.sh           test   300  apps/music
 music-large-text.sh            test   300  apps/music
 music-library.sh               test   300  apps/music

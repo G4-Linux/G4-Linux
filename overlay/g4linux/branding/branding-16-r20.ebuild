@@ -13,7 +13,7 @@
 # G4 Linux's look and settings: the artwork and wallpapers, the GTK theme,
 # the fetch, Window Maker's settings, and the system's defaults.
 EAPI=8
-inherit gnome2-utils
+inherit gnome2-utils tmpfiles
 
 DESCRIPTION="G4 Linux's artwork, desktop session and system settings"
 SRC_URI="g4-${P}.tar.gz"
@@ -147,6 +147,8 @@ src_install() {
 	# Modules for every start: the laptops' thermal and fan controller.
 	insinto /usr/lib/modules-load.d
 	newins system/modules-load.conf g4linux.conf
+	# What pam_lastlog and polkitd look for at each start and login: made at once and at each start.
+	newtmpfiles system/g4linux.tmpfiles g4linux.conf
 	insinto /etc/polkit-1/rules.d
 	# Before polkit's own 50-default.rules, whose admin rule (root) would answer first.
 	newins system/polkit.rules 40-g4linux.rules
@@ -183,6 +185,7 @@ src_install() {
 
 pkg_postinst() {
 	gnome2_schemas_update
+	tmpfiles_process g4linux.conf
 	elog "G4 Linux's settings for the parts of the system other packages own"
 	elog "(services, locale, login screen, Window Maker) are applied by"
 	elog "    /usr/libexec/g4linux/g4-setup --image"

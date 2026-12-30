@@ -28,6 +28,7 @@
 #include <limits.h>
 #include <math.h>
 #include "g4temp.h"
+#include "g4battery.h"
 #include <net/if.h>
 #include <netinet/in.h>
 #include <stdarg.h>
@@ -1182,6 +1183,7 @@ static GArray *read_sensors(void)
 
 typedef struct {
 	gboolean have, present, ac, charging;
+	gboolean unknown;                       /* how full it is (g4battery.h); max is 0 then */
 	long long charge, max, current, voltage, secs;
 } Battery;
 
@@ -1199,6 +1201,10 @@ static void read_battery(Battery *b)
 		b->charging = (fl & 2) != 0;
 		b->charge = kv_num(bt, "charge", ':', 0);
 		b->max = kv_num(bt, "max_charge", ':', 0);
+		if (!g4_battery_full_known(b->max)) {
+			b->unknown = b->present;
+			b->max = 0;
+		}
 		b->current = kv_num(bt, "current", ':', 0);
 		b->voltage = kv_num(bt, "voltage", ':', 0);
 		b->secs = kv_num(bt, "time rem.", ':', 0);
@@ -1218,6 +1224,10 @@ static void read_battery(Battery *b)
 			b->charging = !g_strcmp0(status, "Charging");
 			b->charge = read_num(read_num(0, "%s/energy_avg", dir), "%s/energy_now", dir) / 1000;
 			b->max = read_num(0, "%s/energy_full", dir) / 1000;
+			if (!g4_battery_sys_full_known(ps->pdata[i], b->max * 1000)) {
+				b->unknown = b->present;
+				b->max = 0;
+			}
 			b->current = -read_num(0, "%s/current_avg", dir) / 1000;
 			b->voltage = read_num(read_num(0, "%s/voltage_avg", dir), "%s/voltage_now", dir) / 1000;
 			b->secs = read_num(0, "%s/time_to_empty_avg", dir);
@@ -2603,7 +2613,10 @@ static gboolean battery_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	}
 	double tx = bx + bw + 34;
 	g_autofree char *p = batt.present ? g_strdup_printf("%.0f%%", pct * 100) : g_strdup("No battery");
-	text(w, cr, p, tx, by - 6, batt.present ? 40 : 24, 600, C_TEXT, 0, 0);
+	if (batt.unknown)
+		text(w, cr, "Capacity unknown", tx, by + 6, 24, 600, C_TEXT, 0, 0);
+	else
+		text(w, cr, p, tx, by - 6, batt.present ? 40 : 24, 600, C_TEXT, 0, 0);
 	const char *state = !batt.present ? "" : batt.charging ? "Charging" : batt.ac ? (pct > .95 ? "Charged" : "On power adapter, not charging")
 		: "On battery";
 	text(w, cr, state, tx, by + 44, 14, 500, C_TEXT, 0, 0);
@@ -2624,7 +2637,8 @@ static void power_refresh(void)
 	read_battery(&batt);
 	if (pw_gauge)
 		gtk_widget_queue_draw(pw_gauge);
-	g_autofree char *ch = batt.present && batt.max ? g_strdup_printf("%lld mAh of %lld mAh", batt.charge, batt.max) : NULL;
+	g_autofree char *ch = batt.present && batt.max ? g_strdup_printf("%lld mAh of %lld mAh", batt.charge, batt.max)
+		: batt.unknown ? g_strdup("Capacity unknown: the battery may be worn out") : NULL;
 	set_text(pw_charge, batt.present ? ch : "No battery");
 	set_text(pw_status, !batt.present ? NULL : batt.charging ? "Charging" : batt.ac ? "Not charging" : "Discharging");
 	g_autofree char *cu = batt.present ? g_strdup_printf("%lld mA", batt.current) : NULL;
@@ -2633,7 +2647,7 @@ static void power_refresh(void)
 	set_text(pw_voltage, vo);
 	g_autofree char *wa = batt.present ? g_strdup_printf("%.1f W", fabs((double)batt.current) * batt.voltage / 1e6) : NULL;
 	set_text(pw_watts, wa);
-	long long secs = batt.secs;
+	long long secs = batt.unknown && batt.charging ? 0 : batt.secs;   /* (until full: worked out from its capacity) */
 	if (!secs && batt.current < 0 && batt.charge > 0)
 		secs = batt.charge * 3600 / -batt.current;
 	else if (!secs && batt.charging && batt.current > 0 && batt.max > batt.charge)

@@ -12,6 +12,7 @@
 
 #include <string.h>
 #include "g4tr.h"
+#include "g4battery.h"
 
 static const char *modes[] = {"highest", "automatic", "reduced"};
 static const char *mode_names[] = {N_("Highest"), N_("Automatic"), N_("Reduced")};
@@ -76,7 +77,7 @@ static gboolean fill_status(gpointer u)
 {
 	(void)u;
 	double pc = -1;
-	gboolean charging = FALSE, ac = TRUE;
+	gboolean charging = FALSE, ac = TRUE, unknown = FALSE;
 	g_autofree char *dir = sys_path("/sys/class/power_supply");
 	g_autoptr(GDir) d = g_dir_open(dir, 0, NULL);
 	for (const char *n; d && (n = g_dir_read_name(d));) {
@@ -89,16 +90,23 @@ static gboolean fill_status(gpointer u)
 				ac = on[0] == '1';
 		} else if (g_str_has_prefix(type, "Battery") && pc < 0) {
 			g_autofree char *cf = g_build_filename(base, "capacity", NULL), *c = NULL;
-			g_autofree char *nf = g_build_filename(base, "energy_now", NULL), *ff = g_build_filename(base, "energy_full", NULL);
+			g_autofree char *nf = g_build_filename(base, "energy_now", NULL), *af = g_build_filename(base, "energy_avg", NULL), *ff = g_build_filename(base, "energy_full", NULL);
 			g_autofree char *now = NULL, *full = NULL, *sf = g_build_filename(base, "status", NULL), *st = NULL;
-			if (g_file_get_contents(nf, &now, NULL, NULL) && g_file_get_contents(ff, &full, NULL, NULL) && atof(full) > 0)
+			g_autofree char *prf = g_build_filename(base, "present", NULL), *there = NULL;
+			/* (the PMU's has energy_avg and no energy_now) */
+			if ((g_file_get_contents(af, &now, NULL, NULL) || g_file_get_contents(nf, &now, NULL, NULL)) &&
+			    g_file_get_contents(ff, &full, NULL, NULL) && g4_battery_sys_full_known(n, atof(full)))
 				pc = CLAMP(100 * atof(now) / atof(full), 0, 100);
+			else if (full && g_file_get_contents(prf, &there, NULL, NULL) && there[0] == '1')
+				unknown = TRUE;
 			else if (g_file_get_contents(cf, &c, NULL, NULL))
 				pc = atof(c);
 			charging = g_file_get_contents(sf, &st, NULL, NULL) && g_str_has_prefix(st, "Charging");
 		}
 	}
-	g_autofree char *s = pc < 0 ? g_strdup(_("Power source: Power Adapter"))
+	g_autofree char *s = pc < 0 && unknown ? g_strdup_printf(_("Power source: %s. Capacity unknown: the battery may be worn out"),
+								   ac ? _("Power Adapter") : _("Battery"))
+			     : pc < 0 ? g_strdup(_("Power source: Power Adapter"))
 			     : g_strdup_printf(_("Power source: %s. Battery %.0f%%%s"), ac ? _("Power Adapter") : _("Battery"), pc,
 					       charging ? _(", charging") : ac && pc > 98 ? _(", charged") : "");
 	gtk_label_set_text(GTK_LABEL(status), s);
