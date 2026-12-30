@@ -251,12 +251,13 @@ lock-words.sh                  test   300  apps/lock
 login-keys.sh                  test   300  shell
 login-pointer.sh               test   300  shell,apps/dm,branding/desktop
 login-small.sh                 test   300  apps/lock,apps/setup
+logout-key.sh                  test   300  shell/g4-shell.c,shell/shortcuts.h,apps/wm
 menu-changes.sh                test   300  apps/settings/appearance-module.c
 menu-slide.sh                  test   300  shell,apps/text
 mock-iwd.py                    part   -    wifi-not-woken.sh
 opened-again.sh                test   300  apps/settings,apps/wm
 own-procs.sh                   part   -    -
-own-screen.sh                  part   -    camera.sh,desktop-closed.sh,dock-cut-out.sh,film-screen.sh,launchpad-dock.sh,lock-words.sh,ready-dock.sh,ready-files.sh,ready-programs.sh,scan.sh,today-weather-network.sh
+own-screen.sh                  part   -    camera.sh,desktop-closed.sh,dock-cut-out.sh,film-screen.sh,launchpad-dock.sh,lock-words.sh,logout-key.sh,ready-dock.sh,ready-files.sh,ready-programs.sh,scan.sh,today-weather-network.sh
 polkit-agent-late.sh           test   300  apps/polkit
 polkit-agent.sh                quick  60   apps/polkit
 polkit-dialog.sh               test   300  apps/polkit
@@ -270,7 +271,7 @@ run.sh                         part   -    run-test.sh
 savers.sh                      test   600  apps/savers
 ready-dock.sh                  test   900  shell/ready.h,shell/g4-shell.c,shell/g4ready.h,apps/wm,apps/calculator/linger.h
 ready-files.sh                 test   600  apps/files,shell/ready.h,shell/g4-shell.c,apps/wm
-ready-lib.sh                   part   -    ready-dock.sh,ready-files.sh,ready-programs.sh
+ready-lib.sh                   part   -    logout-key.sh,ready-dock.sh,ready-files.sh,ready-programs.sh
 ready-programs.sh              test   600  apps/calculator,apps/text,apps/notes,apps/settings,apps/wm
 ready-same.py                  quick  60   shell/g4ready.h,apps/settings/g4ready.h,apps/calculator,apps/files,apps/text,apps/notes,apps/guide,apps/lathe,apps/settings/linger.h,apps/stickies,apps/wm/wm.h,shell/g4-compositor.c
 screen-sizes.sh                look   -    shell
