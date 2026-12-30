@@ -12,7 +12,8 @@ With 0123 nouveau no longer sets this Mac's chip up again (PowerMac4,2, NV11), b
   put back as it was.
 
 Tried on that iMac with the first half only, the output switched on by hand: the first head sent 1024x768, the panel
-stayed dark. The second half hasn't been tried on a Mac yet.
+stayed dark. With both halves the panel shows its picture from the start, the screen goes off and on again, and the
+kernel's log has no complaint from the chip.
 
 --- a/drivers/gpu/drm/nouveau/nouveau_connector.c
 +++ b/drivers/gpu/drm/nouveau/nouveau_connector.c
