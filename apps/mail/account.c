@@ -782,6 +782,51 @@ static void signin_ended(Account *a, GError *e)
 	}
 }
 
+/* A port of one's own doesn't say how its secure connection begins. Only from TLS to STARTTLS, never the other way
+ * about, and never without: STARTTLS that isn't offered is an error (imap.c, smtp.c). */
+static gboolean ask_starttls(Security sec, const GError *e) { return sec == SEC_TLS && e && e->code == MAIL_ERR_TLS; }
+
+/* The second try counts if it got as far as the certificate or the password; else the first one's error is told. */
+static gboolean second_counts(const GError *e) { return !e || e->code == MAIL_ERR_CERT || e->code == MAIL_ERR_AUTH; }
+
+Imap *account_try_imap(Account *a, const char *secret, gboolean bearer, GError **err)
+{
+	const char *user = a->imap_user && *a->imap_user ? a->imap_user : a->email;
+	GError *e = NULL, *e2 = NULL;
+	Imap *im = imap_connect(a->imap_host, a->imap_port, a->imap_sec == SEC_TLS, user, secret, bearer, &e);
+	if (!im && ask_starttls(a->imap_sec, e)) {
+		im = imap_connect(a->imap_host, a->imap_port, FALSE, user, secret, bearer, &e2);
+		if (second_counts(e2)) {
+			a->imap_sec = SEC_STARTTLS;
+			g_clear_error(&e);
+			e = g_steal_pointer(&e2);
+		}
+		g_clear_error(&e2);
+	}
+	if (e)
+		g_propagate_error(err, e);
+	return im;
+}
+
+gboolean account_try_smtp(Account *a, const char *secret, gboolean bearer, GError **err)
+{
+	const char *user = a->smtp_user && *a->smtp_user ? a->smtp_user : a->email;
+	GError *e = NULL, *e2 = NULL;
+	gboolean ok = smtp_check(a->smtp_host, a->smtp_port, a->smtp_sec == SEC_TLS, user, secret, bearer, &e);
+	if (!ok && ask_starttls(a->smtp_sec, e)) {
+		ok = smtp_check(a->smtp_host, a->smtp_port, FALSE, user, secret, bearer, &e2);
+		if (second_counts(e2)) {
+			a->smtp_sec = SEC_STARTTLS;
+			g_clear_error(&e);
+			e = g_steal_pointer(&e2);
+		}
+		g_clear_error(&e2);
+	}
+	if (e)
+		g_propagate_error(err, e);
+	return ok;
+}
+
 Imap *account_imap_connect(Account *a, GError **err)
 {
 	const char *user = a->imap_user && *a->imap_user ? a->imap_user : a->email;

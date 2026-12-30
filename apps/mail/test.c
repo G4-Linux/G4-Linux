@@ -2485,6 +2485,18 @@ int main(int argc, char **argv)
 		r = t_oauth_off();
 	} else if (!strcmp(what, "apppw")) {
 		r = t_apppw(argc > 2 ? argv[2] : "localhost");
+	} else if (!strcmp(what, "own-ports") && argc >= 5) {
+		/* own-ports HOST IMAP-PORT SMTP-PORT: an account set up with TLS chosen, on ports of one's own */
+		Account *a = fake_account("own", "other", "ann@example.org", argv[2], atoi(argv[3]), atoi(argv[4]));
+		const char *pw = g_getenv("G4_MAIL_TEST_PASSWORD");
+		GError *e = NULL;
+		Imap *im = account_try_imap(a, pw, FALSE, &e);
+		printf("imap %s %s %d %s\n", im ? "ok" : "no", a->imap_sec == SEC_TLS ? "tls" : "starttls", e ? e->code : -1, e ? e->message : "");
+		imap_close(im);
+		g_clear_error(&e);
+		gboolean ok = account_try_smtp(a, pw, FALSE, &e);
+		printf("smtp %s %s %d %s\n", ok ? "ok" : "no", a->smtp_sec == SEC_TLS ? "tls" : "starttls", e ? e->code : -1, e ? e->message : "");
+		g_clear_error(&e);
 	} else if (!strcmp(what, "autoconfig") && argc >= 3) {
 		r = t_autoconfig(argv[2]);
 	} else {

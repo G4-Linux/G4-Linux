@@ -349,6 +349,10 @@ gboolean autoconfig_find(Account *a, GString *log, GError **err);
  * an access token, refreshed and tried once more if the server refuses one Mail had
  * kept. Blocking: from a thread. */
 Imap *account_imap_connect(Account *a, GError **err);
+/* While an account is set up: as its settings say; but where TLS from the start doesn't come about, the same port is
+ * asked for STARTTLS, and *_sec of A says so if that's what it speaks. */
+Imap *account_try_imap(Account *a, const char *secret, gboolean bearer, GError **err);
+gboolean account_try_smtp(Account *a, const char *secret, gboolean bearer, GError **err);
 gboolean account_smtp(Account *a, GPtrArray *rcpts, GBytes *msg, SmtpHanding handing, gpointer u, GError **err);   /* msg NULL: only log in */
 
 /* Passwords (and sign-in tokens): the login keychain, else the Secret Service, else a
