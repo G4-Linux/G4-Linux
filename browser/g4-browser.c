@@ -32,7 +32,9 @@ static void page_found(int pid);
 #include <unistd.h>
 
 #define APP_ID "org.g4linux.Browser"
+#ifndef DEFAULT_START
 #define DEFAULT_START "file:///usr/share/g4-browser/start.html"
+#endif
 #define SEARCH "https://html.duckduckgo.com/html/?q="
 #ifndef FILTERS
 #define FILTERS "/usr/share/g4-browser/filters"   /* the blocker's lists, compiled */
@@ -1504,6 +1506,7 @@ static void on_jit(GtkCheckMenuItem *item, Browser *b)
 }
 
 #define JIT_WORDS "Fast JavaScript engine (JIT)"
+#include "startpage.h"
 #include "settings.h"
 
 static void on_settings(GtkMenuItem *i, Browser *b) { (void)i; open_settings(b); }
@@ -2197,8 +2200,11 @@ static void setup(GApplication *app, gpointer data)
 static void activate(GtkApplication *app, gpointer data)
 {
 	(void)data;
+	g_autofree char *home = gtk_application_get_windows(app) ? NULL : home_page();   /* (the first window of a start) */
 	Browser *b = new_window(app);
-	new_tab(b, NULL, NULL, TRUE);
+	WebKitWebView *v = new_tab(b, home, NULL, TRUE);
+	if (home)      /* (the page has the keyboard, as with an address on the command line) */
+		gtk_widget_grab_focus(GTK_WIDGET(v));
 }
 
 static void open_uris(GApplication *app, GFile **files, int n, const char *hint, gpointer data)
