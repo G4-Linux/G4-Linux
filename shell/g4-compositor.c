@@ -504,7 +504,9 @@ static double pace_guess(int kind, double share)
 	double most = 0, next = 0;
 	for (int i = 0; i < n; i++) {
 		double s = paces[kind][from].took[i].s * times;
-		if (from == size) s *= fmax(1, share / fmax(paces[kind][from].took[i].share, 0.01));
+		/* (By the area, down to a sixteenth of the screen: a smaller picture takes no less, and
+		 * by the last of a window shrunk into the Dock its first would take twelve times too long.) */
+		if (from == size) s *= fmax(1, share / fmax(paces[kind][from].took[i].share, 0.0625));
 		if (s > most) { next = most; most = s; }
 		else if (s > next) next = s;
 	}
