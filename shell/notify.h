@@ -70,6 +70,7 @@ static GHashTable *notes;               /* id -> Note: those still open */
 static GList *note_shown;               /* the banners, top first */
 static GQueue note_past = G_QUEUE_INIT; /* today's, newest first */
 static guint note_next_id = 1, note_anim;
+static gboolean note_moving;            /* note_step is in the middle of a movement */
 static gboolean note_unread, note_hidden;
 static GtkWidget *note_area, *note_pop, *note_list;
 static gint64 note_burst_start;
@@ -331,9 +332,51 @@ static void note_emit(const char *signal, GVariant *args)
 		g_variant_unref(g_variant_ref_sink(args));
 }
 
+/* Whether the compositor draws a window where it's said to go (g4-compositor: _G4_MOVE_TO = 1
+ * on the window that holds _NET_WM_CM_S0). A move said costs X one property; a real one, every
+ * window's clip worked out again. */
+static gboolean note_moves_said(void)
+{
+	g_autofree char *name = g_strdup_printf("_NET_WM_CM_S%d", DefaultScreen(dpy));
+	Window cm = XGetSelectionOwner(dpy, atom(name));
+	Atom type = None;
+	int format = 0;
+	unsigned long n = 0, left = 0;
+	unsigned char *v = NULL;
+	gboolean yes = FALSE;
+	if (!cm)
+		return FALSE;
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	if (XGetWindowProperty(dpy, cm, atom("_G4_MOVE_TO"), 0, 1, False, XA_CARDINAL, &type, &format, &n, &left, &v) == Success && v)
+		yes = format == 32 && n == 1 && *(long *)v == 1;
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+	if (v)
+		XFree(v);
+	return yes;
+}
+
+/* A banner at its next place (on the main display): said, and really moved once it's in its place (not one sliding
+ * out: it goes as it's off the screen). */
+static void note_put(Note *n, gboolean last, gboolean said)
+{
+	GdkWindow *g = gtk_widget_get_window(n->banner);
+	if (said && g) {
+		long to[2] = {MX + n->x, MY + n->y};
+		XChangeProperty(dpy, GDK_WINDOW_XID(g), atom("_G4_MOVE_TO"), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)to, 2);
+	}
+	if (!said || (last && !n->leaving))
+		gtk_window_move(GTK_WINDOW(n->banner), MX + n->x, MY + n->y);
+	if (said && last && g && !n->leaving)
+		XDeleteProperty(dpy, GDK_WINDOW_XID(g), atom("_G4_MOVE_TO"));
+}
+
 static gboolean note_step(gpointer u)
 {
 	(void)u;
+	static gboolean said;
+	if (!note_moving)
+		said = note_moves_said();       /* (asked once for each movement) */
+	note_moving = TRUE;
 	gboolean moving = FALSE;
 	for (GList *l = note_shown; l; l = l->next) {
 		Note *n = l->data;
@@ -343,7 +386,7 @@ static gboolean note_step(gpointer u)
 			int sx = motion_reduced() ? dx : dx * 2 / 5, sy = motion_reduced() ? dy : dy * 2 / 5;
 			n->x += sx ? sx : dx;
 			n->y += sy ? sy : dy;
-			gtk_window_move(GTK_WINDOW(n->banner), MX + n->x, MY + n->y);   /* (on the main display) */
+			note_put(n, n->x == n->tx && n->y == n->ty, said);
 			moving = TRUE;
 		}
 	}
@@ -358,8 +401,10 @@ static gboolean note_step(gpointer u)
 			gtk_widget_destroy(b);
 		}
 	}
-	if (!moving)
+	if (!moving) {
 		note_anim = 0;
+		note_moving = FALSE;
+	}
 	return moving ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
 }
 
