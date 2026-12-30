@@ -18,7 +18,7 @@ RESTRICT="fetch mirror test"
 # libsoup is WebKit's own (the public suffix list; Reader's fetches); libxml2 is WebKit's
 # too, and Calendar's and Contacts' (Reader parses pages with it).
 DEPEND="
-	>=net-libs/webkit-gtk-2.52.6-r420:4.1
+	>=net-libs/webkit-gtk-2.52.6-r446:4.1
 	net-libs/libsoup:3.0
 	dev-libs/libxml2
 	x11-libs/gtk+:3
