@@ -96,6 +96,17 @@ static const char *charset_alias(const char *cs)
 	return cs;
 }
 
+/* S without its NUL bytes, in place: its new length. */
+static gsize drop_nuls(char *s, gsize n)
+{
+	gsize o = 0;
+	for (gsize i = 0; i < n; i++)
+		if (s[i])
+			s[o++] = s[i];
+	s[o] = 0;
+	return o;
+}
+
 /* The bytes as UTF-8, however they're labelled: a label we can't use, or bytes that
  * aren't what the label says, fall back to UTF-8 if they're valid UTF-8, and then to
  * Windows-1252, which has a character for nearly every byte. Always valid UTF-8. */
@@ -113,7 +124,15 @@ char *charset_to_utf8(const char *bytes, gssize len, const char *charset)
 	if (star)
 		*star = 0;
 	const char *use = *cs ? charset_alias(cs) : "";
-	char *out = NULL;
+	char *out = NULL, *clean = NULL;
+	/* a NUL that got into a text (a broken program's, or disk's) isn't its end. In UTF-16 and UTF-32 they belong there */
+	if (len && memchr(bytes, 0, len) && g_ascii_strncasecmp(use, "utf-16", 6) && g_ascii_strncasecmp(use, "utf16", 5) &&
+	    g_ascii_strncasecmp(use, "utf-32", 6) && g_ascii_strncasecmp(use, "ucs", 3) && g_ascii_strncasecmp(use, "iso-10646", 9)) {
+		clean = g_malloc(len + 1);
+		memcpy(clean, bytes, len);
+		len = drop_nuls(clean, len);
+		bytes = clean;
+	}
 	/* UTF-16 and UTF-32 with no byte-order mark are big-endian (RFC 2781), whatever
 	 * this processor is; iconv would otherwise guess differently on x86 and PowerPC. */
 	const unsigned char *u = (const unsigned char *)bytes;
@@ -143,6 +162,8 @@ char *charset_to_utf8(const char *bytes, gssize len, const char *charset)
 			g_clear_pointer(&out, g_free);
 			g_error_free(e);
 		}
+		if (out)
+			got = drop_nuls(out, got);
 		if (out && !g_utf8_validate(out, got, NULL))
 			g_clear_pointer(&out, g_free);
 	}
@@ -154,6 +175,7 @@ char *charset_to_utf8(const char *bytes, gssize len, const char *charset)
 		out = g_convert_with_fallback(bytes, len, "UTF-8", "ISO-8859-1", "?", NULL, NULL, NULL);
 	if (!out)
 		out = g_utf8_make_valid(bytes, len);
+	g_free(clean);
 	g_free(cs);
 	return out;
 }
