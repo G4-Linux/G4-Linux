@@ -432,6 +432,10 @@ Tools: overlay/.shchk/jsperf (not published).
 0303         ours: with 0292 and 0293 a page still made three or four steps now and then after an arrow or deleting key had been let
              go: the key's end came while the window took in a picture, and lay unread when the waiting repeats went off. The window
              looks for it first now, on X11. Needs 0292 and 0293. No switch. scripts/tests/browser-held-keys.py (ONLY=moment)
+0304         ours: when an arrow, page or deleting key is let go, the page's process hears of it at once, past the main thread's work,
+             and leaves out the repeats that it hasn't come to, which mostly cost one more picture. A key pressed and a key let go
+             still get to the page's scripts, once and in their order. Needs 0292 and 0293. No switch.
+             scripts/tests/browser-held-keys.py (ONLY=moment, ONLY=turns)
 
 Styles, tested
 --------------

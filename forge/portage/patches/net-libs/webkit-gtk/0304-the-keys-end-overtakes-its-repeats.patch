@@ -1,0 +1,255 @@
+The key's end overtakes its repeats (G4 Linux).
+A page gets a key's end after all the repeats before it, and it's told of it only when it has answered each of those. One that was busy
+when the key was let go, with a picture or with a script, still made all the steps that had been sent to it, and showed them in one more
+picture. On a 1 GHz G4, with a long page at 0.2 s a picture, that was so for 49 of 60 arrow keys let go.
+
+Now the repeats of arrow, page and deleting keys that go to a page (0292, 0293) are numbered, and when the key is let go, or another one
+is pressed, the window tells the page's process up to which number they are over. That comes in on the queue that wheel events have, not
+on the main thread, so it's known while that's busy. The repeats up to there which the page hasn't come to are answered as if it had
+dealt with them, and its scripts never see them.
+
+A key pressed and a key let go have no number: they can't be left out, and get to the page once and in their order, as before. A
+number, not a time or a mark: a repeat of the next press has a higher one, whenever the message arrives, and there's nothing to put
+back. It goes to each process of the page, since the focus may have moved to a frame in another one. The page's process sends nothing
+new, so the window's checks of its answers are as they were.
+
+And repeats that go together only go to the process that has the key event before them. With frames of other sites in processes of their
+own (WebKit's site isolation, off by default) two could have answered in the other order, and the window ends a page that answers a key
+let go as one pressed. Needs 0292 and 0293. No switch.
+Test: scripts/tests/browser-held-keys.py (ONLY=moment, ONLY=turns)
+
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
+@@ -4573,18 +4573,19 @@
+     return internals().keyEventQueue.first();
+ }
+ 
+-void WebPageProxy::sendKeyEvent(const NativeWebKeyboardEvent& event)
++void WebPageProxy::sendKeyEvent(const NativeWebKeyboardEvent& event, uint64_t keyRepeat)
+ {
+     RefPtr targetFrame = m_focusedFrame ? m_focusedFrame : m_mainFrame;
+     auto targetFrameID = targetFrame->frameID();
+     Ref targetProcess = targetFrame->process();
++    internals().keyEventProcess = targetProcess->coreProcessIdentifier();
+     targetProcess->startResponsivenessTimer(event.type() == WebEventType::KeyDown ? WebProcessProxy::UseLazyStop::Yes : WebProcessProxy::UseLazyStop::No);
+     targetProcess->recordUserGestureAuthorizationToken(targetFrameID, webPageIDInMainFrameProcess(), event.authorizationToken());
+     if (event.isActivationTriggeringEvent()) {
+         internals().lastActivationTimestamp = MonotonicTime::now();
+         targetFrame->notifyActivated(internals().lastActivationTimestamp);
+     }
+-    sendToProcessContainingFrame(targetFrameID, Messages::WebPage::KeyEvent(targetFrameID, event));
++    sendToProcessContainingFrame(targetFrameID, Messages::WebPage::KeyEvent(targetFrameID, event, keyRepeat));
+ }
+ 
+ bool WebPageProxy::handleKeyboardEvent(const NativeWebKeyboardEvent& event)
+@@ -4623,6 +4624,15 @@
+     return key == VK_BACK || key == VK_DELETE || key == VK_PRIOR || key == VK_NEXT || (key >= VK_LEFT && key <= VK_DOWN);
+ }
+ 
++// The repeats that go to a page are numbered, so that it can be told up to which one they are over. Any other key event has a 0 and
++// can't be left out: a key pressed, and a key let go, always get to the page, once and in their order.
++static uint64_t lastKeyRepeat;
++
++static uint64_t nextKeyRepeat(const NativeWebKeyboardEvent& event)
++{
++    return isRepeatOfKeyThatMovesOrDeletes(event) ? ++lastKeyRepeat : 0;
++}
++
+ void WebPageProxy::enqueueKeyEvent(const NativeWebKeyboardEvent& event)
+ {
+     auto& queue = internals().keyEventQueue;
+@@ -4635,6 +4645,7 @@
+     } else {
+         while (internals().hasUnsentKeyEvent() && isRepeatOfKeyThatMovesOrDeletes(queue.last()))
+             queue.removeLast();
++        internals().sendKeyRepeatsAreOver();
+     }
+ 
+     queue.append(event);
+@@ -4653,7 +4664,7 @@
+ 
+     LOG(KeyHandling, " UI process: sent keyEvent from sendNextKeyEvent");
+     sentKeyEventCount = 1;
+-    page->sendKeyEvent(keyEventQueue.first());
++    page->sendKeyEvent(keyEventQueue.first(), nextKeyRepeat(keyEventQueue.first()));
+ }
+ 
+ // A picture of the page has arrived, and the page draws the next one when it hears that. What it gets now comes before that.
+@@ -4672,6 +4683,12 @@
+         keyRepeatsAnswerTime = { };
+     }
+ 
++    // The focus may have gone to a frame in another process, and answers from two of them could come in any order.
++    Ref page = protectedPage();
++    RefPtr targetFrame = page->m_focusedFrame ? page->m_focusedFrame : page->m_mainFrame;
++    if (!targetFrame || targetFrame->process().coreProcessIdentifier() != keyEventProcess)
++        return;
++
+     size_t index = 0;
+ #if PLATFORM(GTK) && !USE(GTK4) && PLATFORM(X11)
+     bool hasLookedForRelease = false;
+@@ -4689,8 +4706,26 @@
+ #endif
+         ++sentKeyEventCount;
+         keyRepeatsSentTime = now;
+-        protectedPage()->sendKeyEvent(event);
++        page->sendKeyEvent(event, nextKeyRepeat(event));
+     }
++}
++
++// The key has been let go, or another one is pressed. The page may have some repeats yet that it hasn't come to, as it draws or its
++// scripts are at work, and what tells it of the key waits behind them. This overtakes them, and it leaves out those it still has.
++void WebPageProxy::Internals::sendKeyRepeatsAreOver()
++{
++    size_t index = 0;
++    if (!keyEventQueue.containsIf([&](auto& event) { return index++ < sentKeyEventCount && isRepeatOfKeyThatMovesOrDeletes(event); }))
++        return;
++
++    // Those that are left out are answered at once, which says nothing of what one takes the page.
++    keyRepeatsSentTime = { };
++    keyRepeatsAnswerTime = { };
++
++    // To each of its processes: the focus may have gone to a frame in another one since they were sent.
++    protectedPage()->forEachWebContentProcess([](auto& process, auto) {
++        process.send(Messages::EventDispatcher::KeyRepeatsAreOver(lastKeyRepeat), 0);
++    });
+ }
+ 
+ void WebPageProxy::Internals::didAnswerKeyEvent()
+--- a/Source/WebKit/UIProcess/WebPageProxy.h
++++ b/Source/WebKit/UIProcess/WebPageProxy.h
+@@ -1426,7 +1426,7 @@
+     void wheelEventHandlingCompleted(bool wasHandled);
+ 
+     bool isProcessingKeyboardEvents() const;
+-    void sendKeyEvent(const NativeWebKeyboardEvent&);
++    void sendKeyEvent(const NativeWebKeyboardEvent&, uint64_t keyRepeat);
+     bool handleKeyboardEvent(const NativeWebKeyboardEvent&);
+ #if PLATFORM(WIN)
+     void dispatchPendingCharEvents(const NativeWebKeyboardEvent&);
+--- a/Source/WebKit/UIProcess/WebPageProxyInternals.h
++++ b/Source/WebKit/UIProcess/WebPageProxyInternals.h
+@@ -49,6 +49,7 @@
+ #include "WindowKind.h"
+ #include <WebCore/FrameLoaderTypes.h>
+ #include <WebCore/PrivateClickMeasurement.h>
++#include <WebCore/ProcessIdentifier.h>
+ #include <WebCore/RegistrableDomain.h>
+ #include <WebCore/ResourceRequest.h>
+ #include <WebCore/SecurityOriginData.h>
+@@ -273,6 +274,7 @@
+     HiddenPageThrottlingAutoIncreasesCounter::Token hiddenPageDOMTimerThrottlingAutoIncreasesCount;
+     Deque<NativeWebKeyboardEvent> keyEventQueue;
+     size_t sentKeyEventCount { 0 }; // So many of them, from the first on, are on their way.
++    std::optional<WebCore::ProcessIdentifier> keyEventProcess; // To this one.
+     size_t keyRepeatsAtOnce { 2 };
+     MonotonicTime keyRepeatsSentTime;
+     MonotonicTime keyRepeatsAnswerTime;
+@@ -457,6 +459,7 @@
+     void sendNextKeyEvent();
+     void sendWaitingKeyRepeats();
+     void didAnswerKeyEvent();
++    void sendKeyRepeatsAreOver();
+     bool hasUnsentKeyEvent() const { return keyEventQueue.size() > sentKeyEventCount; }
+     bool hasUnsentMouseButtonEvent() const;
+     bool hasHeldMouseEvent() const { return heldInputEvents.containsIf([](auto& event) { return std::holds_alternative<NativeWebMouseEvent>(event); }); }
+--- a/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
++++ b/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
+@@ -371,6 +371,19 @@
+ }
+ #endif
+ 
++// Comes in on our own queue, so that it's known while the main thread is still at the repeats before it.
++void EventDispatcher::keyRepeatsAreOver(uint64_t lastKeyRepeat)
++{
++    Locker locker { m_lastKeyRepeatLock };
++    m_lastKeyRepeat = lastKeyRepeat;
++}
++
++bool EventDispatcher::isKeyRepeatOver(uint64_t keyRepeat)
++{
++    Locker locker { m_lastKeyRepeatLock };
++    return keyRepeat <= m_lastKeyRepeat;
++}
++
+ void EventDispatcher::pageScreenDidChange(PageIdentifier pageID, PlatformDisplayID displayID, std::optional<unsigned> nominalFramesPerSecond)
+ {
+ #if ENABLE(MOMENTUM_EVENT_DISPATCHER)
+--- a/Source/WebKit/WebProcess/WebPage/EventDispatcher.h
++++ b/Source/WebKit/WebProcess/WebPage/EventDispatcher.h
+@@ -112,6 +112,8 @@
+     void takeQueuedTouchEventsForPage(const WebPage&, UniqueRef<TouchEventQueue>&);
+ #endif
+ 
++    bool isKeyRepeatOver(uint64_t keyRepeat);
++
+     void initializeConnection(IPC::Connection&);
+ 
+     void notifyScrollingTreesDisplayDidRefresh(WebCore::PlatformDisplayID);
+@@ -166,6 +168,7 @@
+ #endif
+ #endif
+ 
++    void keyRepeatsAreOver(uint64_t lastKeyRepeat);
+     void pageScreenDidChange(WebCore::PageIdentifier, WebCore::PlatformDisplayID, std::optional<unsigned> nominalFramesPerSecond);
+ 
+     const CheckedRef<WebProcess> m_process;
+@@ -176,6 +179,8 @@
+     HashMap<WebCore::PageIdentifier, Ref<WebCore::ThreadedScrollingTree>> m_scrollingTrees WTF_GUARDED_BY_LOCK(m_scrollingTreesLock);
+ #endif
+     std::unique_ptr<WebCore::WheelEventDeltaFilter> m_recentWheelEventDeltaFilter;
++    Lock m_lastKeyRepeatLock;
++    uint64_t m_lastKeyRepeat WTF_GUARDED_BY_LOCK(m_lastKeyRepeatLock) { 0 };
+ #if ENABLE(IOS_TOUCH_EVENTS)
+     Lock m_touchEventsLock;
+     HashMap<WebCore::PageIdentifier, UniqueRef<TouchEventQueue>> m_touchEvents WTF_GUARDED_BY_LOCK(m_touchEventsLock);
+--- a/Source/WebKit/WebProcess/WebPage/EventDispatcher.messages.in
++++ b/Source/WebKit/WebProcess/WebPage/EventDispatcher.messages.in
+@@ -39,5 +39,6 @@
+ #if ENABLE(MOMENTUM_EVENT_DISPATCHER)
+     SetScrollingAccelerationCurve(WebCore::PageIdentifier pageID, std::optional<WebKit::ScrollingAccelerationCurve> curve)
+ #endif
++    KeyRepeatsAreOver(uint64_t lastKeyRepeat)
+     PageScreenDidChange(WebCore::PageIdentifier pageID, uint32_t displayID, std::optional<unsigned> nominalFramesPerSecond)
+ }
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+@@ -3818,8 +3818,15 @@
+ }
+ #endif
+ 
+-void WebPage::keyEvent(FrameIdentifier frameID, const WebKeyboardEvent& keyboardEvent)
++void WebPage::keyEvent(FrameIdentifier frameID, const WebKeyboardEvent& keyboardEvent, uint64_t keyRepeat)
+ {
++    // The key was let go while the page was busy: see WebPageProxy::Internals::sendKeyRepeatsAreOver(). As if the page had handled it,
++    // so that nothing else takes it for its own.
++    if (keyRepeat && WebProcess::singleton().eventDispatcher().isKeyRepeatOver(keyRepeat)) {
++        send(Messages::WebPageProxy::DidReceiveEventIPC(keyboardEvent.type(), true, std::nullopt));
++        return;
++    }
++
+     SetForScope userIsInteractingChange { m_userIsInteracting, true };
+ 
+     m_internals->userActivity.impulse();
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.h
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
+@@ -2281,7 +2281,7 @@
+     void setNeedsFontAttributes(bool);
+ 
+     void mouseEvent(WebCore::FrameIdentifier, const WebMouseEvent&, std::optional<Vector<SandboxExtensionHandle>>&& sandboxExtensions);
+-    void keyEvent(WebCore::FrameIdentifier, const WebKeyboardEvent&);
++    void keyEvent(WebCore::FrameIdentifier, const WebKeyboardEvent&, uint64_t keyRepeat);
+ 
+     void setLastKnownMousePosition(WebCore::FrameIdentifier, const WebCore::DoublePoint&, const WebCore::DoublePoint&, std::optional<WebCore::LastKnownMousePositionSource>&& = std::nullopt);
+ 
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
+@@ -57,7 +57,7 @@
+     ViewWillEndLiveResize()
+ 
+     ExecuteEditCommandWithCallback(String name, String argument) -> ()
+-    KeyEvent(WebCore::FrameIdentifier frameID, WebKit::WebKeyboardEvent event)
++    KeyEvent(WebCore::FrameIdentifier frameID, WebKit::WebKeyboardEvent event, uint64_t keyRepeat)
+     MouseEvent(WebCore::FrameIdentifier frameID, WebKit::WebMouseEvent event, std::optional<Vector<WebKit::SandboxExtensionHandle>> sandboxExtensions)
+     SetLastKnownMousePosition(WebCore::FrameIdentifier frameID, WebCore::DoublePoint eventPoint, WebCore::DoublePoint globalPoint, enum:uint8_t std::optional<WebCore::LastKnownMousePositionSource> source);
+ 
