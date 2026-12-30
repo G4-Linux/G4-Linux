@@ -1,10 +1,17 @@
 nouveau: the light of the iMac G4 of 2002 (PowerMac4,2)
 
-Its panel hangs on a TMDS output, so nouveau made no brightness control for it, though its light is driven by 0x0010f0
-as the PowerBooks' is. And it isn't in the list of chips whose light goes off with the picture: after ten minutes
-without use the picture went, the light stayed, and the panel showed black and purple.
+Its panel hangs on a TMDS output, so nouveau made no brightness control for it, though the light's strength is in
+0x0010f0 as on the PowerBooks. And it isn't in the list of chips whose light goes off with the picture: after ten
+minutes without use the picture went, the light stayed, and the panel showed black and purple.
 
-Measured on such an iMac: 0x0010f0 is 85340535 with the light full; with 0258 as its strength the screen is darker.
+On the chips in that list two things are done: bit 31 of 0x0010f0 is cleared, and the pin in 0x60081c. Tried by hand
+on such an iMac, its owner watching:
+  strength 0258 instead of 0534 in 0x0010f0        darker
+  strength 0                                       black
+  bit 31 cleared                                   the light stays on
+  the pin cleared, 0x0010f0 as it was              black
+  the pin and bit 31 cleared                       the light stays on
+So here it's the pin alone.
 
 --- a/drivers/gpu/drm/nouveau/dispnv04/dfp.c	2026-12-31 00:44:26.314844652 +1300
 +++ b/drivers/gpu/drm/nouveau/dispnv04/dfp.c	2026-12-31 00:44:26.367528753 +1300
@@ -13,10 +20,10 @@ Measured on such an iMac: 0x0010f0 is 85340535 with the light full; with 0258 as
  		}
  	}
 +
-+	/* The iMac G4 of 2002: its panel stays lit without a picture */
++	/* The iMac G4 of 2002: the pin alone. With the bit cleared as well
++	 * its light stays on. */
 +	if (of_machine_is_compatible("PowerMac4,2"))
-+		nvif_mask(device, NV_PBUS_DEBUG_DUALHEAD_CTL, 1 << 31,
-+			  mode == DRM_MODE_DPMS_ON ? 1 << 31 : 0);
++		nvif_mask(device, NV_PCRTC_GPIO_EXT, 3, mode == DRM_MODE_DPMS_ON);
  #endif
  }
  
