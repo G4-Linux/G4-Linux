@@ -69,6 +69,7 @@ elog einfo ewarn einfon ebegin eend debug-print debug-print-function
 # somebody, with what stands for them at the end.
 STEPS = {
     "545caddfa73d5a93": ("depmod", "grub"),     # the kernels', after installing: the modules' list, the disk's name in GRUB's settings, GRUB's menu
+    "a3cd7738d9c3334e": ("depmod", "grub"),     # ... which fails if the menu can't be made (g4-update-image keeps the older kernels then)
     "f69a5f5707a22fbc": (),                     # dm: only says how to use it
     "bec8e7325746e30b": (),                     # gtk+ 3, before installing: takes along the Mac's list of input methods, which is made again anyway
     "ce4ee73d2beafe75": (),                     # ... after it: that list (hooks_for sees it by the path), and words about Evince
