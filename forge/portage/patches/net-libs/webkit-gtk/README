@@ -408,6 +408,9 @@ Tools: overlay/.shchk/jsperf (not published).
              after 5 seconds without use. No switch. scripts/tests/browser-blurred-picture.py.
 0296         ours: a film's picture that's drawn into a canvas has its memory as long as it's there. Before, it was given back
              too early, and a page could end when a film changed its size. No switch. scripts/tests/browser-film-changes-size.py.
+0297         from WebKit's main (4b6b2cdc9092, 50462876c161 and 74c21985bc90, September and December 2026): when something inside a
+             blur or a shadow changed, or its picture came late, the rim around it wasn't painted again, and a glow ended in a hard
+             edge. No switch. scripts/tests/browser-blur-rim.py.
 
 Styles, tested
 --------------
