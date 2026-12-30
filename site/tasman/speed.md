@@ -40,17 +40,17 @@ A line begins at the first version that was measured. Few things were measured i
 
 ### Browser
 
-Pages are saved copies that this Mac sends to itself, so the Internet's own pace isn't in it. "Until its contents are on the screen" is what you'd see yourself. The first contents and "loaded" are what the engine counts, and a page can be read long before it has loaded.
+Pages are saved copies that this Mac sends to itself, so the Internet's own pace isn't in it. Not every copy is whole: the newspaper's front page is without its own scripts, its font and its biggest picture. The encyclopedia page in 27's first graphs has lost its styles too and most of its pictures, so it's plain text; the long article has its styles. "Until its contents are on the screen" is what you'd see yourself. The first contents and "loaded" are what the engine counts, and a page can be read long before it has loaded.
 
 Since update 10, a page is drawn while the rest of it is still arriving. A newspaper's front page, which update 9 had made slower to appear, is on the screen in about half the time.
 
-With update 12, a news page shows its first text and pictures after 4.6 seconds instead of 5.5, and has loaded after 5.6 instead of 6.6. These are other pages than those above, so they have graphs of their own.
+With update 12, a news page shows its first text and pictures after 4.6 seconds instead of 5.5, and has loaded after 5.6 instead of 6.6. It's the newspaper's front page again, but measured in another way, so it has graphs of its own.
 
 This got slower with update 10. A long article without its scripts counts as loaded after 4.2 seconds instead of 2.8, though it's on the screen 0.8 seconds sooner, and a short page after 0.53 instead of 0.44, though it's on the screen as soon as before. A page with a film shows its contents after 1 second instead of 1.9, but its last part after 3.5 instead of 3.4. And since update 6 a script that one site has used no longer starts quickly on another: that could tell the second site where you'd been.
 
 ### Scrolling in the Browser
 
-Each graph is one page and one size of step, 32 dots for a small one and 128 for a big one. 27 made a big step down the encyclopedia page slower, and update 1 mended that. Since update 10, a step no longer lays out the page again. That helps a page of many parts most: a step down a newspaper's front page takes 0.1 seconds instead of 0.27. An encyclopedia article with its scripts gains a tenth, and the plain encyclopedia page next to nothing.
+Each graph is one page and one size of step, 32 dots for a small one and 128 for a big one. The encyclopedia page is a copy without its styles: plain text from top to bottom. 27 made a big step down it slower, and update 1 mended that. Since update 10, a step no longer lays out the page again. That helps a page of many parts most: a step down a newspaper's front page takes 0.1 seconds instead of 0.27. An encyclopedia article with its scripts gains a tenth, and the encyclopedia page without its styles next to nothing.
 
 ### Typing in the Browser
 

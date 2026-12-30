@@ -142,7 +142,7 @@ export const IDEAS = [
   { id: "long-articles", state: "done", title: "Long articles that load sooner",
     detail: "A long Wikipedia article takes 8.9 seconds instead of 14.3, on a 1 GHz PowerBook. In G4 Linux 27, update 9." },
   { id: "news-pages", state: "done", title: "Pages that leave the processor alone when nothing moves",
-    detail: "A news page left open took 94 % of the processor; now it's 0.2 %. In G4 Linux 27, update 9." },
+    detail: "A saved news page with 46 placeholders that move out of sight took 94 % of the processor; now it's 0.2 %. In G4 Linux 27, update 9." },
   { id: "benchmark-results", state: "done", title: "Benchmark can send its result, if you like",
     detail: "It asks after each test and shows what would go out. No name, no serial number. In G4 Linux 27, update 9." },
   { id: "trackpad-2005", state: "done", title: "The trackpad of the PowerBooks and iBooks of 2005",
