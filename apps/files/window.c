@@ -1018,12 +1018,14 @@ static void set_views_model(Win *w)
 
 static void on_loaded(Loader *l, gpointer p);
 static void on_changed(Loader *l, gpointer p);
+static Frame *ready;     /* a window nobody has asked for yet (win_ready_make) */
 
 static void start_load(Win *w)
 {
 	GtkTreeStore *store = store_new(w->sort, w->order, w->group);
 	Loader *l = loader_new(w->location, store, NULL, w->show_hidden, on_loaded, on_changed, w);
 	g_object_unref(store);
+	loader_unseen(l, ready && w->frame == ready);
 	if (w->nav_cancel)
 		g_cancellable_cancel(w->nav_cancel);
 	/* Until it is read, the old folder stays in view; the status line says Loading. */
@@ -4108,8 +4110,6 @@ static void close_tab(Win *w)
 		frame_tabs_changed(f->active);
 }
 
-static Frame *ready;     /* a window nobody has asked for yet (win_ready_make) */
-
 static void on_frame_destroy(GtkWidget *wid, Frame *f)
 {
 	(void)wid;
@@ -4821,6 +4821,8 @@ static Win *ready_take(GFile *location, ViewMode mode)
 		return NULL;
 	GtkWidget *window = ready->window;
 	ready = NULL;
+	loader_unseen(w->loader, FALSE);
+	loader_unseen(g_object_get_data(G_OBJECT(w->page), "pending-loader"), FALSE);
 	query_free(w);                          /* (the disk has filled or emptied since) */
 	gdk_property_delete(gtk_widget_get_window(window), READY_MARK);
 	gtk_window_present(GTK_WINDOW(window));

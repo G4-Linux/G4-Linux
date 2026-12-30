@@ -11,7 +11,7 @@ Say which Mac you have, what you did, and what happened. About This Mac, in the 
 
 **Help Improve G4 Linux** is in Launchpad. Choose Check and Send a Report from its File menu.
 
-It asks you to try a few things, such as the sound and the keys. Then it sends us this Mac's hardware, its disks' size and settings, its drivers and its error messages. From a Mac with NVIDIA graphics it also sends a table from the Mac's firmware that says which screens the chip can have. It leaves out your name, files, passwords and network names.
+It asks you to try a few things, such as the sound and the keys. Then it sends us this Mac's hardware, its disks' size and settings, its drivers and its error messages. From a Mac with NVIDIA graphics it also sends a table from the Mac's firmware that says which screens the chip can have. When a page in the Browser stopped by itself, it says when, and where in the Browser's engine that was, but never which page. It leaves out your name, files, passwords and network names.
 
 ## Let us look at it with you {#session}
 

@@ -149,9 +149,14 @@ def md_html(text, skip_sections=(), skip_paras=()):
 
 def store_tested(text):
     """The App Store's catalogue without the apps marked "untested = true"
-    (known not to work yet, or without a package on the server)."""
+    (known not to work yet, or without a package on the server). [Store] names their
+    packages (withheld=), so that the App Store's search doesn't offer them either."""
     parts = re.split(r"(?m)^(?=\[)", text)
-    keep = [p for p in parts if not re.search(r"(?m)^untested\s*=\s*true\s*$", p)]
+    hidden = [p for p in parts if re.search(r"(?m)^untested\s*=\s*true\s*$", p)]
+    keep = [p for p in parts if p not in hidden]
+    names = [m[1] for p in hidden for m in [re.search(r"(?m)^package\s*=\s*(\S+)", p)] if m]
+    if names:
+        keep = [re.sub(r"\A\[Store\]\n", lambda m: "[Store]\nwithheld=%s\n" % ";".join(names), p) for p in keep]
     return "".join(keep)
 
 

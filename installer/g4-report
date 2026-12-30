@@ -24,14 +24,15 @@
 # It leaves out what is the owner's: the names of the computer and of its accounts,
 # network (IP) and hardware (MAC) addresses, serial numbers, disks' IDs, Wi-Fi network
 # names and passwords, home folders, browsing. Not read at all where it can be; and tidy()
-# goes over the whole report after, for what a driver or a log says besides.
+# goes over the whole report after, for what a driver or a log says besides. (Of the Browser it has when
+# a page's process ended by itself and where in the engine that was, never which page it was.)
 set -u
 send=""; web=""; answers=""; facts_only=""
 case "${1:-}" in
 	--send) send="${2:?--send needs a URL}" ;;
 	--web) web=yes; answers="${2:-}" ;;
 	--facts) facts_only=yes ;;
-	-h|--help) sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-h|--help) sed -n '3,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	"") ;;
 	*) echo "g4-report: unknown option $1 (try --help)" >&2; exit 2 ;;
 esac
@@ -427,6 +428,13 @@ if [ -n "$facts_only" ]; then model_facts; exit 0; fi
 		[ -f "$s" ] && [ ! -L "$s" ] || continue
 		echo '$ when the menu bar and the Dock stopped'
 		grep -E '^[0-9: -]+ stopped with [0-9]+ after [0-9]+ s$' "$s" | tail -n 20
+	done
+	# (the Browser's note of each time a page's process ended by itself, browser/pageends.h: when, how, and where in the engine
+	# it was. It has no address, no title and nothing of a page; and only lines that look like its own are taken from it.)
+	for s in /home/*/.local/share/g4-browser/page-ends.txt; do
+		[ -f "$s" ] && [ ! -L "$s" ] || continue
+		echo '$ pages in the Browser that ended by themselves: when, how, and where in the engine (never which page)'
+		head -c 65536 "$s" | grep -a -E "^(== [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} a page's process ended by itself|(engine|window|kernel|page|signal|exit|after|nip|lr|ctr|wanted|r1): [A-Za-z0-9 .,:+_()?'-]{1,120}|#[0-9]{1,2} [A-Za-z0-9 .+_()'-]{1,80})$"
 	done
 	echo '$ the groups for hardware (how many accounts are in each)'
 	awk -F: '/^(wheel|audio|video|cdrom|plugdev|usb|input):/ { print $1 ": " split($4, who, ",") }' /etc/group

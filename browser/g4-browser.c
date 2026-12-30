@@ -215,6 +215,7 @@ static void silent_look(Browser *b);
 static void silent_over(WebKitWebView *v);
 #include "giveway.h"
 #include "noanswer.h"
+#include "pageends.h"
 
 /* ---- What the person typed: an address, or a search ---- */
 
@@ -1244,7 +1245,9 @@ static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, 
 	if (why == WEBKIT_WEB_PROCESS_TERMINATED_BY_API && rest_of(v)->asleep)
 		return;
 	/* (standstill.h ends the largest page when it's needed, or the kernel does, and WebKit calls that a crash) */
-	gboolean memory = standstill_ended() | g4_pages_out_of_memory() || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
+	gboolean ours = standstill_ended(), kernels = g4_pages_out_of_memory(), memory = ours || kernels || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
+	if (why != WEBKIT_WEB_PROCESS_TERMINATED_BY_API)
+		ends_note(v, why, ours, kernels);
 	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory)
 		kept_crashed(g_getenv("WEBKIT_SCRIPT_CACHE_DIR"), rest_of(v)->begun, g_get_monotonic_time() / G_USEC_PER_SEC);
 	const char *now = webkit_web_view_get_uri(v), *wanted = g_object_get_data(G_OBJECT(v), "wanted");
@@ -1366,6 +1369,11 @@ static gboolean on_decide_policy(WebKitWebView *v, WebKitPolicyDecision *dec,
 			webkit_policy_decision_ignore(dec);
 			return TRUE;
 		}
+	}
+	if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE && webkit_response_policy_decision_is_main_frame_main_resource(WEBKIT_RESPONSE_POLICY_DECISION(dec)) &&
+	    check_wants_own_name(b, v, webkit_response_policy_decision_get_response(WEBKIT_RESPONSE_POLICY_DECISION(dec)))) {
+		webkit_policy_decision_ignore(dec);
+		return TRUE;
 	}
 	if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE && webkit_response_policy_decision_is_main_frame_main_resource(WEBKIT_RESPONSE_POLICY_DECISION(dec)) &&
 	    webkit_uri_response_get_status_code(webkit_response_policy_decision_get_response(WEBKIT_RESPONSE_POLICY_DECISION(dec))) >= 400 && light_missing(v)) {

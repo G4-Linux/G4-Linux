@@ -359,6 +359,8 @@ if unsigned or listed != len(files):
 print(f"   all {len(files)} packages are signed and in the index")
 PY
 sudo python3 "$ROOT/forge/release-index.py" write "$stage" "$OUT/packages" "$TAG" "$BASE" ${PREV:+"$PREV" "$OUT/previous-Packages"}
+# (as root: a few files of the disc and of the build root are only for it to read)
+sudo python3 "$ROOT/forge/release-index.py" programs "$OUT/packages/Packages" "$IMG" "$BR" || exit 1
 sudo rm -rf "$stage"; sudo chown -R "$(id -u):$(id -g)" "$OUT"
 n=$(ls "$OUT/packages" | wc -l)
 [ "$n" -le 1000 ] || { echo "$n files: more than one GitHub release can hold (1000)" >&2; exit 1; }

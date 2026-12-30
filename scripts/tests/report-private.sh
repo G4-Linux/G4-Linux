@@ -57,6 +57,21 @@ cat > "$T/log/g4-install.log" <<'X'
 2026-12-20 10:21:01 chroot: useradd janecitizen, /home/janecitizen made, Citizen
 X
 printf 'root:x:0:0:root:/root:/bin/sh\njanecitizen:x:1000:1000:Jane Citizen:/home/janecitizen:/bin/bash\n' > "$T/passwd"
+mkdir -p "$T/home/janecitizen/.local/share/g4-browser" "$T/home/other/.local/share/g4-browser"; ln -s "$T/roots" "$T/home/other/.local/share/g4-browser/page-ends.txt"
+cat > "$T/home/janecitizen/.local/share/g4-browser/page-ends.txt" <<'X'
+== 2026-12-31 18:48:36 a page's process ended by itself
+engine: webkit-gtk-2.52.6-r446, compiler on
+window: WebKit says crashed
+kernel: ended by signal 6
+signal: 6 ABRT, code -6, thread typefind:sink
+nip: libc.so.6+afc2c
+#1 libwebkit2gtk-4.1.so.0.19.9+1a2b3c4
+#2 (the kernel's own code)
+page: no last word, so it came from outside (somebody, the kernel, or WebKit over a message it couldn't read)
+page: https://made-up.example/diary
+nip: libc.so.6+1 /home/janecitizen/diary
+My diary, a page that isn't one of its lines
+X
 printf 'wheel:x:10:root,janecitizen\naudio:x:18:janecitizen\nvideo:x:27:\n' > "$T/group"
 printf 'sound=heard it\nother=The fan is loud\n' > "$T/answers"; echo secret > "$T/roots"
 python3 - "$T/got" "$T/port" <<'PY' & server=$!
@@ -72,7 +87,7 @@ for _ in $(seq 100); do [ -s "$T/port" ] && break; sleep 0.1; done
 # report WORDS...: g4-report on the made-up Mac, as root there. ENV: more of its environment.
 report() {
   unshare -rm sh -c "mount -t tmpfs t /mnt && mkdir /mnt/etc /mnt/u /mnt/w /mnt/us /mnt/uu /mnt/uw &&
-    mount -t overlay o -o lowerdir=/etc,upperdir=/mnt/u,workdir=/mnt/w /etc && mount --bind $T/log /var/log && mount --bind $T/tmp /tmp &&
+    mount -t overlay o -o lowerdir=/etc,upperdir=/mnt/u,workdir=/mnt/w /etc && mount --bind $T/log /var/log && mount --bind $T/tmp /tmp && mount --bind $T/home /home &&
     mkdir -p /mnt/us/share/g4linux && mount -t overlay o -o lowerdir=/mnt/us:/usr,upperdir=/mnt/uu,workdir=/mnt/uw /usr && : > /usr/share/g4linux/models.txt &&
     cat $T/passwd > /mnt/p && mount --bind /mnt/p /etc/passwd && cat $T/group > /mnt/g && mount --bind /mnt/g /etc/group &&
     exec env PATH=$T/bin:\$PATH G4_HELP_BASE=http://127.0.0.1:$(cat "$T/port") ${ENV:-A=1} bash $S/installer/g4-report \"\$@\"" sh "$@"
@@ -93,6 +108,7 @@ a USB serial number|5B8207A1C3
 a FireWire number|000d93fffeabcdef
 a disk's ID|3f9b2a10
 the name of someone's iPod|kiri
+what isn't the Browser's own in its note of pages that ended|made-up|diary|secret
 X
 while IFS='|' read -r what pattern; do check "still there: $what" 'grep -q -E "$pattern" $T/report'; done <<'X'
 the Wi-Fi chip|Broadcom 4306 WLAN found \(core revision 5\)
@@ -105,6 +121,10 @@ NVIDIA's driver in the last start that had it|nouveau 0000:00:10\.0: drm: No DCB
 ...and what the kernel was started with, without the disk's ID|command line: root=/dev/sda3 ro g4linux\.root=\(a disk's ID\) quiet
 the installation's choices|layout erase user \(left out\) host \(left out\) keyboard nz-mac
 the groups|^audio: 1$
+when a page in the Browser ended by itself|^== 2026-12-31 18:48:36 a page's process ended by itself$
+...how|^signal: 6 ABRT, code -6, thread typefind:sink$
+...and where in the engine|^#1 libwebkit2gtk-4\.1\.so\.0\.19\.9\+1a2b3c4$
+...with all of its longest line|WebKit over a message it couldn't read\)$
 X
 check "NVIDIA's driver: only its last start, and only its lines" '[ "$(grep -A8 "^===== NVIDIA.s driver" $T/report | grep -c " kernel: ")" = 5 ] && ! grep -q "the start two before" $T/report'
 check "the report is for who asked for it alone, under a name no one can guess" '[ "$(stat -c %a $T/tmp/g4-report-*.txt)" = 600 ] && ls $T/tmp | grep -qE "^g4-report-[0-9]+-[0-9]+-[A-Za-z0-9]{6}\.txt$" && [ "$(ls $T/tmp | wc -l)" = 1 ]'

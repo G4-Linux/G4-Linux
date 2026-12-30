@@ -138,12 +138,14 @@ written.
 | ⌘ W, ⌘ M, ⌘ H | Close the window, minimise it, hide the program |
 | ⌃ ⌘ F | Fill the screen with the window |
 | ⌥ ⌘ and an arrow | Fill the left or right half, or the whole screen, or put it back |
-| ⌃ ←, ⌃ → | The desktop on the left or right |
+| ⌃ ⌘ ←, ⌃ ⌘ → | The desktop on the left or right |
 | ⌃ ↑, ⌃ ↓, F11 | Every window, the program's windows, and the desktop (with Smooth effects) |
 | ⇧ ⌘ 3, ⇧ ⌘ 4 | A picture of the whole screen, or of part of it |
 | ⇧ ⌘ 5 | Choose what to take a picture of, or record the screen |
 | ⌃ ⌘ D | Look up the selected word |
 | ⌃ ⌥ M, ⌃ ⌥ D | Use the menu bar, or the Dock, from the keyboard |
+| ⌘ and an arrow, ⌥ ←, ⌥ → | In a text: to the end of the line or of the text, or word by word (⇧ selects) |
+| ⌘ Delete, ⌥ Delete | In a text: delete to the start of the line, or the word before |
 | ⌥ ⌘ Esc | Force a program to quit |
 | ⌃ ⌘ Q | Lock the screen |
 
@@ -392,6 +394,8 @@ yours help:
   Mac's hardware, disks, drivers and error messages. Your files, passwords and network names aren't in
   it, and neither are your name, your addresses on the network or your devices' serial numbers.
   With two processors it also says how often each driver was called, and on which of them.
+  When a page in the Browser stopped by itself, it says when, and where in the Browser's engine that
+  was, but never which page.
 - **A help session**: the G4 Linux team works on your Mac over the internet
   while you watch. The window shows whether they're connected, what they found
   and fixed, and every command they ran; a lifebuoy in the menu bar shows while

@@ -22,6 +22,7 @@ for n in calculator:Calculator:Calculator text:Text:Text notes:Notes:Notes setti
 	# A second waiting start: ends at once, and shows nothing.
 	G4_WAITING=1 timeout 20 "$T/bin/g4-$1" > /dev/null 2>&1; ok "another that would wait ends by itself" $? 0
 	sleep .5; ok "and brings nothing forward" "$(count listed "$2") $(count waits "$2")" "0 1"
+	sleep 2; n=$(own_wakes $P 10); ok "it sleeps: woken at most once a second ($n times in 10 s)" "$([ "$n" -le 10 ] && echo yes)" yes
 	# Wanted.
 	ask "$id"; until_ 10 is_listed "$2"
 	ok "asked for: there, the same window" "$(listed "$2")" "$w"

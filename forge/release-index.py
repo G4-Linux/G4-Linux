@@ -16,6 +16,13 @@ from URI + "/" + PATH.
       Move STAGE's packages (indexed in STAGE/Packages) into OUT as flat files under
       TAG, and write OUT/Packages: these, and in an update the ones set aside, from the
       previous index (whose PATHs, before 2026.12.1, named no release).
+
+  release-index.py programs INDEX DISC-ROOT BUILD-ROOT
+      For the App Store's search, which goes beyond its shelves: say in INDEX what each package
+      is, from the system it's installed in, that very build of it. DESC: its description, as
+      Portage has it in an index. PROGRAMS: what it brings to start, its entries in Applications
+      (NAME.desktop), then its commands. Only programs have that: not a library or a part of one
+      for another program, nor what's on the disc (each Mac has it). (Portage passes over it.)
 """
 import os
 import re
@@ -81,11 +88,77 @@ def write(stage, out, tag, base, previous_tag="", previous_index=""):
     return entries, moved
 
 
+# What other programs are made of: Gentoo's categories of libraries and modules, and what's called lib-something. (One of these
+# with an entry in Applications is a program all the same.)
+PARTS = re.compile(r"[^/]*-libs/|dev-(cpp|java|libs|lua|perl|python|qt|ruby)/|(app-alternatives|app-eselect|virtual|acct-user|acct-group)/|[^/]+/lib")
+# A command that tells a compiler where a library is starts nothing.
+FOR_COMPILERS = re.compile(r".*-config(-[0-9.]+)?(\.pl)?$|(powerpc|powerpc64)-.*-linux-")
+
+
+def programs_of(root, cpv):
+    """What the package installed in a system brings to start: its entries in Applications, and its commands."""
+    entries, commands = [], []
+    with open(os.path.join(root, "var/db/pkg", cpv, "CONTENTS"), errors="replace") as f:
+        for line in f:
+            m = re.match(r"(?:obj|sym) (/usr/share/applications/([^/]+\.desktop)|(?:/usr)?/(?:bin|games)/([^/ ]+))(?: |$)", line)
+            if not m:
+                continue
+            if m[3]:
+                if not FOR_COMPILERS.match(m[3]) and m[3] not in commands:
+                    commands.append(m[3])
+                continue
+            try:
+                text = open(os.path.join(root, m[1].lstrip("/")), errors="replace").read()
+            except OSError:
+                continue
+            main = text.split("[Desktop Entry]", 1)[-1].split("\n[", 1)[0]
+            # (one that shows on another desktop alone doesn't show here)
+            if not re.search(r"(?mi)^((NoDisplay|Hidden)\s*=\s*true|OnlyShowIn\s*=)", main) and " " not in m[2]:
+                entries.append(m[2])
+    return entries, commands
+
+
+def programs(index, disc, build):
+    header, entries = blocks_of(open(index).read())
+    known = said = 0
+    for i, block in enumerate(entries):
+        f = fields(block)
+        for root in (disc, build):
+            folder = os.path.join(root, "var/db/pkg", f["CPV"])
+            try:
+                same_build = open(os.path.join(folder, "BUILD_TIME")).read().strip() == f.get("BUILD_TIME")
+            except OSError:
+                same_build = False
+            if same_build:
+                break
+        else:
+            continue                # (what an earlier index said of it stays)
+        known += 1
+        lines = [line for line in block.splitlines() if not line.startswith(("DESC: ", "PROGRAMS: "))]
+        with open(os.path.join(folder, "DESCRIPTION"), errors="replace") as d:
+            about = " ".join(d.read().split())
+        if about:
+            lines.append(f"DESC: {about}")
+        if root == build:
+            menu, commands = programs_of(root, f["CPV"])
+            if menu or commands and not PARTS.match(f["CPV"]):
+                lines.append("PROGRAMS: " + " ".join(menu + commands))
+                said += 1
+        entries[i] = "\n".join(lines)
+    with open(index + ".new", "w") as out:
+        out.write("\n\n".join([header] + entries) + "\n")
+    os.replace(index + ".new", index)
+    print(f"   {said} programs beyond the disc's, for the App Store's search; {len(entries) - known} of {len(entries)} packages aren't installed here to look at")
+    return known, said
+
+
 if __name__ == "__main__":
     if len(sys.argv) >= 4 and sys.argv[1] == "same":
         kept, _ = same(sys.argv[2], sys.argv[3])
         sys.exit(0 if kept else "nothing has changed since the last release")
     elif len(sys.argv) in (6, 8) and sys.argv[1] == "write":
         write(*sys.argv[2:])
+    elif len(sys.argv) == 5 and sys.argv[1] == "programs":
+        programs(*sys.argv[2:])
     else:
         sys.exit(__doc__)
