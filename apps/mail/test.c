@@ -155,6 +155,12 @@ static void t_encodings(void)
 	s = charset_to_utf8("\0h\0\0\0i", 6, "utf-16");
 	SAME(s, "hi");
 	g_free(s);
+	s = charset_to_utf8("\xfe\xff\0h\0i", 6, "unicode");      /* (the C library's other names for it: the NULs belong there too) */
+	SAME(s, "hi");
+	g_free(s);
+	s = charset_to_utf8("\0h\0i", 4, "unicodebig");
+	SAME(s, "hi");
+	g_free(s);
 	s = charset_to_utf8("\x00h\x00i", 4, "utf-16");    /* no mark: big-endian, as RFC 2781 says */
 	SAME(s, "hi");
 	g_free(s);
