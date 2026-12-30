@@ -821,6 +821,21 @@ static gboolean own_tool(Window w)
 	return w && w == tool_xid;
 }
 
+/* Nothing of it is seen, or nothing of it takes the pointer: a Dock that's hidden, the
+ * compositor's own window. */
+static gboolean shaped_to_nothing(Window w)
+{
+	for (int kind = ShapeBounding; kind <= ShapeInput; kind += ShapeInput - ShapeBounding) {
+		int n = 1, order;
+		XRectangle *rs = XShapeGetRectangles(dpy, w, kind, &n, &order);
+		if (rs)
+			XFree(rs);
+		if (!n)
+			return TRUE;
+	}
+	return FALSE;
+}
+
 static GArray *windows_now(void)
 {
 	GArray *out = g_array_new(FALSE, FALSE, sizeof(PickWin));
@@ -835,7 +850,7 @@ static GArray *windows_now(void)
 				continue;
 			if (a.width < 6 || a.height < 6 || (a.width >= SW && a.height >= SH))
 				continue;
-			if (has_atom(kids[i], "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP") || own_tool(kids[i]))
+			if (has_atom(kids[i], "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP") || own_tool(kids[i]) || shaped_to_nothing(kids[i]))
 				continue;
 			/* (As the main display has it: the picking window covers that.) */
 			PickWin p = {kids[i], {a.x - MX, a.y - MY, a.width + 2 * a.border_width, a.height + 2 * a.border_width}, NULL};
