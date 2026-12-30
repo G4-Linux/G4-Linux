@@ -551,6 +551,7 @@ browser-smoke.sh               look   -    browser
 browser-standstill.py          test   900  browser
 browser-start-page.py          test   600  browser
 browser-putaway.sh             hand   -    browser/putaway.h,branding/system/zram-init.conf      # VMLINUX [MB [MB-OF-THE-PAGE]]: our kernel, in an emulated G4
+browser-streams.py             hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its round with events says BAD, and rightly
 browser-tabs-sleep.py          test   1800 browser
 browser_test.py                part   -    browser-checks.py,browser-drive.py
 webkit-be.sh                   test   900  browser,forge/portage/patches
