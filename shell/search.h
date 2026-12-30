@@ -659,6 +659,7 @@ static const struct { const char *id, *name, *icon; double r, g, b; const char *
 	{"users", N_("Users & Login"), "avatar-default-symbolic", .36, .52, .96, N_("account picture name password automatic login")},
 	{"update", N_("Software Update"), "software-update-available-symbolic", .50, .51, .56, N_("version release update upgrade about")},
 	{"wifi", "Wi-Fi", "network-wireless-symbolic", .08, .48, .96, N_("network internet wireless airport join")},
+	{"network", N_("Network"), "network-wired-symbolic", .30, .42, .62, N_("ethernet cable ip address fixed static dhcp subnet mask router gateway dns")},
 	{"bluetooth", "Bluetooth", "bluetooth-active-symbolic", .10, .45, .93,
 	 N_("wireless headphones headset speaker mouse keyboard trackpad pair devices")},
 	{"sound", N_("Sound"), "audio-volume-high-symbolic", .96, .26, .36, N_("volume mute speakers headphones output alert beep")},

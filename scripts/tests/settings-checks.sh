@@ -6,7 +6,7 @@
 #   bin/forge run scripts/tests/settings-checks.sh [SECTION...]
 # It runs in a system of its own (isolate.sh): it installs polkit rules, restarts polkit and ends
 # programs by name, none of which may reach the VM the other builders use.
-# Sections: general desktop effects keyboard energy lock users password datetime wifi access search
+# Sections: general desktop effects keyboard energy lock users password datetime wifi network access search
 # (all of them when none is named). Screenshots: out/settings/check-*.png.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -359,6 +359,29 @@ wifi() {
 	[ "$(root_prop _G4_OPEN)" = wifi ] && pass "Wi-Fi Settings…: _G4_OPEN wifi" || fail "_G4_OPEN: $(root_prop _G4_OPEN)"
 }
 
+network() {
+	echo "== Network (an address by hand; whether it works is network-address.py's)"
+	local d=$R/etc/dhcpcd.conf before i; before=$(cat $d)
+	start network
+	shot network-automatic
+	choose "Gets its address" "By Hand"
+	[ "$(ui state "push button" Apply 2> /dev/null; ui tree | grep -c "Subnet mask")" != 0 ] && pass "By Hand shows the address, mask, router and DNS" || fail "no fields"
+	i=0
+	for v in 192.168.1.20 255.255.255.0 192.168.7.1 "192.168.1.1, 1.1.1.1"; do
+		i=$((i + 1)); set -- "IP address" "Subnet mask" Router "DNS servers"; ui focus text "${!i}"; key ctrl+a; type "$v"
+	done
+	button Apply 1; shot network-wrong
+	[ "$(cat $d)" = "$before" ] && pass "a router in another network: nothing written" || fail "written: $(cat $d)"
+	button OK 1
+	ui focus text Router; key ctrl+a; type 192.168.1.1; button Apply
+	within 10 grep -q '^static domain_name_servers=192.168.1.1 1.1.1.1$' $d; sleep 1; shot network-by-hand
+	[ "$(sed -n '/^interface eth0$/,/^static dom/p' $d | xargs)" = "interface eth0 static ip_address=192.168.1.20/24 static routers=192.168.1.1 static domain_name_servers=192.168.1.1 1.1.1.1" ] &&
+		pass "put right, then Apply: in dhcpcd.conf" || fail "dhcpcd.conf: $(cat $d)"
+	start network; ui tree | grep -q "By Hand | Gets its address" && pass "By Hand still, after starting anew" || fail "not By Hand after starting anew"; shot network-again
+	choose "Gets its address" "Automatically (DHCP)"; button Apply; within 10 sh -c "! grep -q eth0 $d"
+	[ "$(cat $d)" = "$before" ] && pass "automatically again: dhcpcd.conf as it was" || fail "dhcpcd.conf: $(cat $d)"
+}
+
 access() {
 	echo "== Accessibility (each control's line in ~/.config/g4linux/access, and what the real g4-settingsd makes of it)"
 	local a=$C/access d c
@@ -425,7 +448,7 @@ search() {
 	[ "$(title)" = "Date & Time" ] && pass "search 'time zone': Date & Time" || fail "search: $(title)"
 }
 
-for s in ${@:-general desktop effects keyboard energy lock users password datetime wifi access search}; do "$s"; done
+for s in ${@:-general desktop effects keyboard energy lock users password datetime wifi network access search}; do "$s"; done
 $S stop > /dev/null
 echo "== $ok passed, $bad failed"
 [ $bad = 0 ]

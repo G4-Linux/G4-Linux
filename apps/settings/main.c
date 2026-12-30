@@ -41,6 +41,8 @@ static Pane panes[] = {
 	 N_("version release update upgrade about"), TRUE, update_build, update_shown, NULL, NULL, NULL},
 	{"wifi", "Wi-Fi", "network-wireless-symbolic", .08, .48, .96, N_("network internet wireless airport join"), TRUE,
 	 wifi_build, wifi_shown, NULL, wifi_activated, NULL},
+	{"network", N_("Network"), "network-wired-symbolic", .30, .42, .62, N_("ethernet cable ip address fixed static dhcp subnet mask router gateway dns"), TRUE,
+	 network_build, network_shown, NULL, NULL, NULL},
 	{"bluetooth", "Bluetooth", "bluetooth-active-symbolic", .10, .45, .93,
 	 N_("wireless headphones headset speaker mouse keyboard trackpad pair devices"), TRUE, bluetooth_build, bluetooth_shown,
 	 bluetooth_hidden, NULL, NULL},
@@ -192,6 +194,10 @@ static const struct {
 		   "password."), "software-update", "updates"},
 	{"wifi", N_("Wi-Fi Settings\xe2\x80\xa6 opens the menu bar's Wi-Fi window: Wi-Fi on or off, the networks this Mac has joined, "
 		 "and joining a hidden network.\n\nThe passwords of the networks it has joined show in Passwords."), "wi-fi", "network#wifi"},
+	{"network", N_("How this Mac gets its address on a network, for its network socket and for each Wi-Fi network it has joined.\n\n"
+		    "Automatically: from the router (DHCP), which is right nearly everywhere. By Hand: an address that stays the same, "
+		    "with the subnet mask, the router and the DNS servers. If it doesn't work, the network goes back to what it was.\n\n"
+		    "Changing it needs an administrator's password."), NULL, "network"},
 	{"sound", N_("Output: where sound plays, the Mac's own speakers and headphones, or sound plugged in through USB. If the "
 		  "one chosen is unplugged, sound comes from the Mac's own.\n\nVolume: the output volume and mute, as the "
 		  "volume keys set them. Alerts: how loud the alert sound is."), NULL, "trouble#sound"},
@@ -447,7 +453,7 @@ static Pane *pane_named(const char *id)
 					{"display", "displays"}, {"keyboard-trackpad", "keyboard"}, {"trackpad", "keyboard"},
 					{"mouse", "keyboard"}, {"power", "energy"}, {"battery", "energy"},
 					{"screensaver", "lock"}, {"accounts", "users"}, {"login", "users"},
-					{"network", "wifi"}, {"bt", "bluetooth"}, {"time", "datetime"}, {"date", "datetime"},
+					{"ethernet", "network"}, {"bt", "bluetooth"}, {"time", "datetime"}, {"date", "datetime"},
 					{"about", "update"}, {"software-update", "update"}};
 	for (guint i = 0; id && i < G_N_ELEMENTS(also); i++)
 		if (!strcmp(also[i][0], id))

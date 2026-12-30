@@ -382,6 +382,8 @@ settings() {
 	if [ -f "$R/etc/dhcpcd.conf" ] && ! grep -q '^# ---- G4 Linux ----' "$R/etc/dhcpcd.conf"; then
 		cat "$S/system/dhcpcd.conf" >> "$R/etc/dhcpcd.conf"
 	fi
+	# (dhcpcd writes /etc/resolv.conf, and puts this at its end)
+	put system/resolv.conf.tail /etc/resolv.conf.tail
 	put system/zram-init.conf /etc/conf.d/zram-init
 	put system/seedrng.confd /etc/conf.d/seedrng
 

@@ -63,6 +63,7 @@ major-update/stop.sh           part   -    major-update-e2e.sh
 migrate-keeps.sh               quick  60   installer/g4-migrate
 modules-list.sh                quick  60   branding/system/g4-setup,installer/g4-install
 old-kernels.sh                 quick  60   branding/system/g4-setup
+name-lookups.py                quick  60   branding/system/resolv.conf.tail,branding/system/g4-setup
 owners-settings.sh             quick  60   branding/system/g4-setup,branding/system/known-defaults
 package-updates.sh             quick  60   overlay/g4linux
 release-index-test.py          hand   -    forge/release-index.py     # the packages of 2026.12.0 beside it
@@ -233,6 +234,7 @@ film-screen.sh                 test   300  shell,apps/videos,apps/lock
 isolate.sh                     part   -    run-test.sh
 label-sizes.sh                 test   300  branding/desktop/theme
 launcher-pictures.sh           test   300  shell
+last-words.py                  quick  90   shell/lastwords.h,shell/g4-shell.c
 launchpad-dock.sh              test   300  shell
 lock-early.sh                  test   300  apps/lock
 lock-held.sh                   test   300  apps/lock
@@ -270,7 +272,7 @@ shell-otherbus.sh              test   300  shell
 shell-still.sh                 test   300  shell
 shell-u27.sh                   look   -    shell
 sidebar-glass.sh               test   900  shell/g4-compositor.c,branding/desktop/theme
-battery-capacity.py            quick  60   shell,apps/activity,apps/settings/pane-energy.c
+battery-capacity.py            quick  60   shell,apps/activity,apps/lock,apps/settings/pane-energy.c
 sysinfo-processor.py           quick  60   shell/g4-sysinfo.c
 text-view.sh                   test   300  branding/desktop/theme
 theme-ready.sh                 hand   -    branding/desktop/theme     # TOOL=: the program that makes the theme ready
@@ -312,6 +314,8 @@ settings-displays.sh           test   900  apps/settings
 settings-gallery.sh            look   -    apps/settings
 settings-helper.sh             test   600  apps/settings
 settings-large-text.sh         test   600  apps/settings
+network-address.py             test   180  apps/settings/helper.c,apps/settings/ipv4.h,branding/system/dhcpcd.conf
+gtk-handlers-answer.py         quick  60   apps,shell,help,installer
 settings-panes.py              quick  60   apps/settings,shell/search.h
 settings-two-fingers.sh        test   600  apps/settings
 settings-wallpapers.sh         look   -    apps/settings,branding/art/wallpapers
