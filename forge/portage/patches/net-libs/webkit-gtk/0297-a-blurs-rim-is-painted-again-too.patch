@@ -1,0 +1,518 @@
+When something inside a blur changes, its rim is painted again too (G4 Linux; WebKit's own mends, brought back to 2.52).
+When a picture came late into an element with a blur or a shadow, or a colour or a word in it changed, only the place of the change was
+painted again. A blur spreads further than that, so its rim stayed as it was: a glow ended in a hard edge until something else painted that
+place.
+
+WebKit once sent such repaints to the filter's layer, which adds what the filter needs around them. That depended on a flag in RenderView,
+and the only line that set it was lost when the code was put in order (204269@main, September 2018). WebKit mended it in September 2026, and
+what that mend broke in December. This is all three, as they fit 2.52:
+- 320398@main (bug 322424): the elements with a filter that moves pixels are counted, and as long as there are any, repaints inside them go
+  to the filter's layer, with its outsets added. When such a filter comes or goes, the layers in it forget where they painted.
+- 330011@main (bug 335451): not across a layer inside that has a picture of its own.
+- 331075@main (bug 336444): not when the element itself moves or changes its size; its old place is painted by what's around it.
+The third isn't in WebKitGTK's 2.54 branch yet (22 December 2026).
+
+One thing is ours: when another filter took a blur's place (a colour filter, or a blur of nothing at the end of an animation), the layer
+forgot where it had painted before anybody painted that place again, and the old rim stayed. It's painted first now.
+
+A page without such a filter isn't painted any differently: the count is nought, and nothing else has changed.
+
+No switch. Test: scripts/tests/browser-blur-rim.py
+
+--- a/Source/WebCore/rendering/RenderElement.cpp
++++ b/Source/WebCore/rendering/RenderElement.cpp
+@@ -488,7 +488,9 @@
+                     || oldStyle.hasOpacity() != newStyle.hasOpacity()
+                     || oldStyle.hasTransform() != newStyle.hasTransform()
+                     || oldStyle.hasFilter() != newStyle.hasFilter();
+-                if (layerMayGetDestroyed)
++                // The layer can forget where it was painted, see RenderLayer::updateFiltersAfterStyleChange().
++                auto blurChanges = (oldStyle.filter().hasFilterThatMovesPixels() || newStyle.filter().hasFilterThatMovesPixels()) && oldStyle.filter() != newStyle.filter();
++                if (layerMayGetDestroyed || blurChanges)
+                     return RequiredRepaint::RendererAndDescendantsRenderersWithLayers;
+             }
+         }
+@@ -1035,6 +1037,15 @@
+             checkedView()->incrementRendersWithOutline();
+         else
+             checkedView()->decrementRendersWithOutline();
++    }
++
++    bool hadPixelMovingFilter = oldStyle && oldStyle->filter().hasFilterThatMovesPixels();
++    bool hasPixelMovingFilter = newStyle.filter().hasFilterThatMovesPixels();
++    if (hadPixelMovingFilter != hasPixelMovingFilter) {
++        if (hasPixelMovingFilter)
++            checkedView()->incrementRenderersWithPixelMovingFilter();
++        else
++            checkedView()->decrementRenderersWithPixelMovingFilter();
+     }
+ 
+     bool newStyleSlowScroll = false;
+@@ -1233,6 +1244,9 @@
+ 
+         if (style().hasOutline())
+             checkedView()->decrementRendersWithOutline();
++
++        if (style().filter().hasFilterThatMovesPixels())
++            checkedView()->decrementRenderersWithPixelMovingFilter();
+ 
+         if (auto* firstLineStyle = style().getCachedPseudoStyle({ PseudoElementType::FirstLine }))
+             unregisterImages(*firstLineStyle);
+@@ -2197,7 +2211,7 @@
+ 
+ void RenderElement::issueRepaintForOutlineAuto(float outlineSize)
+ {
+-    auto focusRingRects = OutlinePainter::collectFocusRingRects(*this, LayoutPoint(), containerForRepaint().renderer.get());
++    auto focusRingRects = OutlinePainter::collectFocusRingRects(*this, LayoutPoint(), containerForContentRepaint().renderer.get());
+ 
+     LayoutRect repaintRect;
+     for (auto rect : focusRingRects) {
+--- a/Source/WebCore/rendering/RenderFragmentedFlow.cpp
++++ b/Source/WebCore/rendering/RenderFragmentedFlow.cpp
+@@ -821,7 +821,7 @@
+ 
+         // If the repaint container is nullptr, we have to climb up to the RenderView, otherwise swap
+         // it with the fragment's repaint container.
+-        ancestorContainer = ancestorContainer ? fragment->containerForRepaint().renderer.unsafeGet() : nullptr;
++        ancestorContainer = ancestorContainer ? fragment->containerForContentRepaint().renderer.unsafeGet() : nullptr;
+ 
+         if (RenderFragmentedFlow* fragmentFragmentedFlow = fragment->enclosingFragmentedFlow()) {
+             RenderFragmentContainer* startFragment = nullptr;
+--- a/Source/WebCore/rendering/RenderFrameSet.cpp
++++ b/Source/WebCore/rendering/RenderFrameSet.cpp
+@@ -441,7 +441,7 @@
+     LayoutRect oldBounds;
+     CheckedPtr<const RenderLayerModelObject> repaintContainer;
+     if (doFullRepaint) {
+-        repaintContainer = containerForRepaint().renderer;
++        repaintContainer = containerForContentRepaint().renderer;
+         oldBounds = clippedOverflowRectForRepaint(repaintContainer.get());
+     }
+ 
+--- a/Source/WebCore/rendering/RenderLayer.cpp
++++ b/Source/WebCore/rendering/RenderLayer.cpp
+@@ -576,7 +576,7 @@
+         m_parent->addChild(*current, nextSib);
+         current->setRepaintStatus(RepaintStatus::NeedsFullRepaint);
+         if (isComposited())
+-            current->computeRepaintRectsIncludingDescendants();
++            current->updateRepaintRectsIncludingDescendants(RepaintRectsUpdate::Recompute);
+         current = next;
+     }
+ 
+@@ -1038,14 +1038,18 @@
+ 
+ bool RenderLayer::shouldPaintWithFilters(OptionSet<PaintBehavior> paintBehavior) const
+ {
+-    const auto& filter = renderer().style().filter();
++    return shouldPaintWithFilters(renderer().style().filter(), paintBehavior);
++}
++
++bool RenderLayer::shouldPaintWithFilters(const Style::Filter& filter, OptionSet<PaintBehavior> paintBehavior) const
++{
+     if (filter.isNone())
+         return false;
+ 
+     if (renderer().isRenderOrLegacyRenderSVGRoot() && filter.isReferenceFilter())
+         return false;
+ 
+-    if (RenderLayerFilters::isIdentity(renderer()))
++    if (CSSFilterRenderer::isIdentity(renderer(), filter))
+         return false;
+ 
+     if (paintBehavior & PaintBehavior::FlattenCompositingLayers)
+@@ -1059,10 +1063,15 @@
+ 
+ bool RenderLayer::requiresFullLayerImageForFilters() const
+ {
+-    if (!shouldPaintWithFilters())
++    return requiresFullLayerImageForFilters(renderer().style().filter());
++}
++
++bool RenderLayer::requiresFullLayerImageForFilters(const Style::Filter& filter) const
++{
++    if (!shouldPaintWithFilters(filter))
+         return false;
+ 
+-    return m_filters && m_filters->hasFilterThatMovesPixels();
++    return filter.hasFilterThatMovesPixels();
+ }
+ 
+ OptionSet<RenderLayer::UpdateLayerPositionsFlag> RenderLayer::flagsForUpdateLayerPositions(RenderLayer& startingLayer)
+@@ -1511,22 +1520,27 @@
+     m_repaintContainer = repaintContainer;
+ }
+ 
+-void RenderLayer::computeRepaintRectsIncludingDescendants()
++void RenderLayer::updateRepaintRectsIncludingDescendants(RepaintRectsUpdate update)
+ {
+     // FIXME: computeRepaintRects() has to walk up the parent chain for every layer to compute the rects.
+     // We should make this more efficient.
+-    computeRepaintRects(renderer().containerForRepaint().renderer.get());
+-    clearClipRects(PaintingClipRects);
++    if (update == RepaintRectsUpdate::Recompute) {
++        computeRepaintRects(renderer().containerForRepaint().renderer.get());
++        clearClipRects(PaintingClipRects);
++    } else {
++        clearRepaintRects();
++        m_repaintContainer = renderer().containerForRepaint().renderer.get();
++    }
+ 
+     for (RenderLayer* layer = firstChild(); layer; layer = layer->nextSibling())
+-        layer->computeRepaintRectsIncludingDescendants();
++        layer->updateRepaintRectsIncludingDescendants(update);
+ }
+ 
+ void RenderLayer::compositingStatusChanged(LayoutUpToDate layoutUpToDate)
+ {
+     updateDescendantDependentFlags();
+     if (parent() || isRenderViewLayer())
+-        computeRepaintRectsIncludingDescendants();
++        updateRepaintRectsIncludingDescendants(RepaintRectsUpdate::Recompute);
+     if (layoutUpToDate == LayoutUpToDate::No)
+         setSelfAndDescendantsNeedPositionUpdate();
+ }
+@@ -2509,7 +2523,7 @@
+     return { };
+ }
+ 
+-RenderLayer* RenderLayer::enclosingFilterLayer(IncludeSelfOrNot includeSelf) const
++RenderLayer* RenderLayer::enclosingPixelMovingFilterLayer(IncludeSelfOrNot includeSelf) const
+ {
+     const RenderLayer* curr = (includeSelf == IncludeSelf) ? this : parent();
+     for (; curr; curr = curr->parent()) {
+@@ -2530,18 +2544,19 @@
+ }
+ 
+ // FIXME: This needs a better name.
+-void RenderLayer::setFilterBackendNeedsRepaintingInRect(const LayoutRect& rect)
++void RenderLayer::setFilterBackendNeedsRepaintingInRect(const LayoutRect& rect, UseFilterOutsets useFilterOutsets)
+ {
+     ASSERT(requiresFullLayerImageForFilters());
+-    ASSERT(m_filters);
+ 
+     if (rect.isEmpty())
+         return;
+     
+     LayoutRect rectForRepaint = rect;
+-    rectForRepaint.expand(toLayoutBoxExtent(filterOutsets()));
++    if (useFilterOutsets == UseFilterOutsets::Add)
++        rectForRepaint.expand(toLayoutBoxExtent(filterOutsets()));
+ 
+-    m_filters->expandDirtySourceRect(rectForRepaint);
++    if (m_filters)
++        m_filters->expandDirtySourceRect(rectForRepaint);
+     
+     RenderLayer* parentLayer = enclosingFilterRepaintLayer();
+     ASSERT(parentLayer);
+@@ -6521,15 +6536,20 @@
+     else if (m_filters)
+         m_filters->removeReferenceFilterClients();
+ 
++    bool filterValueChanged = oldStyle && oldStyle->filter() != renderer().style().filter();
++
++    if (filterValueChanged && requiresFullLayerImageForFilters(oldStyle->filter()) != requiresFullLayerImageForFilters())
++        updateRepaintRectsIncludingDescendants(RepaintRectsUpdate::Discard);
++
+     auto filterChanged = [&] {
+         if (!m_filters)
+             return false;
+         if (diff < Style::DifferenceResult::RepaintLayer)
+             return false;
++        if (filterValueChanged)
++            return true;
+         if (!oldStyle)
+             return false;
+-        if (oldStyle->filter() != renderer().style().filter())
+-            return true;
+         auto currentColorChanged = oldStyle->color() != renderer().style().color();
+         if (currentColorChanged && oldStyle->filter().hasFilterThatRequiresRepaintForCurrentColorChange())
+             return true;
+@@ -6590,10 +6610,7 @@
+     if (m_filters)
+         return m_filters->calculateOutsets(renderer(), localBoundingBox());
+ 
+-    if (CheckedPtr boxRenderer = renderBox())
+-        return boxRenderer->filterOutsets();
+-
+-    return { };
++    return renderer().filterOutsets();
+ }
+ 
+ static RenderLayer* parentLayerCrossFrame(const RenderLayer& layer)
+--- a/Source/WebCore/rendering/RenderLayer.h
++++ b/Source/WebCore/rendering/RenderLayer.h
+@@ -70,6 +70,7 @@
+ namespace WebCore {
+ 
+ namespace Style {
++struct Filter;
+ enum class TransformResolverOption : uint8_t;
+ }
+ 
+@@ -660,9 +661,10 @@
+     // Ancestor compositing layer, excluding this.
+     RenderLayer* ancestorCompositingLayer() const { return enclosingCompositingLayer(ExcludeSelf); }
+ 
+-    RenderLayer* enclosingFilterLayer(IncludeSelfOrNot = IncludeSelf) const;
++    RenderLayer* enclosingPixelMovingFilterLayer(IncludeSelfOrNot = IncludeSelf) const;
+     RenderLayer* enclosingFilterRepaintLayer() const;
+-    void setFilterBackendNeedsRepaintingInRect(const LayoutRect&);
++    enum class UseFilterOutsets : bool { Add, AlreadyIncluded };
++    void setFilterBackendNeedsRepaintingInRect(const LayoutRect&, UseFilterOutsets = UseFilterOutsets::Add);
+     bool hasAncestorWithFilterOutsets() const;
+ 
+     inline bool canUseOffsetFromAncestor() const;
+@@ -1083,7 +1085,11 @@
+     }
+ 
+     void computeRepaintRects(const RenderLayerModelObject* repaintContainer);
+-    void computeRepaintRectsIncludingDescendants();
++    enum class RepaintRectsUpdate : bool { Recompute, Discard };
++    void updateRepaintRectsIncludingDescendants(RepaintRectsUpdate);
++
++    bool shouldPaintWithFilters(const Style::Filter&, OptionSet<PaintBehavior> = { }) const;
++    bool requiresFullLayerImageForFilters(const Style::Filter&) const;
+ 
+     void compositingStatusChanged(LayoutUpToDate);
+ 
+--- a/Source/WebCore/rendering/RenderLayerFilters.cpp
++++ b/Source/WebCore/rendering/RenderLayerFilters.cpp
+@@ -173,12 +173,6 @@
+         }
+     }
+     m_internalSVGReferences.clear();
+-}
+-
+-bool RenderLayerFilters::isIdentity(RenderElement& renderer)
+-{
+-    const auto& filter = renderer.style().filter();
+-    return CSSFilterRenderer::isIdentity(renderer, filter);
+ }
+ 
+ IntOutsets RenderLayerFilters::calculateOutsets(RenderElement& renderer, const FloatRect& targetBoundingBox)
+--- a/Source/WebCore/rendering/RenderLayerFilters.h
++++ b/Source/WebCore/rendering/RenderLayerFilters.h
+@@ -72,7 +72,6 @@
+     void updateReferenceFilterClients(const Style::Filter&);
+     void removeReferenceFilterClients();
+ 
+-    static bool isIdentity(RenderElement&);
+     static IntOutsets calculateOutsets(RenderElement&, const FloatRect& targetBoundingBox);
+ 
+     // Per render
+--- a/Source/WebCore/rendering/RenderLayerScrollableArea.cpp
++++ b/Source/WebCore/rendering/RenderLayerScrollableArea.cpp
+@@ -396,7 +396,7 @@
+     }
+ 
+     Ref frame = renderer.frame();
+-    CheckedPtr repaintContainer = renderer.containerForRepaint().renderer;
++    CheckedPtr repaintContainer = renderer.containerForContentRepaint().renderer;
+     // The caret rect needs to be invalidated after scrolling
+     frame->selection().setCaretRectNeedsUpdate();
+ 
+--- a/Source/WebCore/rendering/RenderObject.cpp
++++ b/Source/WebCore/rendering/RenderObject.cpp
+@@ -905,23 +905,38 @@
+ 
+ RenderObject::RepaintContainerStatus RenderObject::containerForRepaint() const
+ {
++    return containerForRepaint(IncludeOwnFilterLayer::No);
++}
++
++RenderObject::RepaintContainerStatus RenderObject::containerForContentRepaint() const
++{
++    return containerForRepaint(IncludeOwnFilterLayer::Yes);
++}
++
++RenderObject::RepaintContainerStatus RenderObject::containerForRepaint(IncludeOwnFilterLayer includeOwnFilterLayer) const
++{
+     CheckedPtr<const RenderLayerModelObject> repaintContainer;
+     auto fullRepaintAlreadyScheduled = false;
+ 
+-    if (view().usesCompositing()) {
++    auto usesCompositing = view().usesCompositing();
++    auto hasRenderersWithPixelMovingFilter = view().hasRenderersWithPixelMovingFilter();
++    if (usesCompositing || hasRenderersWithPixelMovingFilter) {
+         if (CheckedPtr enclosingLayer = this->enclosingLayer()) {
+-            auto compLayerStatus = enclosingLayer->enclosingCompositingLayerForRepaint();
+-            if (compLayerStatus.layer) {
+-                repaintContainer = &compLayerStatus.layer->renderer();
+-                fullRepaintAlreadyScheduled = compLayerStatus.fullRepaintAlreadyScheduled && canRelyOnAncestorLayerFullRepaint(*this, *compLayerStatus.layer);
++            if (usesCompositing) {
++                auto compLayerStatus = enclosingLayer->enclosingCompositingLayerForRepaint();
++                if (compLayerStatus.layer) {
++                    repaintContainer = &compLayerStatus.layer->renderer();
++                    fullRepaintAlreadyScheduled = compLayerStatus.fullRepaintAlreadyScheduled && canRelyOnAncestorLayerFullRepaint(*this, *compLayerStatus.layer);
++                }
+             }
+-        }
+-    }
+-    if (view().hasSoftwareFilters()) {
+-        if (CheckedPtr parentLayer = enclosingLayer()) {
+-            if (CheckedPtr enclosingFilterLayer = parentLayer->enclosingFilterLayer()) {
+-                fullRepaintAlreadyScheduled = parentLayer->needsFullRepaint() && canRelyOnAncestorLayerFullRepaint(*this, *parentLayer);
+-                return { fullRepaintAlreadyScheduled, &enclosingFilterLayer->renderer() };
++            if (hasRenderersWithPixelMovingFilter) {
++                // A filter painted into an ancestor backing is not applied to the content of a composited descendant.
++                bool excludeSelf = includeOwnFilterLayer == IncludeOwnFilterLayer::No && &enclosingLayer->renderer() == this;
++                CheckedPtr pixelMovingFilterLayer = enclosingLayer->enclosingPixelMovingFilterLayer(excludeSelf ? ExcludeSelf : IncludeSelf);
++                if (pixelMovingFilterLayer && (!repaintContainer || pixelMovingFilterLayer->enclosingCompositingLayerForRepaint().layer == repaintContainer->layer())) {
++                    fullRepaintAlreadyScheduled = enclosingLayer->needsFullRepaint() && canRelyOnAncestorLayerFullRepaint(*this, *enclosingLayer);
++                    return { fullRepaintAlreadyScheduled, &pixelMovingFilterLayer->renderer() };
++                }
+             }
+         }
+     }
+@@ -978,7 +993,7 @@
+     ASSERT_NOT_REACHED();
+ }
+ 
+-void RenderObject::repaintUsingContainer(SingleThreadWeakPtr<const RenderLayerModelObject>&& repaintContainer, const LayoutRect& r, bool shouldClipToLayer) const
++void RenderObject::repaintUsingContainer(SingleThreadWeakPtr<const RenderLayerModelObject>&& repaintContainer, const LayoutRect& r, ClipRepaintToLayer clipRepaintToLayer, RepaintRectIsPartial rectIsPartial) const
+ {
+     RenderLayerFilters::willRepaint(*this);
+ 
+@@ -999,7 +1014,11 @@
+     propagateRepaintToParentWithOutlineAutoIfNeeded(*repaintContainer, r);
+ 
+     if (repaintContainer->hasFilter() && repaintContainer->layer() && repaintContainer->layer()->requiresFullLayerImageForFilters()) {
+-        repaintContainer->checkedLayer()->setFilterBackendNeedsRepaintingInRect(r);
++        // The full repaint rect of a RenderBox is its visual overflow, which already includes the filter outsets.
++        auto useFilterOutsets = RenderLayer::UseFilterOutsets::Add;
++        if (rectIsPartial == RepaintRectIsPartial::No && repaintContainer.get() == this && is<RenderBox>(*this))
++            useFilterOutsets = RenderLayer::UseFilterOutsets::AlreadyIncluded;
++        repaintContainer->checkedLayer()->setFilterBackendNeedsRepaintingInRect(r, useFilterOutsets);
+         return;
+     }
+ 
+@@ -1019,7 +1038,7 @@
+     if (view().usesCompositing()) {
+         ASSERT(repaintContainer->isComposited());
+         if (CheckedPtr layer = repaintContainer->layer())
+-            layer->setBackingNeedsRepaintInRect(r, shouldClipToLayer ? GraphicsLayer::ShouldClipToLayer::Clip : GraphicsLayer::ShouldClipToLayer::DoNotClip);
++            layer->setBackingNeedsRepaintInRect(r, clipRepaintToLayer == ClipRepaintToLayer::Yes ? GraphicsLayer::ShouldClipToLayer::Clip : GraphicsLayer::ShouldClipToLayer::DoNotClip);
+     }
+ }
+ 
+@@ -1038,7 +1057,7 @@
+ {
+     RenderLayerFilters::willRepaint(*this);
+ 
+-    auto repaintContainer = containerForRepaint();
++    auto repaintContainer = containerForContentRepaint();
+     if (!repaintContainer.renderer)
+         repaintContainer = { fullRepaintIsScheduled(*this), &view() };
+ 
+@@ -1054,7 +1073,7 @@
+     } else
+         repaintRect = clippedOverflowRectForRepaint(repaintContainer.renderer.get());
+ 
+-    repaintUsingContainer(repaintContainer.renderer.get(), repaintRect, clipRepaintToLayer == ClipRepaintToLayer::Yes);
++    repaintUsingContainer(repaintContainer.renderer.get(), repaintRect, clipRepaintToLayer, partialRepaintRect ? RepaintRectIsPartial::Yes : RepaintRectIsPartial::No);
+ }
+ 
+ void RenderObject::repaint(ForceRepaint forceRepaint) const
+@@ -1098,19 +1117,19 @@
+     if (view->printing())
+         return;
+ 
+-    CheckedPtr repaintContainer = containerForRepaint().renderer;
++    CheckedPtr repaintContainer = containerForContentRepaint().renderer;
+ 
+-    bool shouldClipToLayer = true;
++    auto clipRepaintToLayer = ClipRepaintToLayer::Yes;
+     IntRect repaintRect;
+     // If this is the root background, we need to check if there is an extended background rect. If
+     // there is, then we should not allow painting to clip to the layer size.
+     if (isDocumentElementRenderer() || isBody()) {
+-        shouldClipToLayer = !view->frameView().hasExtendedBackgroundRectForPainting();
++        clipRepaintToLayer = view->frameView().hasExtendedBackgroundRectForPainting() ? ClipRepaintToLayer::No : ClipRepaintToLayer::Yes;
+         repaintRect = snappedIntRect(view->backgroundRect());
+     } else
+         repaintRect = snappedIntRect(clippedOverflowRectForRepaint(repaintContainer.get()));
+ 
+-    repaintUsingContainer(repaintContainer.get(), repaintRect, shouldClipToLayer);
++    repaintUsingContainer(repaintContainer.get(), repaintRect, clipRepaintToLayer);
+ }
+ 
+ IntRect RenderObject::pixelSnappedAbsoluteClippedOverflowRect() const
+--- a/Source/WebCore/rendering/RenderObject.h
++++ b/Source/WebCore/rendering/RenderObject.h
+@@ -889,10 +889,17 @@
+         bool fullRepaintIsScheduled { false }; // Either the repaint container or a layer in-between has already been scheduled for full repaint.
+         CheckedPtr<const RenderLayerModelObject> renderer { nullptr };
+     };
++
++    // The repaint container used when this renderer moves or resizes.
+     RepaintContainerStatus containerForRepaint() const;
++    // The repaint container used when the contents of this renderer change; renderers with pixel-moving filters act as a repaint container in this case.
++    RepaintContainerStatus containerForContentRepaint() const;
++
+     // Actually do the repaint of rect r for this object which has been computed in the coordinate space
+     // of repaintContainer. If repaintContainer is nullptr, repaint via the view.
+-    void repaintUsingContainer(SingleThreadWeakPtr<const RenderLayerModelObject>&& repaintContainer, const LayoutRect&, bool shouldClipToLayer = true) const;
++    enum class ClipRepaintToLayer : bool { No, Yes };
++    enum class RepaintRectIsPartial : bool { No, Yes };
++    void repaintUsingContainer(SingleThreadWeakPtr<const RenderLayerModelObject>&& repaintContainer, const LayoutRect&, ClipRepaintToLayer = ClipRepaintToLayer::Yes, RepaintRectIsPartial = RepaintRectIsPartial::No) const;
+ 
+     // Repaint the entire object.  Called when, e.g., the color of a border changes, or when a border
+     // style changes.
+@@ -902,7 +909,6 @@
+     // Repaint a specific subrectangle within a given object.  The rect |r| is in the object's coordinate space.
+     WEBCORE_EXPORT void repaintRectangle(const LayoutRect&, bool shouldClipToLayer = true) const;
+ 
+-    enum class ClipRepaintToLayer : bool { No, Yes };
+     void repaintRectangle(const LayoutRect&, ClipRepaintToLayer, ForceRepaint, std::optional<LayoutBoxExtent> additionalRepaintOutsets = std::nullopt) const;
+ 
+     // Repaint a slow repaint object, which, at this time, means we are repainting an object with background-attachment:fixed.
+@@ -1172,6 +1178,9 @@
+         SingleThreadWeakPtr<RenderObject> m_renderer;
+     };
+ 
++    enum class IncludeOwnFilterLayer : bool { No, Yes };
++    RepaintContainerStatus containerForRepaint(IncludeOwnFilterLayer) const;
++
+     virtual RepaintRects localRectsForRepaint(RepaintOutlineBounds) const;
+ 
+     void addAbsoluteRectForLayer(LayoutRect& result);
+--- a/Source/WebCore/rendering/RenderSelectionGeometry.cpp
++++ b/Source/WebCore/rendering/RenderSelectionGeometry.cpp
+@@ -38,7 +38,7 @@
+ 
+ RenderSelectionGeometryBase::RenderSelectionGeometryBase(RenderObject& renderer)
+     : m_renderer(renderer)
+-    , m_repaintContainer(renderer.containerForRepaint().renderer.unsafeGet())
++    , m_repaintContainer(renderer.containerForContentRepaint().renderer.unsafeGet())
+     , m_state(renderer.selectionState())
+ {
+ }
+--- a/Source/WebCore/rendering/RenderView.h
++++ b/Source/WebCore/rendering/RenderView.h
+@@ -167,12 +167,12 @@
+     void incrementRendersWithOutline() { ++m_renderersWithOutlineCount; }
+     void decrementRendersWithOutline() { ASSERT(m_renderersWithOutlineCount > 0); --m_renderersWithOutlineCount; }
+     bool hasRenderersWithOutline() const { return m_renderersWithOutlineCount; }
++    void incrementRenderersWithPixelMovingFilter() { ++m_renderersWithPixelMovingFilterCount; }
++    void decrementRenderersWithPixelMovingFilter() { ASSERT(m_renderersWithPixelMovingFilterCount > 0); --m_renderersWithPixelMovingFilterCount; }
++    bool hasRenderersWithPixelMovingFilter() const { return m_renderersWithPixelMovingFilterCount; }
+ 
+     ImageQualityController& imageQualityController();
+ 
+-    void setHasSoftwareFilters(bool hasSoftwareFilters) { m_hasSoftwareFilters = hasSoftwareFilters; }
+-    bool hasSoftwareFilters() const { return m_hasSoftwareFilters; }
+-
+     uint64_t rendererCount() const { return m_rendererCount; }
+     void didCreateRenderer() { ++m_rendererCount; }
+     void willDestroyRenderer() { --m_rendererCount; }
+@@ -285,8 +285,7 @@
+     SingleThreadWeakHashSet<RenderCounter> m_countersNeedingUpdate;
+     unsigned m_renderCounterCount { 0 };
+     unsigned m_renderersWithOutlineCount { 0 };
+-
+-    bool m_hasSoftwareFilters { false };
++    unsigned m_renderersWithPixelMovingFilterCount { 0 };
+     bool m_needsRepaintHackAfterCompositingLayerUpdateForDebugOverlaysOnly { false };
+     bool m_needsEventRegionUpdateForNonCompositedFrame { false };
+ 

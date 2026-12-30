@@ -8,7 +8,7 @@
  * Moving a window uncovers nothing that has to redraw: no trails, no tearing.
  *
  * And, because every window is a picture on the GPU, the effects come cheap:
- * soft shadows, windows that fade and grow in and out, the Genie into the Dock,
+ * soft shadows, windows that fade and grow in and out, the Genie into the Dock (or Scale: scale=1),
  * the desktop cube between workspaces, and (for fun) wobbly windows. Each can be
  * switched on or off in ~/.config/g4linux/effects (shadows=0 fade=1 genie=1 cube=1
  * wobbly=0, the defaults); SIGUSR1 reads it again. And glass: a program's sidebar or menu
@@ -124,6 +124,7 @@ typedef struct Win {
 	int hold_cw, hold_ch;      /* ...and that window's size */
 	long hold_drawn;           /* ...and how much of it it has drawn so far (pixels, summed) */
 	int icon[4];               /* where the Genie goes: the Dock icon */
+	int scales, at[4];         /* ...or it shrinks into it as it is; and where it was last drawn so (damage_anim) */
 	int wob, grab;
 	float px[NODES * NODES], py[NODES * NODES], vx[NODES * NODES], vy[NODES * NODES];
 	int glass[8][5], nglass;   /* its glass (_G4_GLASS_REGION): x y w h radius, in its picture */
@@ -243,7 +244,7 @@ static PFNGLXRELEASETEXIMAGEEXTPROC release_tex;
 static double slow = 1;
 static int asleep;          /* the screen is off (DPMS): nothing is drawn, nothing waits for it */
 static volatile sig_atomic_t reread = 1;
-static struct { int shadows, fade, genie, cube, wobbly, glass; } fx;
+static struct { int shadows, fade, genie, cube, wobbly, glass, scale; } fx;   /* scale: into the Dock as it is, not as the Genie */
 static long cur_desktop = -1;
 static struct { int on, dir; long from, to; double t0; } cube;
 /* The cube turned by hand: Control, Option and a drag turn it any way. */
@@ -503,7 +504,9 @@ static double pace_guess(int kind, double share)
 	double most = 0, next = 0;
 	for (int i = 0; i < n; i++) {
 		double s = paces[kind][from].took[i].s * times;
-		if (from == size) s *= fmax(1, share / fmax(paces[kind][from].took[i].share, 0.01));
+		/* (By the area, down to a sixteenth of the screen: a smaller picture takes no less, and
+		 * by the last of a window shrunk into the Dock its first would take twelve times too long.) */
+		if (from == size) s *= fmax(1, share / fmax(paces[kind][from].took[i].share, 0.0625));
 		if (s > most) { next = most; most = s; }
 		else if (s > next) next = s;
 	}
@@ -631,7 +634,7 @@ static int motion_reduced(void)
 
 static void read_effects(void)
 {
-	fx.fade = fx.genie = fx.cube = fx.glass = 1; fx.shadows = fx.wobbly = 0;   /* shadows off by default: cleaner, and less drawing */
+	fx.fade = fx.genie = fx.cube = fx.glass = 1; fx.shadows = fx.wobbly = fx.scale = 0;   /* shadows off by default: cleaner, and less drawing */
 	const char *home = getenv("HOME");
 	char path[512], line[128];
 	snprintf(path, sizeof path, "%s/.config/g4linux/effects", home ? home : "");
@@ -644,6 +647,7 @@ static void read_effects(void)
 			if (!strcmp(line, "shadows")) fx.shadows = v;
 			else if (!strcmp(line, "fade")) fx.fade = v;
 			else if (!strcmp(line, "genie")) fx.genie = v;
+			else if (!strcmp(line, "scale")) fx.scale = v;
 			else if (!strcmp(line, "cube")) fx.cube = v;
 			else if (!strcmp(line, "wobbly")) fx.wobbly = v;
 			else if (!strcmp(line, "glass")) fx.glass = v;
@@ -658,7 +662,7 @@ static void read_effects(void)
 	pace_two = access(path, F_OK) == 0 || (getenv("G4_REFRESHES") && atoi(getenv("G4_REFRESHES")) == 2);
 	moves_announce();
 	full_damage = dirty = 1;
-	say("effects: shadows %d fade %d genie %d cube %d wobbly %d glass %d", fx.shadows, fx.fade, fx.genie, fx.cube, fx.wobbly, fx.glass);
+	say("effects: shadows %d fade %d genie %d cube %d wobbly %d glass %d scale %d", fx.shadows, fx.fade, fx.genie, fx.cube, fx.wobbly, fx.glass, fx.scale);
 	glass_announce();
 	if (!use_boxes || getenv("G4_PACE")) say("damage: %s%s%s", use_boxes ? "separate boxes" : "one box (G4_BOXES=0)",
 						getenv("G4_PACE") ? ", frames paced at ms " : "", getenv("G4_PACE") ? getenv("G4_PACE") : "");
@@ -1737,12 +1741,54 @@ static void draw_plain(Win *w, float alpha, float scale)
 	draw_at(w, cx - w->tw * scale / 2, cy - w->th * scale / 2, scale, alpha);
 }
 
+static int genie_straight;      /* set where the chip's name is read */
+
+/* The Dock at the left or right edge of the screen (a window of its kind that's higher than it's wide), if it has this
+ * place in it, or any place (x < 0): -1 at the left, 1 at the right, by the half of its window its icons are in. 0: none. */
+static int side_dock(int x, int y, Win **which)
+{
+	for (Win *d = wins; d; d = d->next)
+		if (d->is_dock && d->mapped && d->th > d->tw &&
+		    (x < 0 || (x >= d->x && x < d->x + d->tw && y >= d->y && y < d->y + d->th))) {
+			if (which) *which = d;
+			return (x < 0 ? d->x : x) < d->x + d->tw / 2 && (x >= 0 || d->x < sw / 2) ? -1 : 1;
+		}
+	return 0;
+}
+
+/* The Genie into a Dock at the side: the same lying down, its columns nearest the Dock first. */
+static void draw_genie_side(Win *w, double p, int side)
+{
+	const int cols = 40;
+	double x0 = w->x, y0 = w->y, W = w->tw, H = w->th;
+	double tx = w->icon[0], ty = w->icon[1], tw = w->icon[2], th = w->icon[3];
+	double a = ease(p / 0.4), b = ease((p - 0.4) / 0.6);
+	double from = side > 0 ? x0 : x0 + W, to = side > 0 ? tx : tx + tw, far = (to - from) * side;    /* the far edge; the icon's near one */
+	if (far + tw < W * 0.4) { draw_plain(w, 1 - p, 1 - 0.8 * p); return; }
+	textured(w->tex);
+	if (w->argb) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
+	glBegin(GL_QUAD_STRIP);
+	for (int i = 0; i <= cols; i++) {
+		double v = (double)i / cols, q = ease(b * 1.6 - (1 - v) * 0.6);
+		double d = v * W + q * (far + v * tw - v * W);           /* how far this column is from the far edge */
+		double f = ease(d / (far > 1 ? far : 1));
+		double t = y0 + a * f * (ty - y0), u = y0 + H + a * f * (ty + th - y0 - H);
+		double k = genie_straight ? u - t : 1, s = (side > 0 ? v : 1 - v) * W;
+		glTexCoord4f(s * k, 0, 0, k); glVertex2f(from + side * d, t);
+		glTexCoord4f(s * k, H * k, 0, k); glVertex2f(from + side * d, u);
+	}
+	glEnd();
+	if (w->argb) glDisable(GL_BLEND);
+	glDisable(GL_TEXTURE_RECTANGLE_ARB);
+}
+
 /* The Genie: p = 0 is the window, p = 1 is inside its Dock
  * icon. First the sides draw in towards a funnel ending at the icon; then the
  * window pours down through it, its lowest rows first. */
-static int genie_straight;      /* set where the chip's name is read */
 static void draw_genie(Win *w, double p)
 {
+	int side = side_dock(w->icon[0] + w->icon[2] / 2, w->icon[1] + w->icon[3] / 2, NULL);
+	if (side) { draw_genie_side(w, p, side); return; }
 	const int rows = 40;
 	double x0 = w->x, y0 = w->y, W = w->tw, H = w->th;
 	double tx = w->icon[0], ty = w->icon[1], tw = w->icon[2], th = w->icon[3];
@@ -1771,6 +1817,45 @@ static void draw_genie(Win *w, double p)
 	glEnd();
 	if (w->argb) glDisable(GL_BLEND);
 	glDisable(GL_TEXTURE_RECTANGLE_ARB);
+}
+
+/* ---- Scale: a window shrinks into its Dock icon as it is, or grows out of it ---- */
+
+#define SCALE_MIN 0.30            /* seconds down... */
+#define SCALE_RESTORE 0.28        /* ...and back up */
+static double frame_at;           /* the time of the frame that's being drawn, or was last */
+
+/* Where it is, P of the way down, how large and how solid: it fades over the last third. */
+static void scale_at(Win *w, double p, float *x, float *y, float *scale, float *alpha)
+{
+	double q = ease(p), to = MIN(w->icon[2] / (double)MAX(w->tw, 1), w->icon[3] / (double)MAX(w->th, 1));
+	double s = 1 + (to - 1) * q, cx = w->x + w->tw / 2.0, cy = w->y + w->th / 2.0;
+	cx += (w->icon[0] + w->icon[2] / 2.0 - cx) * q;
+	cy += (w->icon[1] + w->icon[3] / 2.0 - cy) * q;
+	*x = (float)(cx - w->tw * s / 2);
+	*y = (float)(cy - w->th * s / 2);
+	*scale = (float)s;
+	*alpha = (float)(1 - ease((p - 0.66) / 0.34));
+}
+
+static void draw_scale(Win *w, double p)
+{
+	float x, y, scale, alpha;
+	scale_at(w, p, &x, &y, &scale, &alpha);
+	if (alpha > 0.004f) draw_at(w, x, y, scale, alpha);
+}
+
+/* What changes with a step of it: where it was drawn and where it's drawn now, not the whole way between them. */
+static void damage_scale(Win *w)
+{
+	double p = clamp01((frame_at - w->t0) / w->dur);
+	float x, y, scale, alpha;
+	scale_at(w, w->anim == A_MIN ? p : 1 - p, &x, &y, &scale, &alpha);
+	int m = fx.shadows ? SHADOW + 2 : 2, *a = w->at;
+	int now_at[4] = {(int)floorf(x) - m, (int)floorf(y) - m, (int)ceilf(w->tw * scale) + 2 * m, (int)ceilf(w->th * scale) + 2 * m + SHADOW_DROP};
+	if (a[2] > 0) damage_rect(a[0], a[1], a[2], a[3]);
+	damage_rect(now_at[0], now_at[1], now_at[2], now_at[3]);
+	memcpy(a, now_at, sizeof now_at);
 }
 
 /* ---- Wobbly windows: a jelly of 4 x 4 points, held where you hold it ---- */
@@ -1861,8 +1946,8 @@ static void draw_win(Win *w, double t)
 	switch (w->anim) {
 	case A_OPEN: draw_plain(w, (float)ease_out(p), (float)(0.92 + 0.08 * ease_out(p))); return;
 	case A_CLOSE: draw_plain(w, (float)(1 - ease(p)), (float)(1 - 0.06 * ease(p))); return;
-	case A_MIN: draw_genie(w, p); return;
-	case A_RESTORE: draw_genie(w, 1 - p); return;
+	case A_MIN: if (w->scales) draw_scale(w, p); else draw_genie(w, p); return;
+	case A_RESTORE: if (w->scales) draw_scale(w, 1 - p); else draw_genie(w, 1 - p); return;
 	}
 	if (w->wob) draw_wobbly(w);
 	else if (w->opacity >= 0.999f && w->zoom == 1) draw_plain(w, 1, 1);
@@ -1873,6 +1958,7 @@ static void draw_win(Win *w, double t)
  * mapped (parked: below everything, out of the pointer's reach), so their pictures live
  * on for the cube and the bar of workspaces: this keeps them off the screen. (Without a
  * compositor, and for full-screen windows, it unmaps them, as Window Maker did.) */
+#define WAITING_DESKTOP 0x7FFFFFFEL     /* (g4-wm's: of windows waiting out of sight, _G4_WAITING) */
 static int here(Win *w)
 {
 	return !w->managed || w->desktop < 0 || cur_desktop < 0 || w->desktop == cur_desktop;
@@ -2287,6 +2373,21 @@ static double expo_p(double t)
 	return expo.closing ? 1 - p : p;
 }
 
+/* The room a Dock at the left or right edge keeps clear (_NET_WORKAREA; none for one at the bottom). On two displays
+ * the other one can lie beyond it, and is the overview's all the same: then none. */
+static void side_room(int *left, int *right)
+{
+	Atom type; int fmt; unsigned long n = 0, after; unsigned char *data = NULL;
+	*left = *right = 0;
+	if (XGetWindowProperty(dpy, root, XInternAtom(dpy, "_NET_WORKAREA", False), 0, 4, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success &&
+	    data && fmt == 32 && n == 4) {
+		long *wa = (long *)data;
+		if (wa[0] > 0 && wa[0] < 200) *left = wa[0];
+		if (wa[2] > 0 && wa[0] + wa[2] < sw && wa[0] + wa[2] > sw - 200) *right = sw - wa[0] - wa[2];
+	}
+	if (data) XFree(data);
+}
+
 static void expo_layout(void)
 {
 	int in[EXPO_MAX], m = 0;
@@ -2314,7 +2415,9 @@ static void expo_layout(void)
 			} else break;
 		}
 	/* The number of columns that keeps the smallest window largest. */
-	float ax = 40, ay = sp.on ? sp.bar + 30 : 24 + 36, aw = sw - 80, ah = sh - ay - 104;
+	int left, right;
+	side_room(&left, &right);
+	float ax = 40 + left, ay = sp.on ? sp.bar + 30 : 24 + 36, aw = sw - 80 - left - right, ah = sh - ay - (left || right ? 40 : 104);
 	int cols = 1; float best = -1;
 	for (int c = 1; c <= m; c++) {
 		int r = (m + c - 1) / c;
@@ -3293,6 +3396,7 @@ static int animating(double t)
  * funnel was cut off at the window's bottom edge, and nothing was seen to reach the Dock.) */
 static void damage_anim(Win *w)
 {
+	if (w->scales && (w->anim == A_MIN || w->anim == A_RESTORE)) { damage_scale(w); return; }
 	damage_win(w);
 	if (w->anim == A_MIN || w->anim == A_RESTORE) {
 		int x0 = MIN(w->x, w->icon[0]) - 2, x1 = MAX(w->x + w->tw, w->icon[0] + w->icon[2]) + 2;
@@ -3585,7 +3689,7 @@ static void pace_time(int kind, double share, double t)
 
 static void paint(void)
 {
-	double t = now();
+	double t = frame_at = now();
 	int turning = effects_whole();
 	only_boxes = based_boxes = 0;
 	int age = 0;
@@ -3839,8 +3943,8 @@ static void paint(void)
 		/* What's playing, for the run's name. */
 		const char *what = expo.on ? "All Windows" : cube.on || spin.on ? "the cube" : NULL;
 		for (Win *w = wins; w && !what; w = w->next)
-			what = w->anim == A_OPEN ? "opening" : w->anim == A_CLOSE ? "closing" : w->anim == A_MIN ? "Genie, minimising"
-			     : w->anim == A_RESTORE ? "Genie, restoring" : NULL;
+			what = w->anim == A_OPEN ? "opening" : w->anim == A_CLOSE ? "closing" : w->anim == A_MIN ? w->scales ? "Scale, minimising" : "Genie, minimising"
+			     : w->anim == A_RESTORE ? w->scales ? "Scale, restoring" : "Genie, restoring" : NULL;
 		run_said(t);
 		/* (An effect beginning starts a run of its own: not counted with the redraws
 		 * before it.) */
@@ -3914,6 +4018,12 @@ static void paint(void)
 static void start_anim(Win *w, int kind, double dur)
 {
 	trace("effect %s on %lx", kind == A_OPEN ? "opening" : kind == A_CLOSE ? "closing" : kind == A_MIN ? "minimising" : "restoring", w->id);
+	w->scales = fx.scale && (kind == A_MIN || kind == A_RESTORE);
+	if (w->scales) {
+		dur = kind == A_MIN ? SCALE_MIN : SCALE_RESTORE;
+		damage_win(w);                          /* (the whole of it, once) */
+		w->at[2] = 0;
+	}
 	w->anim = kind; w->t0 = now(); w->dur = dur * slow;
 	/* (Where it plays, the Genie's way to the Dock too: a whole-screen first frame
 	 * cost the GeForce FX a dropped frame as each effect began.) */
@@ -4000,7 +4110,7 @@ static void on_map(Win *w)
 	w->hide_at = 0;
 	if (w->anim == A_MIN) {
 		/* Restored while still pouring in: pour back out from where it got to. */
-		double p = clamp01((now() - w->t0) / w->dur), dur = 0.42 * slow;
+		double p = clamp01((now() - w->t0) / w->dur), dur = (w->scales ? SCALE_RESTORE : 0.42) * slow;
 		w->anim = A_RESTORE; w->dur = dur; w->t0 = now() - (1 - p) * dur;
 		w->minimised = 0; w->shown_once = 1;
 		damage_win(w);
@@ -4168,7 +4278,13 @@ static void settle_hidden(double t)
 			Atom type; int fmt; unsigned long n, after; unsigned char *data = NULL;
 			int have = XGetWindowProperty(dpy, w->client, atom_icon_geom, 0, 4, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success && data && n == 4;
 			if (have) { memcpy(g, data, sizeof g); for (int i = 0; i < 4; i++) w->icon[i] = (int)g[i]; }
-			else { w->icon[0] = sw / 2 - 24; w->icon[1] = sh - 56; w->icon[2] = 48; w->icon[3] = 48; }
+			else {
+				Win *d = NULL;
+				int side = side_dock(-1, 0, &d);
+				w->icon[0] = side < 0 ? d->x + 1 : side ? d->x + d->tw - 49 : sw / 2 - 24;
+				w->icon[1] = side ? d->y + d->th / 2 - 24 : sh - 56;
+				w->icon[2] = 48; w->icon[3] = 48;
+			}
 			if (data) XFree(data);
 			if (fx.genie) start_anim(w, A_MIN, 0.48);
 			else w->minimised = 1;
@@ -5374,6 +5490,12 @@ int main(int argc, char **argv)
 				} else if (e.xproperty.atom == atom_desktop && (w = find_by_client(e.xproperty.window))) {
 					long was = w->desktop;
 					w->desktop = prop_card(w->client, atom_desktop, -1);
+					/* (g4-wm's workspace of windows that wait out of sight: this one comes out, as a new
+					 * one opens. Its program has drawn it long since: nothing to wait for.) */
+					if (was == WAITING_DESKTOP && here(w) && w->mapped) {
+						if (fx.fade && !cube.on && w->first_until <= 0) start_anim(w, A_OPEN, 0.22);
+						damage_win(w);
+					}
 					/* (Sent to another desktop: both pictures in the bar again.) */
 					if (sp.on && was != w->desktop) {
 						if (was >= 0 && was < SP_MAX) sp.made[was] = 0;

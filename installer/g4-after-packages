@@ -1,0 +1,34 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# g4-after-packages: what /etc/portage/bashrc does after each package (the programs' settings, the theme's rules,
+# /Applications), once for all the packages of an update. It looks at everything that's installed each time, so once at the end comes to the same.
+#
+#   g4-after-packages put-off PID    from now on, and for as long as that process lives, packages leave it (g4-update, before it installs)
+#   g4-after-packages                does it now if it was put off: g4-update as it ends, however that is, and g4-update-boot as the
+#                                    Mac starts after one that didn't get so far. Otherwise there's nothing to do.
+#
+# (A file says so, not a variable: Portage passes none of g4-update's on to a package's steps, and the file outlasts a power cut.)
+# G4_ROOT=/folder: look after the folders in there (for its test)
+set -u
+F=${G4_ROOT:-}/var/lib/g4linux/after-packages; RC=${G4_ROOT:-}/etc/portage/bashrc
+
+note() { mkdir -p "${F%/*}" && printf '%s\n' "$1" > "$F.new" && mv -f "$F.new" "$F"; }
+
+if [ "${1:-}" = put-off ]; then
+	# (The process, and when it began: another one may have its number after a restart.)
+	stat=$(cat "/proc/${2:?whose}/stat") && read -r -a word <<< "${stat##*) }" || exit 1
+	note "$2 ${word[19]}" && sync "$F" "${F%/*}"
+	exit
+fi
+[ -e "$F" ] || exit 0
+# Packages see to it themselves again from here on: one that an emerge puts in beside this, or after it, isn't missed.
+note "to be done"
+if [ -r "$RC" ]; then
+	(
+		ROOT=/
+		. "$RC"
+		# (A bashrc from before this did it after every package.)
+		if declare -F g4_after_packages; then g4_after_packages; elif declare -F post_pkg_postinst; then post_pkg_postinst; fi
+	) > /dev/null 2>&1 < /dev/null
+fi
+rm -f "$F"

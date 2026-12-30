@@ -212,6 +212,21 @@ void clamp_to_workarea(Client *c)
 		move_resize(c, x, y, c->w, c->h);
 }
 
+/* The work area is narrower than it was (WAS): a window that was wholly in it is moved across till it's in it again. */
+void move_in_across(Client *c, Rect was)
+{
+	if (!c->decorated || c->fullscreen || c->type == T_DOCK || c->type == T_DESKTOP)
+		return;
+	Rect f = frame_rect(c), wa = workarea_of(monitor_of(c));
+	int x = f.x;
+	if (f.x + f.w > wa.x + wa.w && f.x + f.w <= was.x + was.w)
+		x = wa.x + wa.w - f.w;
+	if (x < wa.x && f.x >= was.x)
+		x = wa.x;
+	if (x != f.x)
+		move_resize(c, c->x + x - f.x, c->y, c->w, c->h);
+}
+
 /* The screen has changed size: a window that no longer fits is made smaller (as far as
  * its minimum size lets it), and one that fits is moved wholly into the work area (it
  * was wholly on the screen before); one that can't fit keeps its title bar reachable. */

@@ -2150,6 +2150,14 @@ void text_new_window(void)
 	kind_menu(d);
 }
 
+gboolean text_present(void)
+{
+	Doc *d = front_doc();
+	if (d)
+		doc_show(d);
+	return d != NULL;
+}
+
 static void cmd_open(Doc *d)
 {
 	GtkWidget *dlg = gtk_file_chooser_dialog_new(_("Open"), d ? d->win : NULL, GTK_FILE_CHOOSER_ACTION_OPEN,

@@ -1,0 +1,1084 @@
+Blurs without divisions, and with AltiVec (G4 Linux).
+CSS blurs and shadows and SVG's feGaussianBlur are three box blurs across and three down, which FEGaussianBlurSoftwareApplier works out one
+channel at a time, with a division for each: 24 a pixel, and one takes a G4 23 cycles. Downwards it steps through memory a line
+at a time, too, so that nearly each pixel comes from memory anew. A page with a video and a blurred glow spent half of its time there.
+
+With AltiVec (FEGaussianBlurAltiVec.h, big-endian): all six passes are done in one walk down the picture. Four lines at a time are woven into
+columns, blurred across three times, and go straight into the three blurs down, each of which keeps just the lines it still needs. The
+picture is cut into strips so that these lines fit into the second-level cache; on a Mac with two processors the strips are shared out. The
+divisions are multiplications whose result is the same: for each box of 2 to 256 pixels an exact one is looked for beforehand with integers
+of 16 bits, above that it's done in floating point. The source is read where it is, not copied first.
+Without AltiVec: the same loops as before, with a multiplication in place of each division, and downwards line by line.
+
+Each pixel is the same as before. Proved against WebKit's own loops: every sum there can be for every box of 2 to 501 pixels, and 62,840
+pictures of 1x1 to 700x700 with every box size, all edge modes, colour and alpha alone, across only, down only, and sources that lie partly
+outside of the result.
+
+Measured on a PowerBook6,2 (7447, 1 GHz), radius, before and after: 960x471, 15: 506 and 34 ms; 1024x576, 8: 581 and 36 ms; 20: 688 and 45 ms;
+60: 1195 and 104 ms. Without AltiVec 2.3 times as fast as before.
+
+No switch. Test: scripts/tests/browser-blurred-picture.py
+
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/filters/software/FEGaussianBlurAltiVec.h
+@@ -0,0 +1,637 @@
++#pragma once
++
++#if defined(__ALTIVEC__) && CPU(BIG_ENDIAN)
++#define HAVE_ALTIVEC_BLUR 1
++
++#include <algorithm>
++#include <altivec.h>
++#include <array>
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++#undef bool
++#undef pixel
++#undef vector
++
++namespace WebCore {
++namespace AltiVecBlur {
++
++// A Gaussian blur is three times a box blur along the rows and one down the columns, each one rounded down to whole bytes before the next.
++// All of them run here in one walk down the picture, four rows at a time: what one has finished is still in the cache when the next one needs it.
++//
++// Along the rows the four rows are woven: one vector has a pixel of each, and the sums of all 16 channels move on together. Down the columns
++// a vector has four pixels of one row; every column has its sums, and of the rows only those within the box are kept, in a ring.
++
++using Bytes = __vector unsigned char;
++using Halves = __vector unsigned short;
++using SignedHalves = __vector signed short;
++using Words = __vector unsigned int;
++using SignedWords = __vector signed int;
++using Floats = __vector float;
++
++template<typename VectorType, typename T> static inline VectorType splat(T value)
++{
++    union {
++        T values[16 / sizeof(T)];
++        VectorType vector;
++    } result;
++    for (auto& item : result.values)
++        item = value;
++    return result.vector;
++}
++
++// The three ways to divide the sums by the box's size, all exact: floor(sum / size) for every sum up to 255 * size.
++
++// Up to 256: sums of 16 bits, stored 32768 lower as the multiplication has signs. One multiplication that keeps the high half does it
++// when the rounded reciprocal is near enough, for some sizes with 1 added to the sum.
++struct OneMultiplication {
++    struct Sums {
++        Halves even;
++        Halves odd;
++    };
++
++    static bool prepare(unsigned size, OneMultiplication& division)
++    {
++        if (size < 2 || size > 256)
++            return false;
++        unsigned shift = 31 - __builtin_clz(size - 1);
++        unsigned one = 1u << (15 + shift);
++        unsigned factor = one / size;
++        unsigned rest = one - factor * size;
++        unsigned start = 0;
++        if (rest) {
++            if (255 * rest <= factor)
++                start = 1;
++            else if (255 * size * (size - rest) < one)
++                ++factor;
++            else
++                return false;
++        }
++        division.factor = splat<SignedHalves, short>(factor);
++        division.shift = splat<Halves, unsigned short>(shift);
++        division.start = splat<Halves, unsigned short>(start - 32768);
++        return true;
++    }
++
++    Sums empty() const { return { start, start }; }
++
++    void __attribute__((always_inline)) move(Sums& sums, Bytes added, Bytes removed) const
++    {
++        const Halves eight = vec_splat_u16(8);
++        const Halves low = vec_sr(vec_splat_u16(-1), eight);
++        sums.even = vec_add(sums.even, vec_sub(vec_sr((Halves)added, eight), vec_sr((Halves)removed, eight)));
++        sums.odd = vec_add(sums.odd, vec_sub(vec_and((Halves)added, low), vec_and((Halves)removed, low)));
++    }
++
++    Bytes __attribute__((always_inline)) divide(const Sums& sums) const
++    {
++        const Bytes weave = { 1, 17, 3, 19, 5, 21, 7, 23, 9, 25, 11, 27, 13, 29, 15, 31 };
++        Halves even = vec_sr((Halves)vec_madds((SignedHalves)sums.even, factor, factor), shift);
++        Halves odd = vec_sr((Halves)vec_madds((SignedHalves)sums.odd, factor, factor), shift);
++        return vec_perm((Bytes)even, (Bytes)odd, weave);
++    }
++
++    SignedHalves factor;
++    Halves shift;
++    Halves start;
++};
++
++// Up to 256, for the sizes that need a reciprocal of 16 bits.
++struct TwoMultiplications {
++    using Sums = OneMultiplication::Sums;
++
++    static bool prepare(unsigned size, TwoMultiplications& division)
++    {
++        if (size < 2 || size > 256)
++            return false;
++        unsigned shift = 31 - __builtin_clz(size - 1);
++        unsigned one = 1u << (16 + shift);
++        unsigned factor = one / size;
++        unsigned rest = one - factor * size;
++        unsigned start = 0;
++        if (rest) {
++            if (rest <= 128)
++                start = 1;
++            else
++                ++factor;
++        }
++        division.factor = splat<Halves, unsigned short>(factor);
++        division.shift = splat<Halves, unsigned short>(shift);
++        division.start = splat<Halves, unsigned short>(start);
++        return true;
++    }
++
++    Sums empty() const { return { start, start }; }
++
++    void __attribute__((always_inline)) move(Sums& sums, Bytes added, Bytes removed) const
++    {
++        const Halves eight = vec_splat_u16(8);
++        const Halves low = vec_sr(vec_splat_u16(-1), eight);
++        sums.even = vec_add(sums.even, vec_sub(vec_sr((Halves)added, eight), vec_sr((Halves)removed, eight)));
++        sums.odd = vec_add(sums.odd, vec_sub(vec_and((Halves)added, low), vec_and((Halves)removed, low)));
++    }
++
++    Bytes __attribute__((always_inline)) divide(const Sums& sums) const
++    {
++        const Bytes high = { 0, 1, 16, 17, 4, 5, 20, 21, 8, 9, 24, 25, 12, 13, 28, 29 };
++        const Bytes weave = { 1, 17, 3, 19, 5, 21, 7, 23, 9, 25, 11, 27, 13, 29, 15, 31 };
++        Halves even = vec_sr((Halves)vec_perm((Bytes)vec_mule(sums.even, factor), (Bytes)vec_mulo(sums.even, factor), high), shift);
++        Halves odd = vec_sr((Halves)vec_perm((Bytes)vec_mule(sums.odd, factor), (Bytes)vec_mulo(sums.odd, factor), high), shift);
++        return vec_perm((Bytes)even, (Bytes)odd, weave);
++    }
++
++    Halves factor;
++    Halves shift;
++    Halves start;
++};
++
++// Above that: sums of 32 bits. A float holds them, and its product with a reciprocal that is never too small, exactly enough.
++struct FloatMultiplication {
++    struct Sums {
++        SignedWords pixel[4];
++    };
++
++    static bool prepare(unsigned size, FloatMultiplication& division)
++    {
++        float factor = 1.0f / size;
++        while (static_cast<double>(factor) * size < 1)
++            factor = std::nextafterf(factor, 1);
++        division.factor = splat<Floats, float>(factor);
++        return true;
++    }
++
++    Sums empty() const
++    {
++        const SignedWords zero = vec_splat_s32(0);
++        return { { zero, zero, zero, zero } };
++    }
++
++    void __attribute__((always_inline)) move(Sums& sums, Bytes added, Bytes removed) const
++    {
++        const __vector signed char signs = { 1, -1, 0, 0, 1, -1, 0, 0, 1, -1, 0, 0, 1, -1, 0, 0 };
++        const Bytes first = { 0, 16, 0, 0, 1, 17, 0, 0, 2, 18, 0, 0, 3, 19, 0, 0 };
++        const Bytes second = { 4, 20, 0, 0, 5, 21, 0, 0, 6, 22, 0, 0, 7, 23, 0, 0 };
++        const Bytes third = { 8, 24, 0, 0, 9, 25, 0, 0, 10, 26, 0, 0, 11, 27, 0, 0 };
++        const Bytes fourth = { 12, 28, 0, 0, 13, 29, 0, 0, 14, 30, 0, 0, 15, 31, 0, 0 };
++        sums.pixel[0] = vec_msum(signs, vec_perm(added, removed, first), sums.pixel[0]);
++        sums.pixel[1] = vec_msum(signs, vec_perm(added, removed, second), sums.pixel[1]);
++        sums.pixel[2] = vec_msum(signs, vec_perm(added, removed, third), sums.pixel[2]);
++        sums.pixel[3] = vec_msum(signs, vec_perm(added, removed, fourth), sums.pixel[3]);
++    }
++
++    SignedWords __attribute__((always_inline)) divideWords(SignedWords sums) const
++    {
++        return vec_cts(vec_madd(vec_ctf(sums, 0), factor, (Floats)vec_splat_s32(0)), 0);
++    }
++
++    Bytes __attribute__((always_inline)) divide(const Sums& sums) const
++    {
++        Halves left = (Halves)vec_pack(divideWords(sums.pixel[0]), divideWords(sums.pixel[1]));
++        Halves right = (Halves)vec_pack(divideWords(sums.pixel[2]), divideWords(sums.pixel[3]));
++        return vec_pack(left, right);
++    }
++
++    Floats factor;
++};
++
++struct Box {
++    int size { 0 };
++    int before { 0 };
++    int after { 0 };
++};
++
++static inline void __attribute__((always_inline)) turn(Words& a, Words& b, Words& c, Words& d)
++{
++    Words ac = vec_mergeh(a, c);
++    Words bd = vec_mergeh(b, d);
++    Words acLow = vec_mergel(a, c);
++    Words bdLow = vec_mergel(b, d);
++    a = vec_mergeh(ac, bd);
++    b = vec_mergel(ac, bd);
++    c = vec_mergeh(acLow, bdLow);
++    d = vec_mergel(acLow, bdLow);
++}
++
++// Four rows are woven into pixels[before] and further, with the edges around them.
++static inline void weaveRows(const std::array<const Bytes*, 4>& rows, Bytes* pixels, int width, const Box& box, bool keepsEdges)
++{
++    Bytes* woven = pixels + box.before;
++    for (int x = 0, block = 0; x < width; x += 4, ++block) {
++        Words a = (Words)rows[0][block];
++        Words b = (Words)rows[1][block];
++        Words c = (Words)rows[2][block];
++        Words d = (Words)rows[3][block];
++        turn(a, b, c, d);
++        woven[x] = (Bytes)a;
++        woven[x + 1] = (Bytes)b;
++        woven[x + 2] = (Bytes)c;
++        woven[x + 3] = (Bytes)d;
++    }
++    const Bytes zero = vec_splat_u8(0);
++    std::fill(pixels, woven, keepsEdges ? woven[0] : zero);
++    std::fill(woven + width, pixels + width + box.size, keepsEdges ? woven[width - 1] : zero);
++}
++
++// The result of pixel x takes the place of the one that leaves the box after it, so it's found at pixels[x].
++template<typename Division>
++static void blurWovenRows(const Division& storedDivision, Bytes* pixels, int width, int size)
++{
++    const Division division = storedDivision;
++    auto sums = division.empty();
++    const Bytes zero = vec_splat_u8(0);
++    for (int i = 0; i < size; ++i)
++        division.move(sums, pixels[i], zero);
++    const Bytes* ahead = pixels + size;
++    for (int x = 0; x < width; ++x) {
++        Bytes removed = pixels[x];
++        pixels[x] = division.divide(sums);
++        division.move(sums, ahead[x], removed);
++    }
++}
++
++struct ColumnRows {
++    const Bytes* woven { nullptr }; // The four rows that the boxes take in, either woven or one by one.
++    std::array<const Bytes*, 4> added;
++    std::array<const Bytes*, 4> removed;
++    std::array<Bytes*, 4> kept;
++    std::array<Bytes*, 4> result;
++};
++
++template<bool isWoven, bool clearsLines, typename Division>
++static void blurColumns(const Division& storedDivision, void* storedSums, const ColumnRows& rows, int blocks)
++{
++    const Division division = storedDivision;
++    auto* sums = static_cast<typename Division::Sums*>(storedSums);
++    const Bytes* woven = rows.woven;
++    auto [added0, added1, added2, added3] = rows.added;
++    auto [removed0, removed1, removed2, removed3] = rows.removed;
++    auto [kept0, kept1, kept2, kept3] = rows.kept;
++    auto [result0, result1, result2, result3] = rows.result;
++    for (int block = 0; block < blocks; ++block) {
++        if (!(block & 1)) {
++            __builtin_prefetch(removed0 + block + 8);
++            __builtin_prefetch(removed1 + block + 8);
++            __builtin_prefetch(removed2 + block + 8);
++            __builtin_prefetch(removed3 + block + 8);
++        }
++        // A cache line of the result that will be written as a whole need not be read from memory first.
++        if constexpr (clearsLines) {
++            if (!(block & 1) && block + 1 < blocks) {
++                asm volatile("dcbz 0,%0" : : "r"(result0 + block) : "memory");
++                asm volatile("dcbz 0,%0" : : "r"(result1 + block) : "memory");
++                asm volatile("dcbz 0,%0" : : "r"(result2 + block) : "memory");
++                asm volatile("dcbz 0,%0" : : "r"(result3 + block) : "memory");
++            }
++        }
++        Words a, b, c, d;
++        if constexpr (isWoven) {
++            a = (Words)woven[0];
++            b = (Words)woven[1];
++            c = (Words)woven[2];
++            d = (Words)woven[3];
++            woven += 4;
++            turn(a, b, c, d);
++        } else {
++            a = (Words)added0[block];
++            b = (Words)added1[block];
++            c = (Words)added2[block];
++            d = (Words)added3[block];
++        }
++        auto columnSums = sums[block];
++        // One after the other: a kept row takes the place of the one that leaves the box, and in a small box it may leave it again within these four.
++        Bytes removed = removed0[block];
++        kept0[block] = (Bytes)a;
++        division.move(columnSums, (Bytes)a, removed);
++        result0[block] = division.divide(columnSums);
++
++        removed = removed1[block];
++        kept1[block] = (Bytes)b;
++        division.move(columnSums, (Bytes)b, removed);
++        result1[block] = division.divide(columnSums);
++
++        removed = removed2[block];
++        kept2[block] = (Bytes)c;
++        division.move(columnSums, (Bytes)c, removed);
++        result2[block] = division.divide(columnSums);
++
++        removed = removed3[block];
++        kept3[block] = (Bytes)d;
++        division.move(columnSums, (Bytes)d, removed);
++        result3[block] = division.divide(columnSums);
++        sums[block] = columnSums;
++    }
++}
++
++template<typename Division>
++static void startColumns(const Division& division, void* storedSums, int blocks, const Bytes* edge, int size)
++{
++    auto* sums = static_cast<typename Division::Sums*>(storedSums);
++    const Bytes zero = vec_splat_u8(0);
++    for (int block = 0; block < blocks; ++block) {
++        auto columnSums = division.empty();
++        for (int i = 0; edge && i < size; ++i)
++            division.move(columnSums, edge[block], zero);
++        sums[block] = columnSums;
++    }
++}
++
++struct Division {
++    void prepare(unsigned size)
++    {
++        if (OneMultiplication::prepare(size, one))
++            kind = Kind::OneMultiplication;
++        else if (TwoMultiplications::prepare(size, two))
++            kind = Kind::TwoMultiplications;
++        else {
++            FloatMultiplication::prepare(size, wide);
++            kind = Kind::Float;
++        }
++    }
++
++    template<typename Function> void apply(const Function& function) const
++    {
++        switch (kind) {
++        case Kind::OneMultiplication:
++            return function(one);
++        case Kind::TwoMultiplications:
++            return function(two);
++        case Kind::Float:
++            return function(wide);
++        }
++    }
++
++    size_t vectorsPerBlock() const { return (kind == Kind::Float ? sizeof(FloatMultiplication::Sums) : sizeof(OneMultiplication::Sums)) / 16; }
++
++    enum class Kind : uint8_t { OneMultiplication, TwoMultiplications, Float } kind { Kind::OneMultiplication };
++    OneMultiplication one;
++    TwoMultiplications two;
++    FloatMultiplication wide;
++};
++
++struct Picture {
++    const uint8_t* source { nullptr }; // Four bytes for a pixel, rows without a gap. Around it, within the result, everything is 0.
++    int sourceWidth { 0 };
++    int sourceHeight { 0 };
++    int sourceX { 0 }; // Where it lies in the result.
++    int sourceY { 0 };
++    uint8_t* result { nullptr };
++    int width { 0 };
++    int height { 0 };
++    bool keepsEdges { false }; // The pixels at the edges go on outside of the picture. Otherwise there's nothing there.
++    bool onlyAlpha { false }; // The other three bytes of the result stay as they are.
++    Box across[3];
++    Box down[3];
++};
++
++// The columns from firstColumn to endColumn of the result. Every blur works on the columns that the next one needs and no others, so that
++// a picture can be shared among processors, or cut into pieces whose rows fit in the cache.
++class Part {
++public:
++    // Both must be divisible by 4, but for the end of the picture.
++    Part(const Picture& picture, int firstColumn, int endColumn)
++        : m_picture(picture)
++    {
++        m_first[3] = firstColumn;
++        m_end[3] = endColumn;
++        for (int i = 2; i >= 0; --i) {
++            const auto& across = picture.across[i];
++            m_first[i] = across.size ? std::max(0, m_first[i + 1] - across.before) / 4 * 4 : m_first[i + 1];
++            m_end[i] = across.size ? std::min(picture.width, (m_end[i + 1] + across.after - 1 + 3) / 4 * 4) : m_end[i + 1];
++        }
++        for (int i = 0; i < 3; ++i) {
++            if (picture.across[i].size)
++                m_stages[i].across.prepare(picture.across[i].size);
++            if (picture.down[i].size)
++                m_stages[i].down.prepare(picture.down[i].size);
++        }
++        m_memorySize = layOut(nullptr);
++    }
++
++    size_t memorySize() const { return m_memorySize; }
++
++    // The memory must be aligned to 16 bytes, better to 32.
++    void run(uint8_t* memory)
++    {
++        layOut(memory);
++        std::fill_n(m_zeroRow, blocks(0), (Bytes)vec_splat_u8(0));
++        for (int y = 0; y < m_picture.height; y += 4) {
++            std::array<const Bytes*, 4> rows;
++            for (int i = 0; i < 4; ++i)
++                rows[i] = y + i < m_picture.height ? sourceRow(y + i, m_sourceRows + i * blocks(0)) : edgeBelow(rows[i - 1]);
++            push(0, rows);
++        }
++    }
++
++private:
++    struct Stage {
++        Division across;
++        Division down;
++        Bytes* ring { nullptr }; // The rows that are in the boxes down the columns.
++        int ringRows { 0 };
++        Bytes* sums { nullptr };
++        Bytes* firstRow { nullptr };
++        Bytes* finishedRows { nullptr }; // The last eight, for the next blur.
++        int taken { 0 };
++        int finished { 0 };
++    };
++
++    int blocks(int index) const { return (m_end[index] - m_first[index] + 3) / 4; }
++
++    size_t layOut(uint8_t* memory)
++    {
++        size_t used = 0;
++        auto place = [&](size_t vectors) {
++            auto* result = memory ? reinterpret_cast<Bytes*>(memory + used) : nullptr;
++            used += (vectors * 16 + 31) / 32 * 32;
++            return result;
++        };
++        m_zeroRow = place(blocks(0));
++        m_unusedRow = place(blocks(0));
++        m_sourceRows = place(4 * blocks(0));
++        size_t wovenSize = 0;
++        for (int i = 0; i < 3; ++i)
++            wovenSize = std::max<size_t>(wovenSize, 4 * blocks(i) + m_picture.across[i].size);
++        m_woven = place(wovenSize);
++        for (int i = 0; i < 3; ++i) {
++            auto& stage = m_stages[i];
++            const size_t rowSize = blocks(i + 1);
++            if (m_picture.down[i].size) {
++                stage.sums = place(rowSize * stage.down.vectorsPerBlock());
++                stage.firstRow = m_picture.keepsEdges ? place(rowSize) : m_zeroRow;
++                stage.ringRows = std::min(m_picture.down[i].size, m_picture.height);
++                stage.ring = place(stage.ringRows * rowSize);
++            }
++            stage.finishedRows = place(8 * rowSize);
++        }
++        return used;
++    }
++
++    const Bytes* sourceRow(int y, Bytes* copy) const
++    {
++        y -= m_picture.sourceY;
++        if (y < 0 || y >= m_picture.sourceHeight)
++            return m_zeroRow;
++        const int first = std::max(m_first[0], m_picture.sourceX);
++        const int end = std::min(m_end[0], m_picture.sourceX + m_picture.sourceWidth);
++        if (first >= end)
++            return m_zeroRow;
++        const uint8_t* row = m_picture.source + 4 * (static_cast<size_t>(y) * m_picture.sourceWidth + first - m_picture.sourceX);
++        // The processor fetches the row by itself meanwhile, 32 bytes at a time.
++        vec_dst(row, 2 << 24 | std::min((end - first) / 8 + 1, 255) << 16 | 32, 0);
++        auto* target = reinterpret_cast<uint8_t*>(copy);
++        memset(target, 0, 4 * (first - m_first[0]));
++        memcpy(target + 4 * (first - m_first[0]), row, 4 * (end - first));
++        memset(target + 4 * (end - m_first[0]), 0, 16 * blocks(0) - 4 * (end - m_first[0]));
++        return copy;
++    }
++
++    const Bytes* edgeBelow(const Bytes* lastRow) const { return m_picture.keepsEdges ? lastRow : m_zeroRow; }
++
++    // Four rows go through a blur, and what it has finished goes on to the next one.
++    void push(int index, const std::array<const Bytes*, 4>& rows)
++    {
++        auto& stage = m_stages[index];
++        const auto& across = m_picture.across[index];
++        const Bytes* woven = nullptr;
++        if (across.size && std::ranges::any_of(rows, [&](auto* row) { return row != m_zeroRow; })) {
++            const int width = m_end[index] - m_first[index];
++            weaveRows(rows, m_woven, width, across, m_picture.keepsEdges);
++            stage.across.apply([&](auto& division) {
++                blurWovenRows(division, m_woven, width, across.size);
++            });
++            woven = m_woven + m_first[index + 1] - m_first[index];
++        }
++        if (!m_picture.down[index].size) {
++            passOn(index, woven);
++            return;
++        }
++        blurDown(index, woven, rows);
++        if (stage.taken < m_picture.height)
++            return;
++        const Bytes* edge = edgeBelow(stage.ring + ((m_picture.height - 1) % stage.ringRows) * blocks(index + 1));
++        while (stage.finished < m_picture.height)
++            blurDown(index, nullptr, { edge, edge, edge, edge });
++    }
++
++    void blurDown(int index, const Bytes* woven, const std::array<const Bytes*, 4>& added)
++    {
++        auto& stage = m_stages[index];
++        const auto& down = m_picture.down[index];
++        const int rowSize = blocks(index + 1);
++        if (!stage.taken) {
++            if (m_picture.keepsEdges) {
++                for (int block = 0; block < rowSize; ++block) {
++                    if (woven)
++                        stage.firstRow[block] = (Bytes)vec_mergeh(vec_mergeh((Words)woven[4 * block], (Words)woven[4 * block + 2]), vec_mergeh((Words)woven[4 * block + 1], (Words)woven[4 * block + 3]));
++                    else
++                        stage.firstRow[block] = added[0][block];
++                }
++            }
++            stage.down.apply([&](auto& division) {
++                startColumns(division, stage.sums, rowSize, m_picture.keepsEdges ? stage.firstRow : nullptr, down.size);
++            });
++        }
++
++        ColumnRows rows;
++        rows.woven = woven;
++        rows.added = added;
++        const int firstFinished = stage.finished;
++        for (int i = 0; i < 4; ++i) {
++            const int row = stage.taken + i;
++            const int result = row + 1 - down.after;
++            rows.removed[i] = row < down.size ? stage.firstRow : stage.ring + ((row - down.size) % stage.ringRows) * rowSize;
++            rows.kept[i] = row < m_picture.height ? stage.ring + (row % stage.ringRows) * rowSize : m_unusedRow;
++            rows.result[i] = result >= 0 && result < m_picture.height ? resultRow(index, result) : m_unusedRow;
++        }
++        stage.taken += 4;
++        stage.finished = std::clamp(stage.taken + 1 - down.after, 0, m_picture.height);
++        stage.down.apply([&](auto& division) {
++            const bool clears = index == 2 && canWriteToTarget() && !(reinterpret_cast<uintptr_t>(target(0)) % 32) && !(m_picture.width % 8);
++            if (woven)
++                clears ? blurColumns<true, true>(division, stage.sums, rows, rowSize) : blurColumns<true, false>(division, stage.sums, rows, rowSize);
++            else
++                clears ? blurColumns<false, true>(division, stage.sums, rows, rowSize) : blurColumns<false, false>(division, stage.sums, rows, rowSize);
++        });
++        handOver(index, firstFinished);
++    }
++
++    // Without a blur down the columns.
++    void passOn(int index, const Bytes* woven)
++    {
++        auto& stage = m_stages[index];
++        const int firstFinished = stage.finished;
++        std::array<Bytes*, 4> rows;
++        for (int i = 0; i < 4; ++i)
++            rows[i] = stage.taken + i < m_picture.height ? resultRow(index, stage.taken + i) : m_unusedRow;
++        stage.taken += 4;
++        stage.finished = std::min(stage.taken, m_picture.height);
++        for (int block = 0; block < blocks(index + 1); ++block) {
++            Words a = (Words)vec_splat_u32(0), b = a, c = a, d = a;
++            if (woven) {
++                a = (Words)woven[4 * block];
++                b = (Words)woven[4 * block + 1];
++                c = (Words)woven[4 * block + 2];
++                d = (Words)woven[4 * block + 3];
++                turn(a, b, c, d);
++            }
++            rows[0][block] = (Bytes)a;
++            rows[1][block] = (Bytes)b;
++            rows[2][block] = (Bytes)c;
++            rows[3][block] = (Bytes)d;
++        }
++        handOver(index, firstFinished);
++    }
++
++    uint8_t* target(int y) const { return m_picture.result + 4 * (static_cast<size_t>(y) * m_picture.width + m_first[3]); }
++
++    bool canWriteToTarget() const { return !m_picture.onlyAlpha && !(m_picture.width % 4) && !(reinterpret_cast<uintptr_t>(m_picture.result) % 16); }
++
++    Bytes* resultRow(int index, int y) const
++    {
++        if (index == 2 && canWriteToTarget())
++            return reinterpret_cast<Bytes*>(target(y));
++        return m_stages[index].finishedRows + (y % 8) * blocks(index + 1);
++    }
++
++    void handOver(int index, int firstFinished)
++    {
++        auto& stage = m_stages[index];
++        if (index == 2) {
++            for (int y = firstFinished; y < stage.finished && !canWriteToTarget(); ++y)
++                writeRow(target(y), reinterpret_cast<const uint8_t*>(resultRow(index, y)), m_end[3] - m_first[3]);
++            return;
++        }
++        auto& next = m_stages[index + 1];
++        while (next.taken < m_picture.height && stage.finished >= std::min(next.taken + 4, m_picture.height)) {
++            std::array<const Bytes*, 4> rows;
++            for (int i = 0; i < 4; ++i)
++                rows[i] = next.taken + i < m_picture.height ? resultRow(index, next.taken + i) : edgeBelow(rows[i - 1]);
++            push(index + 1, rows);
++        }
++    }
++
++    void writeRow(uint8_t* target, const uint8_t* row, int width) const
++    {
++        if (!m_picture.onlyAlpha) {
++            memcpy(target, row, 4 * width);
++            return;
++        }
++        for (int i = 3; i < 4 * width; i += 4)
++            target[i] = row[i];
++    }
++
++    const Picture& m_picture;
++    std::array<int, 4> m_first; // The columns that a blur gets, and at last those of the result.
++    std::array<int, 4> m_end;
++    std::array<Stage, 3> m_stages;
++    size_t m_memorySize { 0 };
++    Bytes* m_zeroRow { nullptr };
++    Bytes* m_unusedRow { nullptr };
++    Bytes* m_sourceRows { nullptr };
++    Bytes* m_woven { nullptr };
++};
++
++} // namespace AltiVecBlur
++} // namespace WebCore
++
++#endif // defined(__ALTIVEC__) && CPU(BIG_ENDIAN)
+--- a/Source/WebCore/platform/graphics/filters/software/FEGaussianBlurSoftwareApplier.cpp
++++ b/Source/WebCore/platform/graphics/filters/software/FEGaussianBlurSoftwareApplier.cpp
+@@ -33,6 +33,9 @@
+ #include "GraphicsContext.h"
+ #include "ImageBuffer.h"
+ #include "PixelBuffer.h"
++#if USE(CAIRO)
++#include "FEGaussianBlurAltiVec.h"
++#endif
+ #include <JavaScriptCore/TypedArrayInlines.h>
+ #include <wtf/MathExtras.h>
+ #include <wtf/StdLibExtras.h>
+@@ -76,168 +79,89 @@
+     }
+ }
+ 
+-// This function only operates on Alpha channel.
+-inline void FEGaussianBlurSoftwareApplier::boxBlurAlphaOnly(const PixelBuffer& srcPixelBuffer, PixelBuffer& dstPixelBuffer, unsigned dx, int& dxLeft, int& dxRight, int& stride, int& strideLine, int& effectWidth, int& effectHeight, const int& maxKernelSize)
++// floor(sum / size) without a division, exact for every sum of 'size' bytes.
++class BoxReciprocal {
++public:
++    explicit BoxReciprocal(unsigned size)
++        : m_factor(std::numeric_limits<uint32_t>::max() / size + 1)
++    {
++    }
++
++    uint8_t divide(unsigned sum) const { return static_cast<uint64_t>(sum) * m_factor >> 32; }
++
++private:
++    uint32_t m_factor;
++};
++
++// Of an alpha image only the last of the four channels is touched.
++template<int firstChannel>
++static void boxBlurAcross(const PixelBuffer& sourcePixelBuffer, PixelBuffer& resultPixelBuffer, unsigned size, int before, int after, int width, int height, bool keepsEdges)
+ {
+-    auto srcData = srcPixelBuffer.bytes();
+-    auto dstData = dstPixelBuffer.bytes();
+-    // Memory alignment is: RGBA, zero-index based.
+-    const int channel = 3;
++    static constexpr std::array<uint8_t, 4> nothing { };
++    const BoxReciprocal reciprocal(size);
++    const size_t rowBytes = 4 * static_cast<size_t>(width);
+ 
+-    for (int y = 0; y < effectHeight; ++y) {
+-        int line = y * strideLine;
+-        int sum = 0;
++    for (int y = 0; y < height; ++y) {
++        const uint8_t* source = sourcePixelBuffer.bytes().subspan(y * rowBytes, rowBytes).data();
++        uint8_t* result = resultPixelBuffer.bytes().subspan(y * rowBytes, rowBytes).data();
++        const uint8_t* leftEdge = keepsEdges ? source : nothing.data();
++        const uint8_t* rightEdge = keepsEdges ? source + rowBytes - 4 : nothing.data();
+ 
+         // Fill the kernel.
+-        for (int i = 0; i < maxKernelSize; ++i) {
+-            unsigned offset = line + i * stride;
+-            auto srcSpan = srcData.subspan(offset);
+-            sum += srcSpan[channel];
++        std::array<unsigned, 4> sums { };
++        for (int channel = firstChannel; channel < 4; ++channel)
++            sums[channel] = before * leftEdge[channel];
++        for (int x = 0; x < after; ++x) {
++            const uint8_t* added = x < width ? source + 4 * x : rightEdge;
++            for (int channel = firstChannel; channel < 4; ++channel)
++                sums[channel] += added[channel];
+         }
+ 
+         // Blurring.
+-        for (int x = 0; x < effectWidth; ++x) {
+-            unsigned pixelByteOffset = line + x * stride + channel;
+-            dstData[pixelByteOffset] = static_cast<uint8_t>(sum / dx);
+-
+-            // Shift kernel.
+-            if (x >= dxLeft) {
+-                unsigned leftOffset = pixelByteOffset - dxLeft * stride;
+-                sum -= srcData[leftOffset];
++        for (int x = 0; x < width; ++x) {
++            const uint8_t* removed = x >= before ? source + 4 * (x - before) : leftEdge;
++            const uint8_t* added = x + after < width ? source + 4 * (x + after) : rightEdge;
++            for (int channel = firstChannel; channel < 4; ++channel) {
++                result[4 * x + channel] = reciprocal.divide(sums[channel]);
++                sums[channel] += added[channel] - removed[channel];
+             }
+-
+-            if (x + dxRight < effectWidth) {
+-                unsigned rightOffset = pixelByteOffset + dxRight * stride;
+-                sum += srcData[rightOffset];
+-            }
+         }
+     }
+ }
+ 
+-inline void FEGaussianBlurSoftwareApplier::boxBlur(const PixelBuffer& srcPixelBuffer, PixelBuffer& dstPixelBuffer, unsigned dx, int dxLeft, int dxRight, int stride, int strideLine, int effectWidth, int effectHeight, bool alphaImage, EdgeModeType edgeMode)
++// Row by row, with a sum for every column: going down one column after the other would leave the processor's cache with every pixel.
++template<int firstChannel>
++static void boxBlurDown(const PixelBuffer& sourcePixelBuffer, PixelBuffer& resultPixelBuffer, unsigned size, int before, int after, int width, int height, bool keepsEdges)
+ {
+-    const int maxKernelSize = std::min(dxRight, effectWidth);
+-    if (alphaImage)
+-        return boxBlurAlphaOnly(srcPixelBuffer, dstPixelBuffer, dx, dxLeft, dxRight, stride, strideLine,  effectWidth, effectHeight, maxKernelSize);
++    static constexpr int step = firstChannel ? 4 : 1;
++    const BoxReciprocal reciprocal(size);
++    const size_t rowBytes = 4 * static_cast<size_t>(width);
++    const Vector<uint8_t> nothing(rowBytes, 0);
++    Vector<unsigned> sums(rowBytes, 0);
+ 
+-    auto srcData = srcPixelBuffer.bytes();
+-    auto dstData = dstPixelBuffer.bytes();
++    auto sourceRow = [&](int y) -> const uint8_t* {
++        if (!keepsEdges && (y < 0 || y >= height))
++            return nothing.span().data();
++        return sourcePixelBuffer.bytes().subspan(std::clamp(y, 0, height - 1) * rowBytes, rowBytes).data();
++    };
+ 
+-    // Concerning the array width/length: it is Element size + Margin + Border. The number of pixels will be
+-    // P = width * height * channels.
+-    for (int y = 0; y < effectHeight; ++y) {
+-        int line = y * strideLine;
+-        int sumR = 0, sumG = 0, sumB = 0, sumA = 0;
+-
+-        if (edgeMode == EdgeModeType::None) {
+-            // Fill the kernel.
+-            for (int i = 0; i < maxKernelSize; ++i) {
+-                unsigned offset = line + i * stride;
+-                auto srcSpan = srcData.subspan(offset);
+-                sumR += srcSpan[0];
+-                sumG += srcSpan[1];
+-                sumB += srcSpan[2];
+-                sumA += srcSpan[3];
+-            }
+-
+-            // Blurring.
+-            for (int x = 0; x < effectWidth; ++x) {
+-                unsigned pixelByteOffset = line + x * stride;
+-                auto dstSpan = dstData.subspan(pixelByteOffset);
+-
+-                dstSpan[0] = static_cast<uint8_t>(sumR / dx);
+-                dstSpan[1] = static_cast<uint8_t>(sumG / dx);
+-                dstSpan[2] = static_cast<uint8_t>(sumB / dx);
+-                dstSpan[3] = static_cast<uint8_t>(sumA / dx);
+-
+-                // Shift kernel.
+-                if (x >= dxLeft) {
+-                    unsigned leftOffset = pixelByteOffset - dxLeft * stride;
+-                    auto srcSpan = srcData.subspan(leftOffset);
+-                    sumR -= srcSpan[0];
+-                    sumG -= srcSpan[1];
+-                    sumB -= srcSpan[2];
+-                    sumA -= srcSpan[3];
+-                }
+-
+-                if (x + dxRight < effectWidth) {
+-                    unsigned rightOffset = pixelByteOffset + dxRight * stride;
+-                    auto srcSpan = srcData.subspan(rightOffset);
+-                    sumR += srcSpan[0];
+-                    sumG += srcSpan[1];
+-                    sumB += srcSpan[2];
+-                    sumA += srcSpan[3];
+-                }
+-            }
+-
+-        } else {
+-            // FIXME: Add support for 'wrap' here.
+-            // Get edge values for edgeMode 'duplicate'.
+-            auto edgeValueLeft = srcData.subspan(line);
+-            auto edgeValueRight  = srcData.subspan(line + (effectWidth - 1) * stride);
+-
+-            // Fill the kernel.
+-            for (int i = dxLeft * -1; i < dxRight; ++i) {
+-                if (i < 0) {
+-                    sumR += edgeValueLeft[0];
+-                    sumG += edgeValueLeft[1];
+-                    sumB += edgeValueLeft[2];
+-                    sumA += edgeValueLeft[3];
+-                } else if (i >= effectWidth) {
+-                    sumR += edgeValueRight[0];
+-                    sumG += edgeValueRight[1];
+-                    sumB += edgeValueRight[2];
+-                    sumA += edgeValueRight[3];
+-                } else {
+-                    // Is this right for negative values of 'i'?
+-                    unsigned offset = line + i * stride;
+-                    auto srcSpan = srcData.subspan(offset);
+-                    sumR += srcSpan[0];
+-                    sumG += srcSpan[1];
+-                    sumB += srcSpan[2];
+-                    sumA += srcSpan[3];
+-                }
+-            }
+-
+-            // Blurring.
+-            for (int x = 0; x < effectWidth; ++x) {
+-                unsigned pixelByteOffset = line + x * stride;
+-                auto dstSpan = dstData.subspan(pixelByteOffset);
++    // Fill the kernel.
++    unsigned* columnSums = sums.mutableSpan().data();
++    for (int y = -before; y < after; ++y) {
++        const uint8_t* added = sourceRow(y);
++        for (size_t i = firstChannel; i < rowBytes; i += step)
++            columnSums[i] += added[i];
++    }
+ 
+-                dstSpan[0] = static_cast<uint8_t>(sumR / dx);
+-                dstSpan[1] = static_cast<uint8_t>(sumG / dx);
+-                dstSpan[2] = static_cast<uint8_t>(sumB / dx);
+-                dstSpan[3] = static_cast<uint8_t>(sumA / dx);
+-
+-                // Shift kernel.
+-                if (x < dxLeft) {
+-                    sumR -= edgeValueLeft[0];
+-                    sumG -= edgeValueLeft[1];
+-                    sumB -= edgeValueLeft[2];
+-                    sumA -= edgeValueLeft[3];
+-                } else {
+-                    unsigned leftOffset = pixelByteOffset - dxLeft * stride;
+-                    auto srcSpan = srcData.subspan(leftOffset);
+-                    sumR -= srcSpan[0];
+-                    sumG -= srcSpan[1];
+-                    sumB -= srcSpan[2];
+-                    sumA -= srcSpan[3];
+-                }
+-
+-                if (x + dxRight >= effectWidth) {
+-                    sumR += edgeValueRight[0];
+-                    sumG += edgeValueRight[1];
+-                    sumB += edgeValueRight[2];
+-                    sumA += edgeValueRight[3];
+-                } else {
+-                    unsigned rightOffset = pixelByteOffset + dxRight * stride;
+-                    auto srcSpan = srcData.subspan(rightOffset);
+-                    sumR += srcSpan[0];
+-                    sumG += srcSpan[1];
+-                    sumB += srcSpan[2];
+-                    sumA += srcSpan[3];
+-                }
+-            }
++    // Blurring.
++    for (int y = 0; y < height; ++y) {
++        const uint8_t* removed = sourceRow(y - before);
++        const uint8_t* added = sourceRow(y + after);
++        uint8_t* result = resultPixelBuffer.bytes().subspan(y * rowBytes, rowBytes).data();
++        for (size_t i = firstChannel; i < rowBytes; i += step) {
++            unsigned sum = columnSums[i];
++            result[i] = reciprocal.divide(sum);
++            columnSums[i] = sum + added[i] - removed[i];
+         }
+     }
+ }
+@@ -291,11 +215,17 @@
+ 
+ inline void FEGaussianBlurSoftwareApplier::boxBlurUnaccelerated(PixelBuffer& ioBuffer, PixelBuffer& tempBuffer, unsigned kernelSizeX, unsigned kernelSizeY, int stride, IntSize& paintSize, bool isAlphaImage, EdgeModeType edgeMode)
+ {
++    UNUSED_PARAM(stride);
+     int dxLeft = 0;
+     int dxRight = 0;
+     int dyLeft = 0;
+     int dyRight = 0;
+-    
++
++    // FIXME: Add support for 'wrap' here. An alpha image has no edge mode.
++    const bool keepsEdges = !isAlphaImage && edgeMode != EdgeModeType::None;
++    auto blurAcross = isAlphaImage ? boxBlurAcross<3> : boxBlurAcross<0>;
++    auto blurDown = isAlphaImage ? boxBlurDown<3> : boxBlurDown<0>;
++
+     auto* fromBuffer = &ioBuffer;
+     auto* toBuffer = &tempBuffer;
+ 
+@@ -306,9 +236,9 @@
+             if (!isAlphaImage)
+                 boxBlurNEON(*fromBuffer, *toBuffer, kernelSizeX, dxLeft, dxRight, 4, stride, paintSize.width(), paintSize.height());
+             else
+-                boxBlur(*fromBuffer, *toBuffer, kernelSizeX, dxLeft, dxRight, 4, stride, paintSize.width(), paintSize.height(), true, edgeMode);
++                blurAcross(*fromBuffer, *toBuffer, kernelSizeX, dxLeft, dxRight, paintSize.width(), paintSize.height(), keepsEdges);
+ #else
+-            boxBlur(*fromBuffer, *toBuffer, kernelSizeX, dxLeft, dxRight, 4, stride, paintSize.width(), paintSize.height(), isAlphaImage, edgeMode);
++            blurAcross(*fromBuffer, *toBuffer, kernelSizeX, dxLeft, dxRight, paintSize.width(), paintSize.height(), keepsEdges);
+ #endif
+             std::swap(fromBuffer, toBuffer);
+         }
+@@ -319,9 +249,9 @@
+             if (!isAlphaImage)
+                 boxBlurNEON(*fromBuffer, *toBuffer, kernelSizeY, dyLeft, dyRight, stride, 4, paintSize.height(), paintSize.width());
+             else
+-                boxBlur(*fromBuffer, *toBuffer, kernelSizeY, dyLeft, dyRight, stride, 4, paintSize.height(), paintSize.width(), true, edgeMode);
++                blurDown(*fromBuffer, *toBuffer, kernelSizeY, dyLeft, dyRight, paintSize.width(), paintSize.height(), keepsEdges);
+ #else
+-            boxBlur(*fromBuffer, *toBuffer, kernelSizeY, dyLeft, dyRight, stride, 4, paintSize.height(), paintSize.width(), isAlphaImage, edgeMode);
++            blurDown(*fromBuffer, *toBuffer, kernelSizeY, dyLeft, dyRight, paintSize.width(), paintSize.height(), keepsEdges);
+ #endif
+             std::swap(fromBuffer, toBuffer);
+         }
+@@ -435,6 +365,83 @@
+     boxBlurGeneric(ioBuffer, tempBuffer, kernelSizeX, kernelSizeY, paintSize, isAlphaImage, edgeMode);
+ }
+ 
++#if HAVE(ALTIVEC_BLUR)
++struct AltiVecBlurWork {
++    std::span<AltiVecBlur::Part> parts;
++    MallocSpan<uint8_t, FastAlignedMalloc> memory;
++};
++
++static void blurParts(AltiVecBlurWork* work)
++{
++    for (auto& part : work->parts)
++        part.run(work->memory.mutableSpan().data());
++}
++
++bool FEGaussianBlurSoftwareApplier::applyAltiVec(const PixelBuffer& source, const IntPoint& locationInSource, PixelBuffer& destination, unsigned kernelSizeX, unsigned kernelSizeY, bool isAlphaImage, EdgeModeType edgeMode)
++{
++    if (!kernelSizeX && !kernelSizeY)
++        return false;
++
++    AltiVecBlur::Picture picture;
++    picture.source = source.bytes().data();
++    picture.sourceWidth = source.size().width();
++    picture.sourceHeight = source.size().height();
++    picture.sourceX = -locationInSource.x();
++    picture.sourceY = -locationInSource.y();
++    picture.result = destination.bytes().data();
++    picture.width = destination.size().width();
++    picture.height = destination.size().height();
++    picture.keepsEdges = !isAlphaImage && edgeMode != EdgeModeType::None;
++    picture.onlyAlpha = isAlphaImage;
++    int reach = 0;
++    int before = 0;
++    int after = 0;
++    for (int i = 0; i < 3 && kernelSizeX; ++i) {
++        kernelPosition(i, kernelSizeX, before, after);
++        picture.across[i] = { static_cast<int>(kernelSizeX), before, after };
++        reach += kernelSizeX;
++    }
++    for (int i = 0; i < 3 && kernelSizeY; ++i) {
++        kernelPosition(i, kernelSizeY, before, after);
++        picture.down[i] = { static_cast<int>(kernelSizeY), before, after };
++    }
++
++    // The rows within the boxes are needed once more when they leave them. In strips of the picture that are not too wide they are still in the
++    // second cache by then; but each strip needs some more columns than its own, so there aren't many, and none where these would be most of the work.
++    static constexpr size_t cacheForRows = 200 * KB;
++    const size_t memoryInOnePiece = AltiVecBlur::Part(picture, 0, picture.width).memorySize();
++    const int strips = std::min<size_t>((memoryInOnePiece + cacheForRows - 1) / cacheForRows, 4);
++    int pieces = std::clamp(picture.width / std::max(reach, 64), 1, strips);
++
++    // Another processor is woken for more than about a millisecond of work.
++    static constexpr int minimalArea = 200 * 200;
++    const int processors = std::clamp(std::min(picture.width / std::max(reach, 64), picture.width * picture.height / minimalArea), 1, 8);
++    ParallelJobs<AltiVecBlurWork> parallelJobs(&blurParts, processors);
++    const int jobs = parallelJobs.numberOfJobs();
++    pieces = (pieces + jobs - 1) / jobs * jobs;
++
++    const int blocks = (picture.width + 3) / 4;
++    Vector<AltiVecBlur::Part> parts;
++    for (int i = 0; i < pieces; ++i)
++        parts.append({ picture, blocks * i / pieces * 4, std::min(picture.width, blocks * (i + 1) / pieces * 4) });
++    bool hasMemory = true;
++    for (int job = 0; job < jobs; ++job) {
++        auto& work = parallelJobs.parameter(job);
++        work.parts = parts.mutableSpan().subspan(pieces / jobs * job, pieces / jobs);
++        size_t memorySize = 0;
++        for (auto& part : work.parts)
++            memorySize = std::max(memorySize, part.memorySize());
++        work.memory = MallocSpan<uint8_t, FastAlignedMalloc>::tryAlignedMalloc(32, memorySize);
++        hasMemory = hasMemory && !!work.memory;
++    }
++    // Threads that have been taken must be given work, or they are never free again.
++    for (int job = 0; job < jobs && !hasMemory; ++job)
++        parallelJobs.parameter(job).parts = { };
++    parallelJobs.execute();
++    return hasMemory;
++}
++#endif
++
+ bool FEGaussianBlurSoftwareApplier::apply(const Filter& filter, std::span<const Ref<FilterImage>> inputs, FilterImage& result) const
+ {
+     Ref input = inputs[0];
+@@ -444,12 +451,26 @@
+         return false;
+ 
+     auto effectDrawingRect = result.absoluteImageRectRelativeTo(input);
++    auto kernelSize = m_effect->calculateKernelSize(filter, { m_effect->stdDeviationX(), m_effect->stdDeviationY() });
++
++#if HAVE(ALTIVEC_BLUR)
++    // It reads the input where it is. Of an alpha image it writes nothing but the alpha.
++    if (RefPtr inputPixelBuffer = input->pixelBuffer(AlphaPremultiplication::Premultiplied)) {
++        if (result.isAlphaImage()) {
++            if (kernelSize.width() && kernelSize.height())
++                input->copyPixelBuffer(*destinationPixelBuffer, effectDrawingRect);
++            else
++                destinationPixelBuffer->zeroFill();
++        }
++        if (applyAltiVec(*inputPixelBuffer, effectDrawingRect.location(), *destinationPixelBuffer, kernelSize.width(), kernelSize.height(), result.isAlphaImage(), m_effect->edgeMode()))
++            return true;
++    }
++#endif
++
+     input->copyPixelBuffer(*destinationPixelBuffer, effectDrawingRect);
+     if (!m_effect->stdDeviationX() && !m_effect->stdDeviationY())
+         return true;
+ 
+-    auto kernelSize = m_effect->calculateKernelSize(filter, { m_effect->stdDeviationX(), m_effect->stdDeviationY() });
+-
+     IntSize paintSize = result.absoluteImageRect().size();
+     auto tempBuffer = destinationPixelBuffer->createScratchPixelBuffer(paintSize);
+     if (!tempBuffer)
+--- a/Source/WebCore/platform/graphics/filters/software/FEGaussianBlurSoftwareApplier.h
++++ b/Source/WebCore/platform/graphics/filters/software/FEGaussianBlurSoftwareApplier.h
+@@ -56,15 +56,13 @@
+ 
+     static inline void kernelPosition(int blurIteration, unsigned& radius, int& deltaLeft, int& deltaRight);
+ 
+-    static inline void boxBlurAlphaOnly(const PixelBuffer& ioBuffer, PixelBuffer& tempBuffer, unsigned dx, int& dxLeft, int& dxRight, int& stride, int& strideLine, int& effectWidth, int& effectHeight, const int& maxKernelSize);
+-    static inline void boxBlur(const PixelBuffer& ioBuffer, PixelBuffer& tempBuffer, unsigned dx, int dxLeft, int dxRight, int stride, int strideLine, int effectWidth, int effectHeight, bool alphaImage, EdgeModeType);
+-
+     static inline void boxBlurAccelerated(PixelBuffer& ioBuffer, PixelBuffer& tempBuffer, unsigned kernelSize, int stride, int effectWidth, int effectHeight);
+     static inline void boxBlurUnaccelerated(PixelBuffer& ioBuffer, PixelBuffer& tempBuffer, unsigned kernelSizeX, unsigned kernelSizeY, int stride, IntSize& paintSize, bool isAlphaImage, EdgeModeType);
+ 
+     static inline void boxBlurGeneric(PixelBuffer& ioBuffer, PixelBuffer& tempBuffer, unsigned kernelSizeX, unsigned kernelSizeY, IntSize& paintSize, bool isAlphaImage, EdgeModeType);
+     static inline void boxBlurWorker(ApplyParameters*);
+ 
++    static bool applyAltiVec(const PixelBuffer& source, const IntPoint& locationInSource, PixelBuffer& destination, unsigned kernelSizeX, unsigned kernelSizeY, bool isAlphaImage, EdgeModeType);
+     static inline void applyPlatform(PixelBuffer& ioBuffer, PixelBuffer& tempBuffer, unsigned kernelSizeX, unsigned kernelSizeY, IntSize& paintSize, bool isAlphaImage, EdgeModeType);
+ };
+ 

@@ -25,6 +25,8 @@ For example, {Control-F2} is {fn-Control-F2} on a laptop. On a separate keyboard
 | Go to a Dock item by name | The first letter of its name |
 | Leave | {Escape} |
 
+When the Dock is at the left or the right of the screen, {Up Arrow} and {Down Arrow} move along it, and {Left Arrow} or {Right Arrow} opens the chosen item's menu.
+
 If you press nothing for 30 seconds, the keyboard goes back to your program.
 
 ## Search, Launchpad and looking up a word
@@ -80,17 +82,20 @@ Add {Control} to any of the first three to copy the picture instead of saving it
 
 ## Text
 
-These work in the text fields of G4 Linux's own programs:
+These work wherever you write in G4 Linux's own programs, and in most of the App Store's:
 
 | To do this | Press |
 |---|---|
 | Cut, copy or paste | {Command-X}, {Command-C} or {Command-V} |
 | Select everything | {Command-A} |
-| Select a word at a time | {Control-Shift-Left Arrow} or {Control-Shift-Right Arrow} |
-| Go to the start or end of the line | {Home} or {End} |
-| Go to the start or end of the text | {Control-Home} or {Control-End} |
+| Go to the start or end of the line | {Command-Left Arrow} or {Command-Right Arrow} |
+| Go to the start or end of the text | {Command-Up Arrow} or {Command-Down Arrow} |
+| Go a word back or on | {Option-Left Arrow} or {Option-Right Arrow} |
 | Select as you move | Add {Shift} |
-| Delete a word | {Control-Delete} |
+| Delete to the start of the line | {Command-Delete} |
+| Delete the word before | {Option-Delete} |
+
+They work in what you write on a web page too, except that {Option-Left Arrow} and {Option-Right Arrow} go to the page before and after.
 
 In a program from the App Store that doesn't take {Command}, try {Control} instead.
 

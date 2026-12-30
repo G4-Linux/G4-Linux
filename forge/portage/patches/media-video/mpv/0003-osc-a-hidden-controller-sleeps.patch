@@ -1,0 +1,62 @@
+G4 Linux: mpv's on-screen controller sleeps while it's hidden
+
+The controller asked to be told of each new time and each change of the cache, and went through its
+whole drawing for each, 24 to 60 times a second, to find that there's nothing to show. It follows them
+only while one of its bars is on the screen now. What brings the bars up (the pointer, a pause, a key)
+is followed as before.
+
+For mpv 0.42.0, under mpv's licence (GPL 2 or later as a whole).
+
+--- a/player/lua/osc.lua
++++ b/player/lua/osc.lua
+@@ -2708,8 +2708,32 @@
+     request_tick()
+ end
+ 
++-- What changes with every picture is followed only while a bar shows it: a
++-- hidden controller sleeps instead of drawing nothing 24 to 60 times a second.
++local following = false
++local function follow_time()
++    request_tick()
++end
++local function follow_cache(_, value)
++    state.demuxer_cache_state = value
++    request_tick()
++end
++local function follow()
++    local shown = state.osc_visible or state.wc_visible
++    if shown == following then return end
++    following = shown
++    if shown then
++        mp.observe_property("playback-time", "number", follow_time)
++        mp.observe_property("demuxer-cache-state", "native", follow_cache)
++    else
++        mp.unobserve_property(follow_time)
++        mp.unobserve_property(follow_cache)
++    end
++end
++
+ local function osc_visible(visible)
+     set_bar_visible("osc_visible", visible)
++    follow()
+     if not visible then
+         disable_thumbnail()
+     end
+@@ -2717,6 +2741,7 @@
+ 
+ local function set_wc_visible(visible)
+     set_bar_visible("wc_visible", visible)
++    follow()
+ end
+ 
+ local function show_bar(label, showtime_key, visible_key, anitype_key, set_visible)
+@@ -3275,9 +3300,7 @@
+ observe_cached("pause", request_tick)
+ observe_cached("volume", request_tick)
+ observe_cached("mute", request_tick)
+-observe_cached("demuxer-cache-state", request_tick)
+ mp.observe_property("vo-configured", "bool", request_tick)
+-mp.observe_property("playback-time", "number", request_tick)
+ observe_cached("osd-dimensions", request_init_resize)
+ observe_cached("osd-scale-by-window", request_init_resize)
+ mp.observe_property('touch-pos', 'native', handle_touch)

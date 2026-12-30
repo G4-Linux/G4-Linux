@@ -397,6 +397,38 @@ Tools: overlay/.shchk/jsperf (not published).
              repeats that came while it was drawn go to it together when the picture has arrived, and those that still wait when
              the key is let go are dropped; letters never are. Only in the window's process (WebPageProxy). No switch.
              scripts/tests/browser-held-keys.py. WebKitGTK 2.54.5 and WebKit's main branch (31 December 2026) still have the fault.
+0293         ours: as 0292, for a held Backspace or Delete: no more letters disappear once the key is let go. Needs 0292. No switch.
+             scripts/tests/browser-held-keys.py
+0294         ours: CSS blurs and shadows without divisions, and with AltiVec in one walk down the picture. Each pixel is the same as
+             before (proved for every box of 2 to 501 pixels). On a 1 GHz G4 1024x576 with a radius of 20 takes 45 ms, not 688, and
+             with 60 104 ms, not 1195; without AltiVec it's 2.3 times as fast. No switch. scripts/tests/browser-blurred-picture.py.
+0295         ours: what a blur or a shadow has made of a layer is kept while what's under it stays the same, and drawn again when
+             something else in its place has changed, a video in front of it for example. Known without painting for still
+             pictures and boxes around them, compared pixel by pixel for all others. 8 MB at most for one, 16 MB for all, gone
+             after 5 seconds without use. No switch. scripts/tests/browser-blurred-picture.py.
+0296         ours: a film's picture that's drawn into a canvas has its memory as long as it's there. Before, it was given back
+             too early, and a page could end when a film changed its size. No switch. scripts/tests/browser-film-changes-size.py.
+0297         from WebKit's main (4b6b2cdc9092, 50462876c161 and 74c21985bc90, September and December 2026): when something inside a
+             blur or a shadow changed, or its picture came late, the rim around it wasn't painted again, and a glow ended in a hard
+             edge. No switch. scripts/tests/browser-blur-rim.py.
+0298         ours: a text that comes in pieces, as an answer that's shown while it's written, is given to the page as often as the page
+             can take it: gathered for eight times as long as the last piece took, 250 ms at most, all of it and in its order. The
+             first piece, a quick page's and those a page asks for one by one go at once. fetch() read as a stream, and EventSource.
+             On a 1 GHz G4 a text of 8 s takes 2.3 s of the processor, not 5.2. Off with WEBKIT_STREAM_PIECES_AT_ONCE=1
+             And after a break within a message EventSource no longer puts its first half before the next one (WebKitGTK 2.54.5
+             still does). scripts/tests/browser-streams.py
+0299         ours: a film's picture is painted as it comes. Without a compositor each one went through a GStreamer pipeline of its own
+             first, started and ended for it, to become the format it had already: about a fifth of what a shown picture cost on a
+             1 GHz G4. One in another format still goes that way. Needs 0296, by which the picture keeps its memory. No switch.
+             scripts/tests/browser-film-shown.py.
+0300         ours: on a Mac with one processor FFmpeg decodes a film with one thread, not two, and leaves out the last smoothing in
+             pictures that no other is built on. The smoothing needs our patch 0001 for gst-plugins-libav (its property
+             skip-loop-filter); without it that part does nothing. Two processors: as before. No switch.
+             scripts/tests/browser-film-shown.py.
+0301         from WebKit 2.54 (89f18277fe74, June 2026; WebKit bug 314863): with a service worker or a shared worker in the page's
+             process the window ended that process when a frame from another site went that had looked at navigator.locks, or asked
+             for a lock: it took the message for one a page may not send. Now it looks first at what the process has loaded.
+             The function is the same as in 2.54.5. No switch.
 
 Styles, tested
 --------------

@@ -95,7 +95,11 @@ partitions you've made yourself.
 - **Today** slides in from the right when you click its picture at the end of the menu bar: your
   events, reminders, the weather, other cities' time, and the notices you've had.
 - **The Dock** opens and switches programs. Right-click an icon for its windows and more. Documents
-  and Downloads, near the Trash, open in place to show what's new in them.
+  and Downloads, near the Trash, open in place to show what's new in them. It can stand at the left
+  or the right of the screen too: **System Settings ▸ Desktop & Dock ▸ Position on screen**. And it
+  can hide: **Hide the Dock automatically** gives windows the whole screen, and the Dock comes back
+  when you hold the pointer at its edge for a moment. With a second display right beyond that edge,
+  the Dock stays where it is.
 - **Launchpad**, in the Dock, shows every program you have. **Search** (⌘ Space) finds programs,
   files and settings, does sums and converts units.
 - **Windows** close, minimise and fill the screen with the three buttons at their top left. Drag
@@ -107,7 +111,8 @@ partitions you've made yourself.
 **Smooth effects** are windows that pour into the Dock, a desktop that turns as a cube, and every
 window at a glance. They're on from the start on Macs with a GeForce FX and enough memory. On other
 Macs you can turn them on in **System Settings ▸ Desktop & Dock**. If the graphics chip can't draw
-them properly they turn themselves off.
+them properly they turn themselves off. If you'd rather have windows shrink straight into the Dock,
+choose **Scale effect** beside **Minimise windows using** there.
 
 **Shutting down** and restarting show the G4 losing its colour. If it takes more than ten seconds, a
 line says the Mac is still at work. Press **Esc** for the text console, where anything that goes wrong is
@@ -138,12 +143,14 @@ written.
 | ⌘ W, ⌘ M, ⌘ H | Close the window, minimise it, hide the program |
 | ⌃ ⌘ F | Fill the screen with the window |
 | ⌥ ⌘ and an arrow | Fill the left or right half, or the whole screen, or put it back |
-| ⌃ ←, ⌃ → | The desktop on the left or right |
+| ⌃ ⌘ ←, ⌃ ⌘ → | The desktop on the left or right |
 | ⌃ ↑, ⌃ ↓, F11 | Every window, the program's windows, and the desktop (with Smooth effects) |
 | ⇧ ⌘ 3, ⇧ ⌘ 4 | A picture of the whole screen, or of part of it |
 | ⇧ ⌘ 5 | Choose what to take a picture of, or record the screen |
 | ⌃ ⌘ D | Look up the selected word |
 | ⌃ ⌥ M, ⌃ ⌥ D | Use the menu bar, or the Dock, from the keyboard |
+| ⌘ and an arrow, ⌥ ←, ⌥ → | In a text: to the end of the line or of the text, or word by word (⇧ selects) |
+| ⌘ Delete, ⌥ Delete | In a text: delete to the start of the line, or the word before |
 | ⌥ ⌘ Esc | Force a program to quit |
 | ⌃ ⌘ Q | Lock the screen |
 
@@ -243,6 +250,8 @@ These are on the disc, and in Launchpad:
 - **Browser**, with tabs, an ad and tracker blocker, and a Reader that shows only the article.
   Its menu has two choices for the site you're on, both much quicker on a G4: **Always use Reader for
   this site**, and, for the few that have one, **Use this site's light edition**.
+  **Show pages as they were while they load**, in its Settings, is off until you choose it: a page you've
+  had before is there at once as a picture, with working links, until the new one has loaded.
   Middle-click a link to open it in a new tab. Downloads go to your Downloads folder.
   Its Settings choose what the first window shows, and whether there's a bar with your bookmarks. When a page doesn't
   answer for 15 seconds, a bar offers to wait or to stop it.
@@ -383,6 +392,8 @@ yours help:
   Mac's hardware, disks, drivers and error messages. Your files, passwords and network names aren't in
   it, and neither are your name, your addresses on the network or your devices' serial numbers.
   With two processors it also says how often each driver was called, and on which of them.
+  When a page in the Browser stopped by itself, it says when, and where in the Browser's engine that
+  was, but never which page.
 - **A help session**: the G4 Linux team works on your Mac over the internet
   while you watch. The window shows whether they're connected, what they found
   and fixed, and every command they ran; a lifebuoy in the menu bar shows while

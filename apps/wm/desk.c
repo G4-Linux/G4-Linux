@@ -115,7 +115,7 @@ void switch_desktop(unsigned long d, Time t)
 
 void send_to_desktop(Client *c, unsigned long d)
 {
-	if (d != ALL_DESKTOPS && d >= ndesktops)
+	if (c->waiting || (d != ALL_DESKTOPS && d >= ndesktops))
 		return;
 	if ((c->type == T_DOCK || c->type == T_DESKTOP) && d != ALL_DESKTOPS)
 		return;

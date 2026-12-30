@@ -1,0 +1,161 @@
+http2: Send POSTs over the host's open connection
+
+A message that mustn't be sent twice (POST, PATCH) got a connection of
+its own every time, because with HTTP/1.x nobody knows whether the server
+has seen it when a connection that was in use before is closed meanwhile.
+With HTTP/2 that made a new TLS connection for each of them while one to
+the same host was open. And as soon as there were as many as the session
+allows for a host, the idle connections of all hosts were closed to make
+room. A page that sends 15 POSTs after its first GET opened 16
+connections.
+
+HTTP/2 says which messages the server has seen (RFC 9113, 6.8 and 8.7),
+and what it refused is sent again already. So send them over the open
+connection there, unless it has been idle for 10 seconds or more: it may
+be dead without our knowing, and a POST that fails then can't simply be
+sent again. With HTTP/1.x nothing changes.
+
+GOAWAY needed a mend for that: it ended every message that wasn't
+finished, also those that the server said it goes on answering. A GET was
+sent again without a word, a POST failed. Now only the messages above the
+last stream the server names are sent again, whatever their method, and
+the others go on, unless GOAWAY brings an error.
+
+--- a/libsoup/http2/soup-client-message-io-http2.c
++++ b/libsoup/http2/soup-client-message-io-http2.c
+@@ -738,11 +738,14 @@
+ 
+         g_hash_table_iter_init (&iter, io->messages);
+         while (g_hash_table_iter_next (&iter, NULL, (gpointer*)&data)) {
+-                /* If there is no error it is a graceful shutdown and
+-                 * existing messages can be handled otherwise it is a fatal error */
+-                if ((error_code == 0 && (int32_t)data->stream_id > last_stream_id) ||
+-                     data->state < STATE_READ_DONE) {
+-                        /* TODO: We can restart unfinished messages */
++                /* The server hasn't looked at the streams above last_stream_id and won't, so their messages can be sent again,
++                 * whatever their method is. The others it goes on answering if there is no error, which is a graceful shutdown;
++                 * otherwise it is a fatal error for them (RFC 9113, 6.8). */
++                if ((int32_t)data->stream_id > last_stream_id) {
++                        if (data->state < STATE_READ_DATA_START)
++                                data->can_be_restarted = TRUE;
++                        set_http2_error_for_data (data, error_code);
++                } else if (error_code != 0 && data->state < STATE_READ_DONE) {
+                         set_http2_error_for_data (data, error_code);
+                 }
+         }
+--- a/libsoup/soup-connection-manager.c
++++ b/libsoup/soup-connection-manager.c
+@@ -14,6 +14,9 @@
+ #include "soup-uri-utils-private.h"
+ #include "soup.h"
+ 
++/* A POST uses an idle HTTP/2 connection for this long, in microseconds */
++#define POST_MAX_IDLE_TIME (10 * G_USEC_PER_SEC)
++
+ struct _SoupConnectionManager {
+         SoupSession *session;
+ 
+@@ -392,7 +395,7 @@
+ {
+         static int env_force_http1 = -1;
+         SoupMessage *msg = item->msg;
+-        gboolean need_new_connection;
++        gboolean need_new_connection, needs_own_http1_connection;
+         SoupConnection *conn;
+         SoupSocketProperties *socket_props;
+         SoupHost *host;
+@@ -404,11 +407,16 @@
+         if (env_force_http1 == -1)
+                 env_force_http1 = g_getenv ("SOUP_FORCE_HTTP1") != NULL ? 1 : 0;
+ 
++        /* A message that mustn't be sent twice gets a connection of its own with HTTP/1.x: when a connection that was in use before
++         * is closed meanwhile, nobody knows whether the server has seen it. With HTTP/2 the server says which it has seen (RFC 9113,
++         * 6.8 and 8.7), and what it refused is sent again, so there it shares the host's one connection as all others do,
++         * unless that has been idle for a while: it may be dead without our knowing, and an error can't be helped by sending again. */
++        needs_own_http1_connection =
++                !soup_message_query_flags (msg, SOUP_MESSAGE_IDEMPOTENT) &&
++                !SOUP_METHOD_IS_IDEMPOTENT (soup_message_get_method (msg));
+         need_new_connection =
+                 (soup_message_query_flags (msg, SOUP_MESSAGE_NEW_CONNECTION)) ||
+-                (soup_message_is_misdirected_retry (msg)) ||
+-                (!soup_message_query_flags (msg, SOUP_MESSAGE_IDEMPOTENT) &&
+-                 !SOUP_METHOD_IS_IDEMPOTENT (soup_message_get_method (msg)));
++                (soup_message_is_misdirected_retry (msg));
+ 
+         host = soup_connection_manager_get_or_create_host_for_item (manager, item);
+ 
+@@ -429,7 +437,7 @@
+                                         return conn;
+                                 break;
+                         case SOUP_CONNECTION_IDLE:
+-                                if (!need_new_connection && soup_connection_is_idle_open (conn))
++                                if (!need_new_connection && (!needs_own_http1_connection || (http_version == SOUP_HTTP_2_0 && soup_connection_get_idle_time (conn) < POST_MAX_IDLE_TIME)) && soup_connection_is_idle_open (conn))
+                                         return conn;
+                                 break;
+                         case SOUP_CONNECTION_CONNECTING:
+@@ -439,7 +447,7 @@
+                                 /* Always wait if we have a pending connection as it may be
+                                  * an h2 connection which will be shared. http/1.x connections
+                                  * will only be slightly delayed. */
+-                                if (force_http_version > SOUP_HTTP_1_1 && !need_new_connection && !item->connect_only && item->async && soup_connection_get_owner (conn) == g_thread_self ())
++                                if (force_http_version > SOUP_HTTP_1_1 && !need_new_connection && !needs_own_http1_connection && !item->connect_only && item->async && soup_connection_get_owner (conn) == g_thread_self ())
+                                         return NULL;
+                         default:
+                                 break;
+@@ -447,7 +455,7 @@
+                 }
+ 
+                 if (host->num_conns >= manager->max_conns_per_host) {
+-                        if (need_new_connection && try_cleanup) {
++                        if ((need_new_connection || needs_own_http1_connection) && try_cleanup) {
+                                 GList *conns;
+ 
+                                 try_cleanup = FALSE;
+--- a/libsoup/soup-connection.c
++++ b/libsoup/soup-connection.c
+@@ -41,6 +41,7 @@
+ 	SoupConnectionState state;
+ 	time_t       unused_timeout;
+ 	GSource     *idle_timeout_src;
++        gint64       idle_since;
+         guint        in_use;
+         SoupHTTPVersion http_version;
+ 
+@@ -1154,6 +1155,15 @@
+         return soup_client_message_io_is_open (priv->io_data);
+ }
+ 
++/* Microseconds since the last message was done */
++gint64
++soup_connection_get_idle_time (SoupConnection *conn)
++{
++        SoupConnectionPrivate *priv = soup_connection_get_instance_private (conn);
++
++        return g_get_monotonic_time () - priv->idle_since;
++}
++
+ SoupConnectionState
+ soup_connection_get_state (SoupConnection *conn)
+ {
+@@ -1189,8 +1199,10 @@
+                 if (soup_connection_get_state (conn) == SOUP_CONNECTION_DISCONNECTED)
+                         return;
+ 
+-                if (soup_connection_is_reusable (conn))
++                if (soup_connection_is_reusable (conn)) {
++                        priv->idle_since = g_get_monotonic_time ();
+                         soup_connection_set_state (conn, SOUP_CONNECTION_IDLE);
++                }
+                 else
+                         soup_connection_disconnect (conn);
+         }
+--- a/libsoup/soup-connection.h
++++ b/libsoup/soup-connection.h
+@@ -59,6 +59,7 @@
+ void            soup_connection_set_in_use     (SoupConnection   *conn,
+                                                 gboolean          in_use);
+ gboolean        soup_connection_is_idle_open   (SoupConnection   *conn);
++gint64          soup_connection_get_idle_time  (SoupConnection   *conn);
+ 
+ SoupClientMessageIO *soup_connection_setup_message_io    (SoupConnection *conn,
+                                                           SoupMessage    *msg);

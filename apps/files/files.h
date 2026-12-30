@@ -106,6 +106,7 @@ struct Loader {
 	GHashTable *kids;             /* base name -> Loader, for folders opened in List view */
 	GPtrArray *batch;             /* GFileInfo while reading */
 	gboolean loaded, busy, again, hidden, remote, virt;
+	gboolean unseen, deaf;        /* loader_unseen; and its monitor is off for now */
 	guint refresh_id;
 	GError *error;
 	LoaderFn done, changed;
@@ -119,6 +120,7 @@ void loader_free(Loader *l);
 Loader *loader_by_id(guint id);
 Entry *loader_find(Loader *l, GFile *file);
 void loader_refresh_soon(Loader *l);
+void loader_unseen(Loader *l, gboolean unseen);   /* a window kept ready: news can wait, until it's seen */
 void loader_search_done(guint id, GPtrArray *infos, GError *err);  /* search.c's results */
 const char *loader_attrs(gboolean remote);
 void entry_free(Entry *e);
@@ -297,6 +299,10 @@ extern GtkApplication *app;
 extern GList *windows;            /* every tab of every window */
 
 Win *win_new(GFile *location, ViewMode mode);
+void win_ready_make(void);        /* one drawn before it's asked for, out of sight: win_new takes it */
+void win_ready_drop(void);
+gboolean win_is_ready(Win *w);    /* it's that one: nobody has seen it */
+Win *win_newest(void);            /* the last one opened that people can see, or NULL */
 GFile *files_place(const char *place);   /* Go's: "recents", "documents", "desktop", "downloads", "home", "computer", "applications", "trash" */
 Win *win_new_tab(Win *from, GFile *location, gboolean show);
 void win_present(Win *w);

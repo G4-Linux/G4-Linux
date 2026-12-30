@@ -124,6 +124,7 @@ void prefs_load(void)
 
 void prefs_save(void)
 {
+	win_ready_drop();       /* (made as they were: the next is made as they are) */
 	char *path = conf_path(), *dir = g_path_get_dirname(path);
 	g_mkdir_with_parents(dir, 0700);
 	GKeyFile *k = g_key_file_new();

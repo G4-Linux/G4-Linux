@@ -7,6 +7,8 @@
 #    and a css-display-none rule hides its box; pages are asked for reduced motion;
 # 2. "Turn off blocking for this site" (sites.ini blocking=false): everything loads;
 # 3. "Request lighter version" (sites.ini lighter=true): the phone's User-Agent;
+#    a site that has its visitors checked (cf-mitigated: challenge) gets the browser's own
+#    name instead, once, and keeps it; one that only refuses (403) stays the lighter one;
 # 4. lists compiled by another WebKit (the version byte changed): the browser copies them
 #    to its cache, WebKit compiles them again from the rules inside, and they block.
 # The lists live in a read-only folder, as /usr/share is. Prints PASS or FAIL lines.
@@ -51,6 +53,13 @@ class H(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/report"):
             self.send_response(204); self.end_headers(); self.log_message(""); return
+        # a site that lets no phone in: with a check of its visitors, or with a plain refusal
+        why = os.path.exists("check") and "check" or os.path.exists("refuse") and "refuse"
+        if why and self.path == "/index.html" and "iPhone" in self.headers.get("User-Agent", ""):
+            self.send_response(403)
+            if why == "check": self.send_header("cf-mitigated", "challenge")
+            self.send_header("Content-Type", "text/html"); self.end_headers()
+            self.wfile.write(b"<title>Just a moment</title>"); return
         super().do_GET()
 http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), H).serve_forever()
 EOF
@@ -101,6 +110,17 @@ check allow "and the box shows" "adbox=block"
 run lighter "[127.0.0.1]\nlighter=true\n"
 check lighter "the lighter version asks as an iPhone" "/index.html UA=.*iPhone"
 check lighter "and blocking stays on" "localhost:$PORT /ad.js" absent
+times() { [ "$(grep -a -c -- "$2" $T/server.log)" = "$3" ] && echo "PASS $1: $4" || { echo "FAIL $1: $4 ($(grep -a -c -- "$2" $T/server.log) times, not $3)"; fail=1; }; }
+touch $T/www/check
+run checked "[127.0.0.1]\nlighter=true\n"
+times checked "/index.html UA=.*iPhone" 1 "a site that checks its visitors is asked as an iPhone just once"
+check checked "then with the browser's own name, and it lets the page in" "adbox=none"
+grep -q lighter $T/home/config/g4-browser/sites.ini && { echo "FAIL checked: the choice is still on"; fail=1; } || echo "PASS checked: the choice is off"
+rm $T/www/check; touch $T/www/refuse
+run refused "[127.0.0.1]\nlighter=true\n"
+times refused "/index.html UA=.*iPhone" 1 "a plain refusal is shown as it is"
+grep -q lighter=true $T/home/config/g4-browser/sites.ini && echo "PASS refused: and the choice stays" || { echo "FAIL refused: the choice is gone"; fail=1; }
+rm $T/www/refuse
 lists stale
 run stale "" "" 60
 check stale "lists from another WebKit are compiled again and block" "localhost:$PORT /ad.js" absent

@@ -33,6 +33,7 @@ static GtkWidget *date_label, *weather_line, *cal_line, *ns_switch, *dnd_switch,
 static cairo_surface_t *glass;
 static gboolean shown, dark, setting, first_draw_pending, built_widgets;
 static int px, py, ph;
+static int beyond;                     /* how much of the screen is right of its place: a Dock at the right edge */
 static guint anim_id, tick_id;
 static int anim_step;
 static gboolean anim_out;
@@ -567,6 +568,9 @@ static void place_panel(void)
 		m = gdk_display_get_monitor(d, 0);
 	GdkRectangle wa;
 	gdk_monitor_get_workarea(m, &wa);
+	GdkRectangle whole;
+	gdk_monitor_get_geometry(m, &whole);
+	beyond = MAX(0, whole.x + whole.width - (wa.x + wa.width));
 	int npx = wa.x + wa.width - PANEL_W, npy = wa.y, nph = wa.height;
 	if (npx != px || npy != py || nph != ph) {
 		if (glass)
@@ -643,6 +647,50 @@ static void said_begin(gboolean want)
 	said = can;
 }
 
+/* With a Dock at the right edge the panel comes out from behind it: just under the Dock's window while it slides, and on
+ * top again once it's in its place, clear of the Dock. (g4-wm puts a frame round the Dock's window: that's what it goes under.) */
+static void behind_dock(void)
+{
+	GdkDisplay *d = gdk_display_get_default();
+	Display *x = GDK_DISPLAY_XDISPLAY(d);
+	Atom type = None;
+	int format = 0;
+	unsigned long n = 0, left = 0;
+	unsigned char *v = NULL;
+	gdk_x11_display_error_trap_push(d);
+	if (XGetWindowProperty(x, DefaultRootWindow(x), gdk_x11_get_xatom_by_name("_NET_CLIENT_LIST"), 0, 4096, False, XA_WINDOW, &type, &format, &n,
+			       &left, &v) != Success)
+		n = 0;
+	for (unsigned long i = 0; v && format == 32 && i < n; i++) {
+		Window w = ((Window *)v)[i], root, up, *kids = NULL;
+		unsigned int nk = 0;
+		Atom t2 = None;
+		int f2 = 0;
+		unsigned long n2 = 0;
+		unsigned char *role = NULL;
+		gboolean dock = XGetWindowProperty(x, w, gdk_x11_get_xatom_by_name("WM_WINDOW_ROLE"), 0, 8, False, XA_STRING, &t2, &f2, &n2, &left,
+						   &role) == Success && role && !strcmp((char *)role, "dock");
+		if (role)
+			XFree(role);
+		if (!dock)
+			continue;
+		while (XQueryTree(x, w, &root, &up, &kids, &nk) && up && up != root) {
+			if (kids)
+				XFree(kids);
+			kids = NULL;
+			w = up;
+		}
+		if (kids)
+			XFree(kids);
+		XWindowChanges c = {.sibling = w, .stack_mode = Below};
+		XConfigureWindow(x, GDK_WINDOW_XID(gtk_widget_get_window(win)), CWSibling | CWStackMode, &c);
+		break;
+	}
+	if (v)
+		XFree(v);
+	gdk_x11_display_error_trap_pop_ignored(d);
+}
+
 /* Out of sight: hidden, and a standalone g4-today may quit. */
 static void gone(void)
 {
@@ -673,7 +721,7 @@ static gboolean slide(gpointer u)
 	anim_gap = MAX(anim_gap, now - anim_last);
 	anim_last = now;
 	double t = MIN(1.0, (double)(now - anim_from) / (SLIDE_MS * 1000));
-	int off = anim_out ? (int)(PANEL_W * ease(t)) : (int)(PANEL_W * (1 - ease(t)));
+	int way = PANEL_W + beyond, off = anim_out ? (int)(way * ease(t)) : (int)(way * (1 - ease(t)));
 	put_at(px + off);
 	if (t < 1)
 		return G_SOURCE_CONTINUE;
@@ -682,10 +730,13 @@ static gboolean slide(gpointer u)
 		g_printerr("g4-today: slid %s in %d frames, %d ms; the longest between frames %d ms\n", anim_out ? "out" : "in",
 			   anim_step, (int)((now - anim_from) / 1000) - frame_ms, (int)(anim_gap / 1000));
 	anim_gap = 0;
-	if (anim_out)
+	if (anim_out) {
 		gone();
-	else
+	} else {
 		said_done();
+		if (beyond)
+			gdk_window_raise(gtk_widget_get_window(win));
+	}
 	return G_SOURCE_REMOVE;
 }
 
@@ -739,14 +790,16 @@ void panel_show(void)
 		gtk_widget_realize(win);
 		gtk_window_move(GTK_WINDOW(win), px, py);
 		gdk_window_move(gtk_widget_get_window(win), px, py);    /* (GTK leaves a hidden one where it last was) */
-		put_at(px + PANEL_W);
+		put_at(px + PANEL_W + beyond);
 	} else {
-		gtk_window_move(GTK_WINDOW(win), animate ? px + PANEL_W : px, py);
+		gtk_window_move(GTK_WINDOW(win), animate ? px + PANEL_W + beyond : px, py);
 	}
 	first_draw_pending = TRUE;
 	gtk_widget_show(win);
 	panel_regrab();
 	gtk_window_present(GTK_WINDOW(win));
+	if (beyond && animate)
+		behind_dock();
 	anim_step = 0;
 	anim_out = FALSE;
 	anim_wait = g_get_monotonic_time() + DRAW_WAIT_MS * 1000;
@@ -778,6 +831,8 @@ void panel_hide(void)
 		return;
 	}
 	said_begin(TRUE);
+	if (beyond)
+		behind_dock();
 	anim_id = g_timeout_add(said ? SAID_MS : FRAME_MS, slide, NULL);
 }
 

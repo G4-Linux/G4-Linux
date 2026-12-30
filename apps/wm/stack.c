@@ -410,7 +410,7 @@ void focus_fallback(Client *gone, Time t)
 }
 
 /* A window's dialog that the window waits on (modal), if one is showing. */
-static Client *modal_of(Client *c)
+Client *modal_of(Client *c)
 {
 	Client *found = NULL;
 	for (int i = 0; i < nstack; i++) {

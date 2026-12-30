@@ -1,0 +1,121 @@
+A picture of a film has its memory for as long as it's there (G4 Linux).
+To draw a film into a canvas, a page's graphics or a thumbnail, VideoFrame::copyNativeImage() turns the film's picture into one that Cairo
+can draw. Cairo doesn't copy it: the image points into the memory of the converted picture. But the object that held that memory
+(ImageGStreamer) ended as soon as the image was handed on, and gave it back, so the image was drawn from memory that was no longer its own.
+As long as nobody else took that memory nothing was seen of it. Otherwise the picture was wrong, or the page ended, as it could when a film
+changed its size.
+
+Now the image itself holds the converted picture and its mapping, and lets go of both when it ends itself (ImageGStreamerCairo.cpp). The
+images that are copies, as those with transparent parts are, had their own memory already. ImageDecoderGStreamer, the only other user,
+keeps its ImageGStreamer.
+
+WebKit's version for Skia copies the picture and doesn't have the fault; its main branch has no other version any more.
+
+No switch. Test: scripts/tests/browser-film-changes-size.py
+
+--- a/Source/WebCore/platform/graphics/gstreamer/ImageGStreamer.h
++++ b/Source/WebCore/platform/graphics/gstreamer/ImageGStreamer.h
+@@ -60,10 +60,6 @@
+     GRefPtr<GstSample> m_sample;
+     PlatformImagePtr m_image;
+     FloatRect m_cropRect;
+-#if USE(CAIRO)
+-    GstVideoFrame m_videoFrame;
+-    bool m_frameMapped { false };
+-#endif
+     FloatSize m_size;
+     bool m_hasAlpha { false };
+ };
+--- a/Source/WebCore/platform/graphics/gstreamer/ImageGStreamerCairo.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/ImageGStreamerCairo.cpp
+@@ -31,6 +31,22 @@
+ 
+ namespace WebCore {
+ 
++// A sample and its mapped memory. (G4 Linux) An image that's drawn straight from there owns it: VideoFrame::copyNativeImage() gives
++// such an image away, and its ImageGStreamer is gone by the time it's drawn.
++struct MappedSample {
++    WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(MappedSample);
++
++    ~MappedSample()
++    {
++        if (isMapped)
++            gst_video_frame_unmap(&videoFrame);
++    }
++
++    GRefPtr<GstSample> sample;
++    GstVideoFrame videoFrame;
++    bool isMapped { false };
++};
++
+ ImageGStreamer::ImageGStreamer(GRefPtr<GstSample>&& sample)
+     : m_sample(WTF::move(sample))
+ {
+@@ -47,9 +63,12 @@
+     if (!GST_IS_BUFFER(buffer)) [[unlikely]]
+         return;
+ 
+-    m_frameMapped = gst_video_frame_map(&m_videoFrame, &videoInfo, buffer, GST_MAP_READ);
+-    if (!m_frameMapped)
++    auto mappedSample = makeUnique<MappedSample>();
++    mappedSample->sample = m_sample;
++    mappedSample->isMapped = gst_video_frame_map(&mappedSample->videoFrame, &videoInfo, buffer, GST_MAP_READ);
++    if (!mappedSample->isMapped)
+         return;
++    const auto& videoFrame = mappedSample->videoFrame;
+ 
+     // The video buffer may have these formats in these cases:
+     // { BGRx, BGRA }: on little endian:
+@@ -67,11 +86,11 @@
+     // we need to premultiply the color components. So in these cases we need to create a modified copy of the original
+     // buffer.
+     m_hasAlpha = GST_VIDEO_INFO_HAS_ALPHA(&videoInfo);
+-    bool componentSwapRequired = GST_VIDEO_FRAME_FORMAT(&m_videoFrame) == GST_VIDEO_FORMAT_RGBA || GST_VIDEO_FRAME_FORMAT(&m_videoFrame) == GST_VIDEO_FORMAT_RGBx;
+-    unsigned char* bufferData = reinterpret_cast<unsigned char*>(GST_VIDEO_FRAME_PLANE_DATA(&m_videoFrame, 0));
+-    int stride = GST_VIDEO_FRAME_PLANE_STRIDE(&m_videoFrame, 0);
+-    int width = GST_VIDEO_FRAME_WIDTH(&m_videoFrame);
+-    int height = GST_VIDEO_FRAME_HEIGHT(&m_videoFrame);
++    bool componentSwapRequired = GST_VIDEO_FRAME_FORMAT(&videoFrame) == GST_VIDEO_FORMAT_RGBA || GST_VIDEO_FRAME_FORMAT(&videoFrame) == GST_VIDEO_FORMAT_RGBx;
++    unsigned char* bufferData = reinterpret_cast<unsigned char*>(GST_VIDEO_FRAME_PLANE_DATA(&videoFrame, 0));
++    int stride = GST_VIDEO_FRAME_PLANE_STRIDE(&videoFrame, 0);
++    int width = GST_VIDEO_FRAME_WIDTH(&videoFrame);
++    int height = GST_VIDEO_FRAME_HEIGHT(&videoFrame);
+     RefPtr<cairo_surface_t> surface;
+ 
+     m_size = { static_cast<float>(width), static_cast<float>(height) };
+@@ -154,8 +173,13 @@
+         surface = adoptRef(cairo_image_surface_create_for_data(surfaceData, CAIRO_FORMAT_ARGB32, width, height, stride));
+         static cairo_user_data_key_t s_surfaceDataKey;
+         cairo_surface_set_user_data(surface.get(), &s_surfaceDataKey, surfaceData, [](void* data) { fastFree(data); });
+-    } else
++    } else {
+         surface = adoptRef(cairo_image_surface_create_for_data(bufferData, CAIRO_FORMAT_ARGB32, width, height, stride));
++        static cairo_user_data_key_t s_mappedSampleKey;
++        if (cairo_surface_set_user_data(surface.get(), &s_mappedSampleKey, mappedSample.get(), [](void* data) { delete static_cast<MappedSample*>(data); }) != CAIRO_STATUS_SUCCESS)
++            return;
++        mappedSample.release();
++    }
+ 
+     ASSERT(cairo_surface_status(surface.get()) == CAIRO_STATUS_SUCCESS);
+     m_image = WTF::move(surface);
+@@ -164,19 +188,8 @@
+         setCropRect(FloatRect(cropMeta->x, cropMeta->y, cropMeta->width, cropMeta->height));
+ }
+ 
+-ImageGStreamer::~ImageGStreamer()
+-{
+-    if (m_image)
+-        m_image = nullptr;
++ImageGStreamer::~ImageGStreamer() = default;
+ 
+-    // We keep the buffer memory mapped until the image is destroyed because the internal
+-    // cairo_surface_t was created using cairo_image_surface_create_for_data().
+-    if (m_frameMapped)
+-        gst_video_frame_unmap(&m_videoFrame);
+-
+-    m_sample.clear();
+-}
+-
+ } // namespace WebCore
+ 
+ #endif // ENABLE(VIDEO) && USE(GSTREAMER) && USE(CAIRO)

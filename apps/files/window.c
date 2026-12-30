@@ -1018,12 +1018,14 @@ static void set_views_model(Win *w)
 
 static void on_loaded(Loader *l, gpointer p);
 static void on_changed(Loader *l, gpointer p);
+static Frame *ready;     /* a window nobody has asked for yet (win_ready_make) */
 
 static void start_load(Win *w)
 {
 	GtkTreeStore *store = store_new(w->sort, w->order, w->group);
 	Loader *l = loader_new(w->location, store, NULL, w->show_hidden, on_loaded, on_changed, w);
 	g_object_unref(store);
+	loader_unseen(l, ready && w->frame == ready);
 	if (w->nav_cancel)
 		g_cancellable_cancel(w->nav_cancel);
 	/* Until it is read, the old folder stays in view; the status line says Loading. */
@@ -1262,6 +1264,8 @@ void win_after_op(GFile *dir, GList *created, gboolean rename)
 {
 	for (GList *l = windows; l; l = l->next) {
 		Win *w = l->data;
+		if (win_is_ready(w))
+			continue;               /* (its folder's news reach it; nothing is chosen in it) */
 		GFile *t = win_target_dir(w);
 		if (!t || !g_file_equal(t, dir))
 			continue;
@@ -4109,6 +4113,8 @@ static void close_tab(Win *w)
 static void on_frame_destroy(GtkWidget *wid, Frame *f)
 {
 	(void)wid;
+	if (ready == f)
+		ready = NULL;
 	GList *all = f->tabs;
 	f->tabs = NULL;
 	f->active = NULL;
@@ -4422,7 +4428,7 @@ static void frames_merge(Win *w)
 	GList *all = g_list_copy(frames);
 	for (GList *l = all; l; l = l->next) {
 		Frame *o = l->data;
-		if (o == f)
+		if (o == f || o == ready)
 			continue;
 		GList *tabs = g_list_copy(o->tabs);
 		for (GList *t = tabs; t; t = t->next)
@@ -4763,8 +4769,81 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	return w;
 }
 
+/* ---- A window ready before it's asked for ----
+ * With "Keep the Dock's programs ready" g4-shell has the session's Files (the one that draws the desktop) make its next
+ * window ahead of time: where a new window opens, drawn, and marked for g4-wm to keep out of sight and out of every list
+ * (_G4_WAITING). It's a window like any other here, so it follows its folder, the disks and the sidebar; but what looks
+ * for a window to use passes it by (win_is_ready). The first new window for that folder is this one, its mark taken off. */
+#define READY_MARK gdk_atom_intern_static_string("_G4_WAITING")
+
+gboolean win_is_ready(Win *w)
+{
+	return ready && w && w->frame == ready;
+}
+
+Win *win_newest(void)
+{
+	for (GList *l = g_list_last(windows); l; l = l->prev)
+		if (!win_is_ready(l->data))
+			return l->data;
+	return NULL;
+}
+
+void win_ready_make(void)
+{
+	if (ready || win_newest())              /* (with a window open, the Dock brings that one forward) */
+		return;
+	GFile *where = prefs_new_window_location();
+	if (!file_is_virtual(where)) {          /* (what was opened last changes all the time, and isn't followed) */
+		static const gulong one = 1;
+		ready = frame_new();
+		Win *w = tab_new(ready, where, VIEW_ICONS, NULL);
+		frame_switch(ready, w);
+		gtk_widget_realize(ready->window);
+		gdk_property_change(gtk_widget_get_window(ready->window), READY_MARK, gdk_atom_intern_static_string("CARDINAL"), 32,
+				    GDK_PROP_MODE_REPLACE, (const guchar *)&one, 1);
+		gtk_widget_show(ready->window);
+	}
+	g_object_unref(where);
+}
+
+void win_ready_drop(void)
+{
+	if (ready)
+		frame_destroy(ready);
+}
+
+/* It, if it's what's wanted: now one like any other. */
+static Win *ready_take(GFile *location, ViewMode mode)
+{
+	Win *w = ready ? ready->active : NULL;
+	if (!w || w->mode != mode || !w->location || !g_file_equal(w->location, location))
+		return NULL;
+	GtkWidget *window = ready->window;
+	ready = NULL;
+	loader_unseen(w->loader, FALSE);
+	loader_unseen(g_object_get_data(G_OBJECT(w->page), "pending-loader"), FALSE);
+	query_free(w);                          /* (the disk has filled or emptied since) */
+	gdk_property_delete(gtk_widget_get_window(window), READY_MARK);
+	gtk_window_present(GTK_WINDOW(window));
+	return w;
+}
+
+static gboolean ready_not_needed(gpointer u)
+{
+	(void)u;
+	if (win_newest())
+		win_ready_drop();
+	return G_SOURCE_REMOVE;
+}
+
 Win *win_new(GFile *location, ViewMode mode)
 {
+	Win *made = ready_take(location, mode);
+	if (made)
+		return made;
+	if (ready)                              /* (another folder's window is wanted: the Dock brings that one forward now) */
+		g_timeout_add_seconds(5, ready_not_needed, NULL);
 	Frame *f = frame_new();
 	Win *w = tab_new(f, location, mode, NULL);
 	frame_switch(f, w);

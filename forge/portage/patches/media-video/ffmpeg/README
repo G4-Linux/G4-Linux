@@ -10,3 +10,6 @@ every frame identical (framemd5) to unpatched 8.1.3:
   VP9 360p   6.98 s -> 4.54 s (1.54x)    H.264 360p  4.44 s -> 3.69 s (1.20x)
   AV1 360p  17.19 s -> 14.23 s (1.21x, with the dav1d patches)
   H.264 720p 12.65 s -> 11.49 s (1.10x)
+
+G4 Linux's own, after those:
+0056  H.264: a picture blended from two with weights and an offset had wrong points (checkasm test with it)

@@ -153,6 +153,7 @@ void calc_feed(Calc *c, const char *keys);  /* keys as letters, for tests */
 
 extern GtkApplication *calc_app;
 void calc_window_present(void);
+gboolean calc_waiting(void);        /* started ahead of time, its window out of sight (linger.h) */
 void calc_window_set_mode(int mode);
 void calc_startup(void);
 

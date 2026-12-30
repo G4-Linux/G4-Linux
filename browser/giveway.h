@@ -102,6 +102,7 @@ static void give_way_soon(void)
 	give_way_soon_id = g_idle_add_full(G_PRIORITY_HIGH, give_way, NULL, NULL);
 }
 
+static void ends_page(WebKitWebView *v, WebKitUserMessage *m, int number);      /* pageends.h */
 static gboolean on_page_says(WebKitWebView *v, WebKitUserMessage *m, gpointer unused)
 {
 	(void)unused;
@@ -109,10 +110,15 @@ static gboolean on_page_says(WebKitWebView *v, WebKitUserMessage *m, gpointer un
 		silent_over(v);
 		return TRUE;
 	}
+	if (!strcmp(webkit_user_message_get_name(m), "g4-away")) {
+		tab_is_away(v);
+		return TRUE;
+	}
 	GVariant *n = webkit_user_message_get_parameters(m);
 	if (strcmp(webkit_user_message_get_name(m), "g4-process") || !n || !g_variant_is_of_type(n, G_VARIANT_TYPE_INT32))
 		return FALSE;
 	rest_of(v)->number = g_variant_get_int32(n);
+	ends_page(v, m, g_variant_get_int32(n));
 	give_way_soon();
 	return TRUE;
 }

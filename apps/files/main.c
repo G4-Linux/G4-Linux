@@ -1118,6 +1118,49 @@ static int run_test_op(GApplicationCommandLine *cl, const char *op, char **args,
 	return 0;
 }
 
+/* Asked for with no folder (its icon in the Dock or in Applications): if Files is already in front, another window, as
+ * people expect; if not, bring its window forward (or back from the Dock). */
+static void asked_for(ViewMode mode)
+{
+	gboolean front = FALSE;
+	for (GList *l = windows; l; l = l->next)
+		front |= gtk_window_is_active(GTK_WINDOW(((Win *)l->data)->window));
+	Win *w = win_newest();
+	if (w && !front)
+		gtk_window_present(GTK_WINDOW(w->window));
+	else {
+		GFile *where = prefs_new_window_location();   /* (Preferences > General) */
+		win_new(where, mode);
+		g_object_unref(where);
+	}
+}
+
+/* From g4-shell, over the bus: its icon in the Dock clicked (as "g4-files" with nothing after it, without starting a
+ * second copy to say so); a window to be made ahead of time, or that one no longer wanted. */
+static void on_activate(GApplication *a, gpointer u)
+{
+	(void)a;
+	(void)u;
+	asked_for(VIEW_ICONS);
+}
+
+static void on_get_ready(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a;
+	(void)v;
+	(void)u;
+	if (daemon_mode)
+		win_ready_make();
+}
+
+static void on_let_go(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a;
+	(void)v;
+	(void)u;
+	win_ready_drop();
+}
+
 static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointer u)
 {
 	(void)a;
@@ -1176,6 +1219,7 @@ static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointe
 	if (quit) {
 		if (daemon_mode) {
 			daemon_mode = FALSE;
+			win_ready_drop();
 			desktop_stop();
 			volumes_unwatch();
 			g_application_release(G_APPLICATION(app));
@@ -1231,24 +1275,11 @@ static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointe
 		}
 	}
 	if (preferences)
-		prefs_show(windows ? GTK_WINDOW(((Win *)g_list_last(windows)->data)->window) : NULL, 0);
-	if (!files->len && !o.quickview && !o.info && !preferences) {
-		/* Asked for again with no folder (its icon in the Dock or in Applications): if
-		   Files is already in front, another window, as people expect; if not, bring its
-		   window forward (or back from the Dock). */
-		gboolean front = FALSE;
-		for (GList *l = windows; l; l = l->next)
-			front |= gtk_window_is_active(GTK_WINDOW(((Win *)l->data)->window));
-		if (windows && !front)
-			gtk_window_present(GTK_WINDOW(((Win *)g_list_last(windows)->data)->window));
-		else {
-			GFile *where = prefs_new_window_location();   /* (Preferences > General) */
-			win_new(where, o.mode);
-			g_object_unref(where);
-		}
-	}
-	if (o.demo > 0 && windows) {
-		Win *w = g_list_last(windows)->data;
+		prefs_show(win_newest() ? GTK_WINDOW(win_newest()->window) : NULL, 0);
+	if (!files->len && !o.quickview && !o.info && !preferences)
+		asked_for(o.mode);
+	if (o.demo > 0 && win_newest()) {
+		Win *w = win_newest();
 		win_set_mode(w, VIEW_COVERS);
 		covers_demo(w->covers, o.demo);
 	}
@@ -1314,6 +1345,8 @@ static void on_startup(GApplication *a, gpointer u)
 	apps_init();
 	thumbs_init();
 	files_menus_install();
+	static const GActionEntry ready[] = {{.name = "get-ready", .activate = on_get_ready}, {.name = "let-go", .activate = on_let_go}};
+	g_action_map_add_action_entries(G_ACTION_MAP(app), ready, G_N_ELEMENTS(ready), NULL);
 }
 
 int main(int argc, char **argv)
@@ -1330,6 +1363,7 @@ int main(int argc, char **argv)
 	app = gtk_application_new("org.g4linux.Files", flags);
 	g_signal_connect(app, "startup", G_CALLBACK(on_startup), NULL);
 	g_signal_connect(app, "command-line", G_CALLBACK(on_command_line), NULL);
+	g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);
 	int r = g_application_run(G_APPLICATION(app), argc, argv);
 	cleanup_temp();
 	g_object_unref(app);

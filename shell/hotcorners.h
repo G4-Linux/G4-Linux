@@ -27,6 +27,14 @@
  * or two, doesn't open and close Launchpad over and over. A corner made with the pointer
  * already in it (g4-shell starting again, a corner just chosen) starts so too: it doesn't
  * lock the screen as the session starts.
+ *
+ * A window opened later lies over the corners. At the screen's foot there's seldom one, with
+ * the Dock there. Beside a Dock at the side, or with one that hides, every zoomed window
+ * reaches them: then they're raised over new windows (hc_over).
+ *
+ * A corner that's reached looks what is there, and does nothing over a film or a game that
+ * fills the screen (hc_covered). The upper corners need that with any Dock: the menu bar can
+ * come over a film, and they're on it.
  */
 
 #define HC_NEAR 6
@@ -75,6 +83,33 @@ static void hc_act(const char *what)
 	}
 }
 
+/* Kept above the windows, or left where they come to lie. */
+static gboolean hc_over(void) { return dock_hides || dock_side != SIDE_BOTTOM; }
+
+/* Is there a window at the corner that fills the screen, whoever put it there? Through all of them, not the topmost
+ * alone: the menu bar or the Dock may have been brought over a film. (Only what can be seen and takes the pointer:
+ * not the other corners, the Dock's edge, nor the compositor's own window; and the desktop's doesn't count, dh_fills.) */
+static gboolean hc_covered(int i)
+{
+	Window r, parent, *kids = NULL;
+	gboolean covered = FALSE;
+	unsigned int n = 0;
+	int x = MX + (i & 1 ? SW - 1 : 0), y = MY + (i & 2 ? SH - 1 : 0);
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	if (XQueryTree(dpy, root, &r, &parent, &kids, &n) && kids) {
+		for (unsigned int k = n; k-- > 0 && !covered;) {
+			XWindowAttributes a;
+			if (!XGetWindowAttributes(dpy, kids[k], &a) || a.map_state != IsViewable || a.class != InputOutput ||
+			    x < a.x || y < a.y || x >= a.x + a.width + 2 * a.border_width || y >= a.y + a.height + 2 * a.border_width)
+				continue;
+			covered = !shaped_to_nothing(kids[k]) && dh_fills(kids[k]);
+		}
+		XFree(kids);
+	}
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+	return covered;
+}
+
 static GdkFilterReturn hc_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 {
 	(void)e; (void)u;
@@ -85,7 +120,7 @@ static GdkFilterReturn hc_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 		if (hc_win[i] && ev->xcrossing.window == hc_win[i]) {
 			XCrossingEvent *c = &ev->xcrossing;
 			if (ev->type == EnterNotify && !hc_spent[i] && c->mode == NotifyNormal &&
-			    !(c->state & (Button1Mask | Button2Mask | Button3Mask))) {
+			    !(c->state & (Button1Mask | Button2Mask | Button3Mask)) && !hc_covered(i)) {
 				hc_spent[i] = TRUE;
 				hc_place(i, HC_NEAR);
 				hc_act(hc_action[i]);
@@ -109,6 +144,14 @@ static void hotcorners_moved(void)
 	for (int i = 0; i < 4; i++)
 		if (hc_win[i])
 			hc_place(i, hc_spent[i] ? HC_NEAR : 1);
+}
+
+/* Windows came: a new one is above everything. */
+static void hotcorners_raise(void)
+{
+	for (int i = 0; hc_over() && i < 4; i++)
+		if (hc_win[i])
+			XRaiseWindow(dpy, hc_win[i]);
 }
 
 static void hotcorners_load(void)

@@ -102,7 +102,7 @@ general() {
 
 desktop() {
 	echo "== Desktop & Dock"
-	rm -f $C/wallpaper $C/dock-size $C/dock-style
+	rm -f $C/wallpaper $C/dock-size $C/dock-style $C/dock-place
 	start desktop
 	ui click "list item" AltiVec; sleep .4
 	[ "$(cat $C/wallpaper 2>/dev/null)" = "$R/usr/share/g4linux/wallpapers/AltiVec.jpg" ] &&
@@ -118,6 +118,28 @@ desktop() {
 	check Magnification .8
 	[ "$(value $C/dock-size Magnify)" = 0 ] && pass "magnification off: Magnify=0" || fail "Magnify: $(value $C/dock-size Magnify)"
 	grep -q '^\[Dock\]' $C/dock-size && pass "dock-size is a [Dock] key file (g4-shell's load_dock_size)" || fail "no [Dock] group"
+	# The edge of the screen it's at.
+	rm -f $C/dock-place; xprop -root -remove _G4_OPEN; radio Right .8
+	[ "$(value $C/dock-place Side)" = right ] && [ "$(root_prop _G4_OPEN)" = dock ] && pass "position Right: dock-place Side=right, the menu bar told" || fail "dock-place: $(cat $C/dock-place 2>&1), $(root_prop _G4_OPEN)"
+	printf 'Kept=1\n' >> $C/dock-place; start desktop; tab Dock; shot dock-side; radio Left .8
+	[ "$(value $C/dock-place Side)" = left ] && [ "$(value $C/dock-place Kept)" = 1 ] && pass "opened again and Left: Side=left, the file's other lines kept" || fail "dock-place: $(cat $C/dock-place)"
+	xprop -root -remove _G4_OPEN; check "Hide the Dock automatically" .8
+	[ "$(value $C/dock-place Hide)" = yes ] && [ "$(value $C/dock-place Side)" = left ] && [ "$(root_prop _G4_OPEN)" = dock ] && pass "hidden automatically: Hide=yes, still at the left, the menu bar told" || fail "dock-place: $(cat $C/dock-place), $(root_prop _G4_OPEN)"
+	shot dock-hide; check "Hide the Dock automatically" .8; [ "$(value $C/dock-place Hide)" = no ] && pass "and off again: Hide=no" || fail "dock-place: $(cat $C/dock-place)"
+	radio Bottom .8; [ "$(value $C/dock-place Side)" = bottom ] && pass "Bottom again: Side=bottom" || fail "dock-place: $(cat $C/dock-place)"
+	# The Dock's programs kept ready: off to begin with, written where g4-shell reads it, and the menu bar told.
+	rm -f $C/dock-ready; printf 'MemTotal: 1030000 kB\nMemAvailable: 800000 kB\n' > $T/meminfo; export G4_MEMINFO=$T/meminfo
+	start desktop; tab Dock
+	check "Keep the Dock's programs ready" .8
+	[ "$(cat $C/dock-ready)" = on ] && [ "$(root_prop _G4_OPEN)" = ready ] && pass "programs kept ready: dock-ready on, the menu bar told" || fail "dock-ready: $(cat $C/dock-ready 2>&1), $(root_prop _G4_OPEN)"
+	shot dock-ready
+	start desktop; tab Dock; check "Keep the Dock's programs ready" .8
+	[ "$(cat $C/dock-ready)" = off ] && pass "opened again it's on; clicked: off" || fail "dock-ready: $(cat $C/dock-ready 2>&1)"
+	printf 'MemTotal: 640000 kB\nMemAvailable: 500000 kB\n' > $T/meminfo; rm $C/dock-ready
+	start desktop; tab Dock; python3 "$HERE/ui.py" g4-settings click "check box" "Keep the Dock's programs ready" > /dev/null 2>&1; sleep .5
+	[ ! -e $C/dock-ready ] && pass "a Mac with 640 MB: the switch is off and stays so" || fail "dock-ready written: $(cat $C/dock-ready)"
+	shot dock-ready-small
+	unset G4_MEMINFO; start desktop; tab Dock
 	# The Dock's style: a stand-in g4-shell notes the SIGTERM that restarts the real one.
 	rm -f $T/shell.log
 	printf '#!/bin/bash\ntrap "echo term >> /tmp/g4s/shell.log; exit 0" TERM\nwhile :; do sleep 1 & wait $!; done\n' > $T/bin/g4-shell; chmod 755 $T/bin/g4-shell
@@ -161,6 +183,14 @@ effects() {
 	grep -q usr1 $T/fx.log && pass "the compositor told (SIGUSR1)" || fail "no SIGUSR1: $(cat $T/fx.log)"
 	check "Window shadows"
 	[ "$(value $C/effects shadows)" = 1 ] && [ "$(value $C/effects wobbly)" = 1 ] && pass "window shadows on: shadows=1, wobbly still 1" || fail "effects: $(cat $C/effects)"
+	# How windows go into the Dock: kept with the effects, whichever of them is changed after it.
+	tab Dock; radio "Scale effect" .8
+	[ "$(value $C/effects scale)" = 1 ] && [ "$(value $C/effects genie)" = 1 ] && [ "$(value $C/effects wobbly)" = 1 ] && pass "minimise with Scale: scale=1, the others as they were" || fail "effects: $(tr '\n' ' ' < $C/effects)"
+	shot dock-minimise; tab "Desktop Effects"; check "Wobbly windows"
+	[ "$(value $C/effects scale)" = 1 ] && [ "$(value $C/effects wobbly)" = 0 ] && pass "another effect changed: still scale=1" || fail "effects: $(tr '\n' ' ' < $C/effects)"
+	tab Dock; radio "Genie effect" .8
+	grep -q scale $C/effects && fail "effects: $(tr '\n' ' ' < $C/effects)" || pass "the Genie again: the file as before"
+	tab "Desktop Effects"
 	shot effects
 	check "Smooth effects" 1
 	[ -e $C/no-effects ] && [ ! -e $C/effects-on ] && pass "smooth effects off: no-effects, effects-on gone" || fail "off files"

@@ -449,7 +449,7 @@ static struct {
 	int n;                           /* things shown (the fan: up to ten) */
 	FanRow rows[FAN_MOST + 1];       /* the fan's rows, and its top one */
 	gboolean right;                  /* the fan's labels on the right (a stack in the Dock's left half) */
-	int cols, scroll, scroll_max, arrow_x;
+	int cols, scroll, scroll_max, arrow_at;
 	cairo_surface_t *back;           /* the screen under it (drawn on, without the compositor) */
 } sp;
 
@@ -475,18 +475,30 @@ static char *sp_more_label(void)
 }
 
 /* The fan's rows: the first nearest the Dock, rising and leaning away from the Dock's
- * middle a little more at each step. */
-static void fan_layout(int ax, int top)
+ * middle a little more at each step. (AT: the middle of its icon along the Dock.)
+ * From a Dock at the side it opens beside the icon, straight up, or down from an icon in the
+ * upper half, with the names on the far side; as many rows as the screen has room for. */
+static void fan_layout(int at)
 {
-	sp.right = ax < SW / 2;
+	gboolean side = dock_side != SIDE_BOTTOM;
+	int ax = at, top = SH - DOCK_H - DOCK_UP, step = -FAN_STEP;
+	if (side) {
+		int lo = BAR + 8 + FAN_S / 2, hi = SH - 8 - FAN_S / 2;
+		sp.n = CLAMP((hi - lo) / FAN_STEP, 0, sp.n);
+		ax = dock_side == SIDE_LEFT ? DOCK_H + DOCK_UP + 14 + FAN_S / 2 : SW - DOCK_H - DOCK_UP - 14 - FAN_S / 2;
+		if (at < (lo + hi) / 2)
+			step = FAN_STEP;
+		top = step < 0 ? CLAMP(at, lo + sp.n * FAN_STEP, hi) : CLAMP(at, lo, hi - sp.n * FAN_STEP);
+	}
+	sp.right = side ? dock_side == SIDE_LEFT : ax < SW / 2;
 	int dir = sp.right ? -1 : 1;     /* which way it leans: towards the screen's nearer edge */
 	for (int i = 0; i <= sp.n; i++) {
 		double h = 12 + FAN_S / 2.0 + i * FAN_STEP;
 		double lean = FAN_R - sqrt(FAN_R * FAN_R - h * h);
 		FanRow *r = &sp.rows[i];
-		r->cx = ax + dir * lean;
-		r->cy = top - h;
-		r->angle = dir * asin(h / FAN_R) * .7;
+		r->cx = side ? ax : ax + dir * lean;
+		r->cy = side ? top + i * step : top - h;
+		r->angle = side ? 0 : dir * asin(h / FAN_R) * .7;
 		g_autofree char *label = i < sp.n ? g_strdup(((StackEnt *)sp.s->ents->pdata[i])->name) : sp_more_label();
 		PangoLayout *l = sp_text(label, "Inter Medium 9", 190, PANGO_ELLIPSIZE_MIDDLE);
 		int lw, lh;
@@ -598,29 +610,61 @@ static void fan_draw(cairo_t *cr)
 
 /* ---- The grid ---- */
 
+/* (Its arrow points at the Dock: at its foot, or at the side the Dock is at. What's in it, without the arrow:) */
+static int grid_x(void) { return dock_side == SIDE_LEFT ? GRID_ARROW : 0; }
+static int grid_w(void) { return sp.w - (dock_side == SIDE_BOTTOM ? 0 : GRID_ARROW); }
+static int grid_h(void) { return sp.h - (dock_side == SIDE_BOTTOM ? GRID_ARROW : 0); }
+
 static int grid_rows_total(void) { return sp.s->ents ? ((int)sp.s->ents->len + sp.cols - 1) / sp.cols : 0; }
 
-static void grid_layout(int ax, int top)
+static void grid_layout(int at)
 {
+	gboolean side = dock_side != SIDE_BOTTOM;
+	int top = side ? SH : SH - DOCK_H - DOCK_UP;
 	int n = sp.s->ents ? (int)sp.s->ents->len : 0;
 	sp.n = n;
 	sp.cols = CLAMP((int)ceil(sqrt(n * 1.6)), 3, 6);
 	int rows = MAX(1, grid_rows_total());
 	int room = top - BAR - 24 - GRID_HEAD - GRID_FOOT - GRID_ARROW;
 	int shown = MIN(rows, MAX(1, room / GRID_CELL_H));
-	sp.w = sp.cols * GRID_CELL_W + 28;
-	sp.h = GRID_HEAD + shown * GRID_CELL_H + GRID_FOOT + GRID_ARROW;
-	sp.x = CLAMP(ax - sp.w / 2, 6, SW - sp.w - 6);
-	sp.y = top - 6 - sp.h;
-	sp.arrow_x = CLAMP(ax - sp.x, 24, sp.w - 24);
+	sp.w = sp.cols * GRID_CELL_W + 28 + (side ? GRID_ARROW : 0);
+	sp.h = GRID_HEAD + shown * GRID_CELL_H + GRID_FOOT + (side ? 0 : GRID_ARROW);
+	if (side) {
+		sp.x = dock_side == SIDE_LEFT ? DOCK_H + DOCK_UP + 6 : SW - DOCK_H - DOCK_UP - 6 - sp.w;
+		sp.y = CLAMP(at - sp.h / 2, BAR + 6, MAX(BAR + 6, SH - sp.h - 6));
+		sp.arrow_at = CLAMP(at - sp.y, 24, sp.h - 24);
+	} else {
+		sp.x = CLAMP(at - sp.w / 2, 6, SW - sp.w - 6);
+		sp.y = top - 6 - sp.h;
+		sp.arrow_at = CLAMP(at - sp.x, 24, sp.w - 24);
+	}
 	sp.scroll_max = MAX(0, rows * GRID_CELL_H - shown * GRID_CELL_H);
 	sp.scroll = MIN(sp.scroll, sp.scroll_max);
 }
 
 static void grid_shape_path(cairo_t *cr)
 {
-	double w = sp.w, h = sp.h - GRID_ARROW, r = 12, ax = sp.arrow_x;
+	double w = grid_w(), h = grid_h(), r = 12, ax = sp.arrow_at;
 	cairo_new_sub_path(cr);
+	if (dock_side != SIDE_BOTTOM) {
+		double x = grid_x();
+		cairo_arc(cr, x + w - r - .5, r + .5, r, -G_PI / 2, 0);
+		if (dock_side == SIDE_RIGHT) {
+			cairo_line_to(cr, w - .5, ax - GRID_ARROW - 1);
+			cairo_line_to(cr, w - .5 + GRID_ARROW, ax);
+			cairo_line_to(cr, w - .5, ax + GRID_ARROW + 1);
+		}
+		cairo_arc(cr, x + w - r - .5, h - r - .5, r, 0, G_PI / 2);
+		cairo_arc(cr, x + r + .5, h - r - .5, r, G_PI / 2, G_PI);
+		if (dock_side == SIDE_LEFT) {
+			cairo_line_to(cr, x + .5, ax + GRID_ARROW + 1);
+			cairo_line_to(cr, x + .5 - GRID_ARROW, ax);
+			cairo_line_to(cr, x + .5, ax - GRID_ARROW - 1);
+		}
+		cairo_arc(cr, x + r + .5, r + .5, r, G_PI, 3 * G_PI / 2);
+		cairo_close_path(cr);
+		return;
+	}
 	cairo_arc(cr, w - r - .5, r + .5, r, -G_PI / 2, 0);
 	cairo_arc(cr, w - r - .5, h - r - .5, r, 0, G_PI / 2);
 	cairo_line_to(cr, ax + GRID_ARROW + 1, h - .5);
@@ -639,21 +683,23 @@ static void grid_draw(cairo_t *cr)
 	cairo_set_source_rgba(cr, 0, 0, 0, .25);
 	cairo_set_line_width(cr, 1);
 	cairo_stroke(cr);
+	cairo_translate(cr, grid_x(), 0);
+	const int gw = grid_w(), gh = grid_h();
 	/* The folder's name at the top. */
 	g_autofree char *base = g_filename_display_basename(sp.s->path);
-	PangoLayout *l = sp_text(base, "Inter SemiBold 10", sp.w - 40, PANGO_ELLIPSIZE_END);
+	PangoLayout *l = sp_text(base, "Inter SemiBold 10", gw - 40, PANGO_ELLIPSIZE_END);
 	int lw, lh;
 	pango_layout_get_pixel_size(l, &lw, &lh);
-	cairo_move_to(cr, (sp.w - lw) / 2.0, (GRID_HEAD - lh) / 2.0 + 1);
+	cairo_move_to(cr, (gw - lw) / 2.0, (GRID_HEAD - lh) / 2.0 + 1);
 	set_look(cr, 0x1c1c1f, 0xe5e5e7, 1);
 	pango_cairo_show_layout(cr, l);
 	g_object_unref(l);
-	cairo_rectangle(cr, 14, GRID_HEAD - 1, sp.w - 28, 1);
+	cairo_rectangle(cr, 14, GRID_HEAD - 1, gw - 28, 1);
 	set_look(cr, 0x000000, 0xffffff, .08);
 	cairo_fill(cr);
-	int body = sp.h - GRID_ARROW - GRID_HEAD - GRID_FOOT;
+	int body = gh - GRID_HEAD - GRID_FOOT;
 	cairo_save(cr);
-	cairo_rectangle(cr, 0, GRID_HEAD, sp.w, body);
+	cairo_rectangle(cr, 0, GRID_HEAD, gw, body);
 	cairo_clip(cr);
 	for (int i = 0; i < sp.n; i++) {
 		int row = i / sp.cols, col = i % sp.cols;
@@ -679,13 +725,13 @@ static void grid_draw(cairo_t *cr)
 		/* A thin bar for how far down it's scrolled. */
 		double track = body - 8, len = MAX(24, track * body / (body + sp.scroll_max));
 		double at = GRID_HEAD + 4 + (track - len) * sp.scroll / sp.scroll_max;
-		rounded(cr, sp.w - 8, at, 4, len, 2);
+		rounded(cr, gw - 8, at, 4, len, 2);
 		cairo_set_source_rgba(cr, 0, 0, 0, .25);
 		cairo_fill(cr);
 	}
 	/* The foot: Open in Files. */
-	double fy = sp.h - GRID_ARROW - GRID_FOOT;
-	cairo_rectangle(cr, 14, fy, sp.w - 28, 1);
+	double fy = gh - GRID_FOOT;
+	cairo_rectangle(cr, 14, fy, gw - 28, 1);
 	set_look(cr, 0x000000, 0xffffff, .08);
 	cairo_fill(cr);
 	l = sp_text(_("Open in Files  ›"), "Inter Medium 10", 0, PANGO_ELLIPSIZE_NONE);
@@ -765,6 +811,7 @@ static void sp_close(void)
 	sp.win = NULL;
 	g_clear_pointer(&sp.back, cairo_surface_destroy);
 	sp.s = NULL;
+	dockhide_let_go();
 }
 
 static int fan_hit(double x, double y)
@@ -784,8 +831,9 @@ static int fan_hit(double x, double y)
 
 static int grid_hit(double x, double y)
 {
-	double fy = sp.h - GRID_ARROW - GRID_FOOT;
-	if (y >= fy && y < fy + GRID_FOOT && x < sp.w / 2)
+	double fy = grid_h() - GRID_FOOT;
+	x -= grid_x();
+	if (y >= fy && y < fy + GRID_FOOT && x >= 0 && x < grid_w() / 2)
 		return -2;
 	if (y < GRID_HEAD || y >= fy || x < 14 || x >= 14 + sp.cols * GRID_CELL_W)
 		return -1;
@@ -893,15 +941,15 @@ static void sp_place(void)
 {
 	Stack *s = sp.s;
 	Item *it = s->it;
-	int ax = (SW - dock_w) / 2 + it->x + ICON / 2, top = SH - DOCK_H - DOCK_UP;
+	int at = item_middle(it);
 	int n = s->ents ? (int)s->ents->len : 0;
 	int disp = s->display == DISP_AUTO ? (n <= FAN_MOST ? DISP_FAN : DISP_GRID) : s->display;
 	sp.kind = disp == DISP_FAN ? POP_FAN : POP_GRID;
 	if (sp.kind == POP_FAN) {
 		sp.n = MIN(n, FAN_MOST);
-		fan_layout(ax, top);
+		fan_layout(at);
 	} else
-		grid_layout(ax, top);
+		grid_layout(at);
 	gtk_widget_set_size_request(sp.win, sp.w, sp.h);
 	gtk_window_resize(GTK_WINDOW(sp.win), sp.w, sp.h);
 	/* (Over the Dock, on the main display: sp.x and sp.y count from its corner.) */
@@ -1192,7 +1240,8 @@ static void stack_menu(Item *it, GtkWidget *menu)
  *                 it opens them.
  * Others don't, and take nothing. A folder dragged between the folders on the right
  * stays in the Dock (a gap-marker shows where), and so do launchers from the Applications
- * folder dragged among the programs on the left (keep.h). What's dragged is asked for once, as the
+ * folder dragged among the programs on the left (keep.h). (Left and right: along the Dock. In one
+ * at the side, up and down.) What's dragged is asked for once, as the
  * drag first comes over the Dock, to know what it is. */
 
 static int drop_at = -1;             /* where a dragged folder or launcher would go, among the items; -1 none */
@@ -1202,7 +1251,7 @@ static struct {
 	GdkDragContext *ctx;             /* the drag these are for */
 	char **uris, **types;            /* what's dragged; its content types */
 	gboolean asked, any_dir, apps;   /* (apps: launchers of the Applications folder's, all of them) */
-	int x;                           /* the pointer at the last drag-motion (an answer's own x is 0) */
+	int x;                           /* the pointer along the Dock at the last drag-motion (an answer's own x is 0) */
 } dg;
 
 static GHashTable *drop_apps;        /* program -> its launcher (GDesktopAppInfo), or none */
@@ -1284,7 +1333,7 @@ static gboolean drop_app_takes(GDesktopAppInfo *info)
 	return TRUE;
 }
 
-/* What a drop at x would do, on which item. */
+/* What a drop at x along the Dock (dock_along) would do, on which item. */
 static int drop_kind(int x, int *on)
 {
 	int i = item_at(x);
@@ -1355,7 +1404,8 @@ static void drop_forget(void)
 
 static gboolean on_dock_drag_motion(GtkWidget *w, GdkDragContext *c, int x, int y, guint t, gpointer u)
 {
-	(void)y; (void)u;
+	(void)u;
+	x = (int)dock_along(x, y);
 	if (dg.ctx != c) {
 		drop_forget();
 		dg.ctx = c;
@@ -1388,7 +1438,8 @@ static gboolean drop_do(GdkDragContext *c, int x, guint t);
 
 static gboolean on_dock_drag_drop(GtkWidget *w, GdkDragContext *c, int x, int y, guint t, gpointer u)
 {
-	(void)y; (void)u;
+	(void)u;
+	x = (int)dock_along(x, y);
 	if (hardware_test)
 		g_printerr("dock: dropped at %d (%s)\n", x, dg.ctx == c && dg.uris ? "known" : "asking");
 	if (dg.ctx != c || !dg.uris) {
@@ -1517,7 +1568,10 @@ static void stacks_draw_drop(cairo_t *cr, double *x, double *size)
 	guint n = items->len;
 	double at = dg.apps && drop_at ? x[drop_at - 1] + size[drop_at - 1] + GAP / 2.0       /* (this side of the rule) */
 		  : (guint)drop_at < n ? x[drop_at] - GAP / 2.0 - 1 : x[n - 1] + size[n - 1] + 1;
-	rounded(cr, at - 1.5, 6, 3, DOCK_H - 12, 1.5);
+	if (dock_side == SIDE_BOTTOM)
+		rounded(cr, at - 1.5, 6, 3, DOCK_H - 12, 1.5);
+	else
+		rounded(cr, 6, at - 1.5, DOCK_H - 12, 3, 1.5);
 	cairo_set_source_rgba(cr, 1, 1, 1, .9);
 	cairo_fill(cr);
 }
@@ -1526,8 +1580,10 @@ static void stacks_draw_drop(cairo_t *cr, double *x, double *size)
  * gap-marker shows where. DROP: let go of there, it's kept. (LAUNCHER NULL: no such drag any more.) */
 static gboolean dock_takes(const char *launcher, double x, double y, gboolean drop)
 {
-	dg.apps = launcher && y >= SH - DOCK_H - DOCK_UP && x >= dock_bx && x < dock_bx + dock_w && in_applications(launcher);
-	int at = dg.apps ? drop_index(x - dock_bx) : -1;
+	double along = dock_side == SIDE_BOTTOM ? x - dock_bar_x() : y - dock_bar_y();
+	gboolean over = dock_side == SIDE_LEFT ? x < DOCK_UP + DOCK_H : dock_side == SIDE_RIGHT ? x >= SW - DOCK_H - DOCK_UP : y >= SH - DOCK_H - DOCK_UP;
+	dg.apps = launcher && over && along >= 0 && along < dock_w && in_applications(launcher);
+	int at = dg.apps ? drop_index(along) : -1;
 	gboolean takes = at >= 0 && (!drop || app_drop(launcher, at) >= 0);
 	if (drop) {
 		at = -1;

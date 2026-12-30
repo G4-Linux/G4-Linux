@@ -11,6 +11,7 @@
  * and exits. */
 #define _GNU_SOURCE
 #include "settings.h"
+#include "linger.h"
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"
 
@@ -31,7 +32,7 @@ static Pane panes[] = {
 	 N_("accessibility larger text size pointer cursor contrast motion animation sticky slow bounce mouse keys keyboard tab focus see"),
 	 FALSE, access_build, access_shown, access_hidden, NULL, NULL},
 	{"desktop", N_("Desktop & Dock"), "preferences-desktop-wallpaper-symbolic", .22, .62, .96,
-	 N_("wallpaper background picture dock icons magnification style glass shade effects shadows genie cube wobbly compositor"),
+	 N_("wallpaper background picture dock position left right side hide icons magnification ready style glass shade effects shadows minimise genie scale cube wobbly compositor"),
 	 FALSE, desktop_build, desktop_shown, NULL, NULL, NULL},
 	{"lock", N_("Lock Screen"), "system-lock-screen-symbolic", .26, .27, .32, N_("screen saver password lock lid"), FALSE,
 	 lock_build, lock_shown, lock_hidden, NULL, NULL},
@@ -176,8 +177,8 @@ static const struct {
 		   "clear ring around the one in use. Sticky keys let you press Command, then C, one after the other.\n\n"
 		   "Pointer: the keypad moves the pointer."), NULL, NULL},
 	{"desktop", N_("Wallpaper: G4 Linux's own pictures, and yours in Pictures \xe2\x80\xba Wallpapers. Choose a Picture\xe2\x80\xa6 takes "
-		    "one from anywhere.\n\nDock: Classic or Modern, how dark its glass is, its size, and magnification under the "
-		    "pointer.\n\nMenu Bar: the processor and its temperature, and the Programs menu. Hot Corners: what happens "
+		    "one from anywhere.\n\nDock: Classic or Modern, how dark its glass is, its size, magnification under the "
+		    "pointer, the edge of the screen it's at, and whether it hides till the pointer reaches that edge.\n\nMenu Bar: the processor and its temperature, and the Programs menu. Hot Corners: what happens "
 		    "when the pointer reaches a corner of the screen. Desktop Effects: windows that fade, shrink into the Dock and "
 		    "turn on a cube, where the graphics chip can draw them."), "the-desktop", "getting-started#yours"},
 	{"lock", N_("Screen Saver: which one, and how soon it starts. On battery the screen just goes black, unless you choose "
@@ -1026,6 +1027,29 @@ static void make_window(GtkApplication *app)
 	g_signal_connect_object(gtk_settings_get_default(), "notify::gtk-xft-dpi", G_CALLBACK(on_text_size), settings_window, G_CONNECT_SWAPPED);
 }
 
+/* It waited out of sight (linger.h, g4-shell's ready.h), with every pane's icon up and none of them opened yet: only the
+ * account's name and picture could have grown old. */
+static void on_wanted(void)
+{
+	if (!settings_window)
+		return;
+	account_refresh();
+	gtk_label_set_text(GTK_LABEL(account_name_label), account_name());
+	gtk_widget_queue_draw(face_area);
+}
+
+/* Its icon in the Dock clicked. */
+static void on_activate(GApplication *app, gpointer u)
+{
+	(void)u;
+	if (!settings_window) {
+		make_window(GTK_APPLICATION(app));
+		go(NULL, TRUE);
+	}
+	gtk_window_present(GTK_WINDOW(settings_window));
+	gtk_window_set_focus(GTK_WINDOW(settings_window), NULL);
+}
+
 static int on_command_line(GApplication *app, GApplicationCommandLine *cl, gpointer u)
 {
 	(void)u;
@@ -1099,8 +1123,10 @@ int main(int argc, char **argv)
 	if (!have_session_bus() || g_getenv("G4_SETTINGS_NO_UNIQUE"))
 		flags |= G_APPLICATION_NON_UNIQUE;
 	GtkApplication *app = gtk_application_new(SETTINGS_APP_ID, flags);
+	linger_can_wait(app, on_wanted);
 	g_signal_connect(app, "startup", G_CALLBACK(on_startup), NULL);
 	g_signal_connect(app, "command-line", G_CALLBACK(on_command_line), NULL);
+	g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);
 	int status = g_application_run(G_APPLICATION(app), argc, argv);
 	g_object_unref(app);
 	return status;

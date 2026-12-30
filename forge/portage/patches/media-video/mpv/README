@@ -2,3 +2,6 @@ G4 Linux's own patches for mpv 0.42.0. Each says at its top what it's for and un
 
 0001  "," (one picture back) no longer ends mpv on a big-endian processor. The fault is in mpv itself
       (player/command.c); drop the patch once a released version has it mended.
+0002  With Xv the decoder draws straight into the memory shared with the X server, instead of mpv copying each
+      picture there. --xv-dr=no: copied, as before. A trade of ours for the G4, not a fault in mpv.
+0003  The on-screen controller sleeps while it's hidden, instead of going through its drawing with every picture.

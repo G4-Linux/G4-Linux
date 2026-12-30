@@ -120,6 +120,14 @@ static void on_blank(GtkToggleButton *t, gpointer unused)
 	start_choose("new-tabs", tabs_blank ? "blank" : "start");
 }
 
+static void on_looks(GtkToggleButton *t, gpointer unused)
+{
+	looks_on = gtk_toggle_button_get_active(t);
+	setting("pages", "looks", looks_on);
+	if (!looks_on)
+		looks_clear(NULL);
+}
+
 /* (Another page may be in front by now.) */
 static void on_settings_active(GtkWindow *w, GParamSpec *p, gpointer unused)
 {
@@ -390,6 +398,16 @@ static int add_start(GtkWidget *g, int row)
 	g_signal_connect(prefs.here, "clicked", G_CALLBACK(on_here), NULL);
 	g_signal_connect(prefs.blank, "toggled", G_CALLBACK(on_blank), NULL);
 	g_signal_connect(prefs.window, "notify::is-active", G_CALLBACK(on_settings_active), NULL);
+	GtkWidget *looks = gtk_check_button_new_with_label("Show pages as they were while they load");
+	GtkWidget *note = words("A page you’ve had before is there at once, as a picture, until the new one has loaded. The pictures take up to 40 MB.", "note");
+	gtk_widget_set_halign(looks, GTK_ALIGN_START);
+	gtk_widget_set_margin_top(looks, 4);
+	gtk_widget_set_margin_start(note, 24);
+	gtk_widget_set_margin_top(note, 2);
+	gtk_grid_attach(GTK_GRID(g), looks, 1, row++, 2, 1);
+	gtk_grid_attach(GTK_GRID(g), note, 1, row++, 2, 1);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(looks), looks_on);
+	g_signal_connect(looks, "toggled", G_CALLBACK(on_looks), NULL);
 	return row;
 }
 

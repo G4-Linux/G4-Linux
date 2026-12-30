@@ -43,6 +43,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -292,6 +293,16 @@ static void session_child(const Account *a, char **env, const char *xauth, const
 	if (setgid(a->gid) != 0 || getgid() != a->gid || getegid() != a->gid) {
 		say("can't set the group for %s: %s", a->name, strerror(errno));
 		_exit(126);
+	}
+	/* A program of theirs that was started to give way to everything (nice 19: the Dock's, kept ready by g4-shell) may
+	 * be made as fast as any other again, and no faster: 20 allows a nice of 0. */
+	struct rlimit nice_up;
+	if (getrlimit(RLIMIT_NICE, &nice_up) == 0 && nice_up.rlim_cur < 20) {
+		nice_up.rlim_cur = 20;
+		if (nice_up.rlim_max < 20)
+			nice_up.rlim_max = 20;
+		if (setrlimit(RLIMIT_NICE, &nice_up) != 0)
+			say("programs started at a low priority will keep it: %s", strerror(errno));
 	}
 	if (setuid(a->uid) != 0 || getuid() != a->uid || geteuid() != a->uid) {
 		say("can't become %s: %s", a->name, strerror(errno));

@@ -13,7 +13,7 @@ Atom atoms[ATOM_COUNT];
 
 static const char *atom_names[ATOM_COUNT] = {
 	"WM_PROTOCOLS", "WM_DELETE_WINDOW", "WM_TAKE_FOCUS", "WM_STATE", "WM_CHANGE_STATE", "WM_CLIENT_LEADER",
-	"UTF8_STRING", "MANAGER", "_MOTIF_WM_HINTS", "_GTK_FRAME_EXTENTS", "_G4_FRAME", "_G4_WM_TIME", "_G4_SNAP", "_G4_WM_SNAP", "_G4_ASSIST", "_G4_SWITCHER", "_G4_FORCE_QUIT", "_G4_APPEARANCE", "_G4_LOCK_STATE", "_G4_SHORTCUTS", "_G4_MOVE_TO", "_G4_FRAME_STYLE", "_G4_FRAME_BG",
+	"UTF8_STRING", "MANAGER", "_MOTIF_WM_HINTS", "_GTK_FRAME_EXTENTS", "_G4_FRAME", "_G4_WM_TIME", "_G4_SNAP", "_G4_WM_SNAP", "_G4_ASSIST", "_G4_SWITCHER", "_G4_FORCE_QUIT", "_G4_APPEARANCE", "_G4_LOCK_STATE", "_G4_SHORTCUTS", "_G4_MOVE_TO", "_G4_FRAME_STYLE", "_G4_FRAME_BG", "_G4_WAITING",
 	"_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "_NET_WM_VISIBLE_NAME", "_NET_WM_ICON_NAME",
 	"_NET_CLIENT_LIST", "_NET_CLIENT_LIST_STACKING", "_NET_NUMBER_OF_DESKTOPS", "_NET_DESKTOP_GEOMETRY",
 	"_NET_DESKTOP_VIEWPORT", "_NET_CURRENT_DESKTOP", "_NET_DESKTOP_NAMES", "_NET_ACTIVE_WINDOW", "_NET_WORKAREA",
@@ -172,7 +172,8 @@ void set_net_state(Client *c)
 	if (c->above) v[n++] = A(NET_WM_STATE_ABOVE);
 	if (c->below) v[n++] = A(NET_WM_STATE_BELOW);
 	if (c->attention) v[n++] = A(NET_WM_STATE_DEMANDS_ATTENTION);
-	if (c->focused || c == coming) v[n++] = A(NET_WM_STATE_FOCUSED);
+	/* (One waiting out of sight too: it's drawn as it will be when it comes out, in front.) */
+	if (c->focused || c == coming || c->waiting) v[n++] = A(NET_WM_STATE_FOCUSED);
 	set_cardinals(c->win, A(NET_WM_STATE), XA_ATOM, v, n);
 }
 
@@ -205,14 +206,16 @@ void set_active_prop(void)
 }
 
 /* _NET_CLIENT_LIST (in the order managed) and _NET_CLIENT_LIST_STACKING (bottom to
- * top), rewritten only when they change: the Dock redraws on each change. */
+ * top), rewritten only when they change: the Dock redraws on each change. Windows waiting
+ * out of sight (come_out) are in neither: to the Dock, the menu bar and every pager they
+ * aren't there. */
 void update_client_lists(void)
 {
 	static long *last_list, *last_stack;
 	static int last_n, last_ns;
 	int n = 0;
 	for (Client *c = clients; c; c = c->next)
-		n++;
+		n += !c->waiting;
 	long *list = malloc(sizeof(long) * (n ? n : 1));
 	long *stk = malloc(sizeof(long) * (n ? n : 1));
 	if (!list || !stk) {
@@ -223,11 +226,13 @@ void update_client_lists(void)
 	int i = 0;
 	/* (clients is newest first: the list is oldest first, as EWMH has it.) */
 	for (Client *c = clients; c; c = c->next)
-		list[n - 1 - i++] = (long)c->win;
+		if (!c->waiting)
+			list[n - 1 - i++] = (long)c->win;
 	Client **order;
-	int ns = stacking_order(&order);
-	for (i = 0; i < ns; i++)
-		stk[i] = (long)order[i]->win;
+	int no = stacking_order(&order), ns = 0;
+	for (i = 0; i < no; i++)
+		if (!order[i]->waiting)
+			stk[ns++] = (long)order[i]->win;
 	if (n != last_n || !last_list || memcmp(list, last_list, sizeof(long) * n))
 		set_cardinals(root, A(NET_CLIENT_LIST), XA_WINDOW, list, n);
 	if (ns != last_ns || !last_stack || memcmp(stk, last_stack, sizeof(long) * ns))
@@ -254,6 +259,10 @@ void update_workarea(void)
 	static int last_sw, last_sh;
 	if (written && !memcmp(&wa, &last_wa, sizeof wa) && last_n == ndesktops && last_sw == sw && last_sh == sh)
 		return;
+	/* A Dock that comes to the left or right edge: a window that was clear of that edge moves in from under it (as wide as
+	 * what's left, or wider, its left end shows). Only across: a Dock at the bottom has never moved a window. */
+	bool come_in = !written || (last_sw == sw && (wa.x > last_wa.x || wa.x + wa.w < last_wa.x + last_wa.w));
+	Rect was = written ? last_wa : full;
 	written = true;
 	last_wa = wa;
 	last_n = ndesktops;
@@ -279,6 +288,8 @@ void update_workarea(void)
 			 * untouched: see root_resized) */
 			Rect now = {c->x, c->y, c->w, c->h};
 			bool untouched = c->home.valid && !memcmp(&now, &c->fit, sizeof now);
+			if (come_in)
+				move_in_across(c, was);
 			clamp_to_workarea(c);
 			if (untouched)
 				c->fit = (Rect){c->x, c->y, c->w, c->h};
@@ -538,6 +549,9 @@ void handle_client_message(XClientMessageEvent *e)
 		if (name)
 			XFree(name);
 	}
+	if (c->waiting && (t == A(NET_ACTIVE_WINDOW) || t == A(NET_WM_DESKTOP) || t == A(NET_RESTACK_WINDOW) ||
+			   t == A(NET_WM_MOVERESIZE) || t == A(WM_CHANGE_STATE)))
+		return;                 /* (out of sight until its program says it's wanted: come_out) */
 	if (t == A(NET_ACTIVE_WINDOW)) {
 		assist_forget(NULL);             /* (another window chosen: the cards go) */
 		long source = e->data.l[0];

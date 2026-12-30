@@ -7,7 +7,10 @@
  *   ~/.config/g4linux/dock-style  [Dock] Style=classic (the first Dock's look) or modern,
  *                                 Shade=0-100 (the glass, light to dark); g4-shell reads
  *                                 it as it starts, so it's restarted
- *   ~/.config/g4linux/effects     shadows, fade, genie, cube, wobbly: =1 or =0
+ *   ~/.config/g4linux/dock-place  [Dock] Side=bottom (the default), left or right: the edge of
+ *                                 the screen the Dock is at; Hide=yes: it hides (g4-shell --open dock)
+ *   ~/.config/g4linux/effects     shadows, fade, genie, cube, wobbly: =1 or =0; scale=1: windows
+ *                                 shrink into the Dock as they are, instead of the Genie
  *                                 (g4-compositor reads it again on SIGUSR1)
  *   ~/.config/g4linux/no-effects, effects-on   the compositor off, or on at each login
  *   ~/.config/g4linux/effects-problem   (read) why= the compositor left the desktop to X
@@ -17,9 +20,12 @@
  *   ~/.config/g4linux/hot-corners top-left= top-right= bottom-left= bottom-right=: what
  *                                 each corner does (g4-shell --open hotcorners; see its
  *                                 hotcorners.h)
+ *   ~/.config/g4linux/dock-ready  on or off: the Dock's programs started ahead of time, out of
+ *                                 sight (g4-shell --open ready; see its ready.h, and g4ready.h)
  */
 #define _GNU_SOURCE
 #include "settings.h"
+#include "g4ready.h"
 
 #include <glib/gstdio.h>
 #include <signal.h>
@@ -29,8 +35,8 @@
 #define THUMB_W 128
 #define THUMB_H 96
 
-static GtkWidget *flow, *size_scale, *mag_switch, *mag_scale, *fx_switch, *fx_checks[5], *style_buttons[2];
-static GtkWidget *processor_switch, *programs_switch;
+static GtkWidget *flow, *size_scale, *mag_switch, *mag_scale, *fx_switch, *fx_checks[5], *style_buttons[2], *side_buttons[3], *min_buttons[2];
+static GtkWidget *processor_switch, *programs_switch, *ready_switch, *hide_switch;
 static guint dock_timer, thumb_idle;
 static GPtrArray *thumb_queue;          /* flowbox children still to get their pictures */
 
@@ -558,10 +564,65 @@ static gboolean on_shade_release(GtkWidget *w, GdkEvent *e, gpointer u)
 	return FALSE;
 }
 
+/* The edge of the screen it's at, and whether it hides, ~/.config/g4linux/dock-place. The menu bar reads it when told:
+ * the Dock and the room it leaves the windows change at once. */
+static const char *sides[3] = {"left", "bottom", "right"};
+
+static GKeyFile *place_file(void)
+{
+	GKeyFile *k = g_key_file_new();
+	g_autofree char *f = config_path("dock-place");
+	g_key_file_load_from_file(k, f, G_KEY_FILE_KEEP_COMMENTS, NULL);
+	return k;
+}
+
+static int dock_side(void)
+{
+	g_autoptr(GKeyFile) k = place_file();
+	g_autofree char *side = g_key_file_get_string(k, "Dock", "Side", NULL);
+	return !g_strcmp0(side, "left") ? 0 : !g_strcmp0(side, "right") ? 2 : 1;   /* as g4-shell reads it */
+}
+
+static void place_save(GKeyFile *k)
+{
+	g_autofree char *f = config_path("dock-place"), *dir = g_path_get_dirname(f);
+	g_mkdir_with_parents(dir, 0755);
+	if (!g_key_file_save_to_file(k, f, NULL)) {
+		message(_("The Dock's place couldn't be saved."), "~/.config/g4linux/dock-place couldn't be written.");
+		return;
+	}
+	shell_open("dock");
+}
+
+static void on_side(GtkToggleButton *b, gpointer data)
+{
+	int want = GPOINTER_TO_INT(data);
+	if (!gtk_toggle_button_get_active(b) || want == dock_side())
+		return;
+	g_autoptr(GKeyFile) k = place_file();
+	g_key_file_set_string(k, "Dock", "Side", sides[want]);
+	place_save(k);
+}
+
+static gboolean dock_hides(void)
+{
+	g_autoptr(GKeyFile) k = place_file();
+	g_autofree char *hide = g_key_file_get_string(k, "Dock", "Hide", NULL);
+	return !g_strcmp0(hide, "yes");
+}
+
+static void on_hide(GObject *o, GParamSpec *ps, gpointer u)
+{
+	(void)ps; (void)u;
+	g_autoptr(GKeyFile) k = place_file();
+	g_key_file_set_string(k, "Dock", "Hide", gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(o)) ? "yes" : "no");
+	place_save(k);
+}
+
 /* ---- Effects ---- */
 
 static const char *fx_keys[5] = {"shadows", "fade", "genie", "cube", "wobbly"};
-static const char *fx_names[5] = {N_("Window shadows"), N_("Fade windows in and out"), N_("Genie into the Dock"),
+static const char *fx_names[5] = {N_("Window shadows"), N_("Fade windows in and out"), N_("Shrink windows into the Dock"),
 				  N_("Cube between workspaces"), N_("Wobbly windows")};
 static const int fx_default[5] = {0, 1, 1, 1, 0};   /* as g4-compositor: shadows off unless chosen */
 
@@ -572,18 +633,41 @@ static int effect_on(const char *key, int fallback)
 	return kv_get(kv, key) ? kv_get_int(kv, key, fallback) != 0 : fallback;
 }
 
-static void on_effect(GtkToggleButton *b, gpointer key)
+static void effect_save(const char *key, gboolean on)
 {
 	/* The whole file, as the menu bar writes it, then the compositor told. */
 	GString *out = g_string_new("");
 	for (int i = 0; i < 5; i++)
-		g_string_append_printf(out, "%s=%d\n", fx_keys[i],
-				       !strcmp(fx_keys[i], key) ? gtk_toggle_button_get_active(b) : effect_on(fx_keys[i], fx_default[i]));
+		g_string_append_printf(out, "%s=%d\n", fx_keys[i], !strcmp(fx_keys[i], key) ? on : effect_on(fx_keys[i], fx_default[i]));
+	if (!strcmp(key, "scale") ? on : effect_on("scale", 0))
+		g_string_append(out, "scale=1\n");
 	g_autofree char *f = config_path("effects"), *dir = g_path_get_dirname(f);
 	g_mkdir_with_parents(dir, 0755);
 	g_file_set_contents(f, out->str, -1, NULL);
 	g_string_free(out, TRUE);
 	signal_mine("g4-compositor", SIGUSR1);
+}
+
+/* How windows go into the Dock can be chosen while they're drawn doing it: with the effects on, and that one of them. */
+static gboolean fx_playing;     /* (the effects are on: fx_sensitive) */
+
+static void min_sensitive(void)
+{
+	for (int i = 0; i < 2; i++)
+		if (min_buttons[i])
+			gtk_widget_set_sensitive(min_buttons[i], fx_playing && effect_on("genie", 1));
+}
+
+static void on_effect(GtkToggleButton *b, gpointer key)
+{
+	effect_save(key, gtk_toggle_button_get_active(b));
+	min_sensitive();
+}
+
+static void on_minimise(GtkToggleButton *b, gpointer scale)
+{
+	if (gtk_toggle_button_get_active(b) && !effect_on("scale", 0) == !!scale)
+		effect_save("scale", scale != NULL);
 }
 
 /* Why the effects aren't on though they're wanted (g4-compositor's own words, written as
@@ -613,6 +697,8 @@ static void fx_sensitive(gboolean on)
 	for (int i = 0; i < 5; i++)
 		if (fx_checks[i])
 			gtk_widget_set_sensitive(fx_checks[i], on);
+	fx_playing = on;
+	min_sensitive();
 }
 
 static void on_fx_switch(GObject *o, GParamSpec *ps, gpointer u)
@@ -685,6 +771,25 @@ static void on_processor(GObject *o, GParamSpec *ps, gpointer key)
 	shell_open("menubar");
 }
 
+/* ---- The Dock's programs kept ready ---- */
+
+static gboolean ready_fits(void)
+{
+	long total, available;
+	g4_ready_memory(&total, &available);
+	return total >= G4_READY_TOTAL;
+}
+
+static void on_ready(GObject *o, GParamSpec *ps, gpointer u)
+{
+	(void)ps;
+	(void)u;
+	g_autofree char *f = g4_ready_file(), *dir = g_path_get_dirname(f);
+	g_mkdir_with_parents(dir, 0755);
+	g_file_set_contents(f, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(o)) ? "on\n" : "off\n", -1, NULL);
+	shell_open("ready");
+}
+
 /* ---- Hot Corners: a choice at each corner of a little screen ---- */
 
 static const char *const hc_corners[4] = {"top-left", "top-right", "bottom-left", "bottom-right"};
@@ -719,7 +824,11 @@ static gboolean draw_little_screen(GtkWidget *w, cairo_t *cr, gpointer u)
 	cairo_set_source_rgba(cr, 1, 1, 1, .8);
 	cairo_rectangle(cr, 4, 4, W - 8, 6);              /* the menu bar */
 	cairo_fill(cr);
-	cairo_rectangle(cr, W * .3, H - 14, W * .4, 7);   /* the Dock */
+	int side = dock_side();                           /* the Dock, at its edge */
+	if (side == 1)
+		cairo_rectangle(cr, W * .3, H - 14, W * .4, 7);
+	else
+		cairo_rectangle(cr, side ? W - 14 : 7, 10 + (H - 14) * .2, 7, (H - 14) * .6);
 	cairo_fill(cr);
 	cairo_set_source_rgb(cr, .2, .2, .22);
 	cairo_set_line_width(cr, 3);
@@ -779,6 +888,23 @@ static void on_hot_corners(GtkButton *b, gpointer u)
 
 /* ---- The pane ---- */
 
+/* Buttons side by side, one of them chosen; each calls back with its number. */
+static GtkWidget *segments(GtkWidget **b, const char *const *names, int n, GCallback changed)
+{
+	GtkWidget *seg = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(seg), "linked");
+	gtk_style_context_add_class(gtk_widget_get_style_context(seg), "g4s-seg");
+	for (int i = 0; i < n; i++) {
+		b[i] = i ? gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(b[0]), names[i])
+			 : gtk_radio_button_new_with_label(NULL, names[i]);
+		gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(b[i]), FALSE);
+		gtk_widget_set_size_request(b[i], 90, -1);
+		g_signal_connect(b[i], "toggled", changed, GINT_TO_POINTER(i));
+		gtk_box_pack_start(GTK_BOX(seg), b[i], FALSE, FALSE, 0);
+	}
+	return seg;
+}
+
 void desktop_shown(void)
 {
 	select_current();
@@ -789,6 +915,12 @@ void desktop_shown(void)
 	for (int i = 0; i < 2; i++)
 		block_signals(style_buttons[i], on_style, FALSE);
 	show_shade(dock_shade());
+	int side = dock_side();
+	for (int i = 0; i < 3; i++)
+		block_signals(side_buttons[i], on_side, TRUE);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(side_buttons[side]), TRUE);
+	for (int i = 0; i < 3; i++)
+		block_signals(side_buttons[i], on_side, FALSE);
 	int size, mag;
 	dock_load(&size, &mag);
 	block_signals(size_scale, on_dock_scale, TRUE);
@@ -802,12 +934,24 @@ void desktop_shown(void)
 	block_signals(size_scale, on_dock_scale, FALSE);
 	block_signals(mag_scale, on_dock_scale, FALSE);
 	block_signals(mag_switch, on_mag_switch, FALSE);
+	for (int i = 0; i < 2 && min_buttons[0]; i++)
+		block_signals(min_buttons[i], on_minimise, TRUE);
+	if (min_buttons[0])
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(min_buttons[!!effect_on("scale", 0)]), TRUE);
+	for (int i = 0; i < 2 && min_buttons[0]; i++)
+		block_signals(min_buttons[i], on_minimise, FALSE);
 	for (int i = 0; i < 5; i++)
 		if (fx_checks[i]) {
 			block_signals(fx_checks[i], on_effect, TRUE);
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fx_checks[i]), effect_on(fx_keys[i], fx_default[i]));
 			block_signals(fx_checks[i], on_effect, FALSE);
 		}
+	block_signals(hide_switch, on_hide, TRUE);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(hide_switch), dock_hides());
+	block_signals(hide_switch, on_hide, FALSE);
+	block_signals(ready_switch, on_ready, TRUE);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ready_switch), ready_fits() && g4_ready_on());
+	block_signals(ready_switch, on_ready, FALSE);
 	block_signals(processor_switch, on_processor, TRUE);
 	block_signals(programs_switch, on_processor, TRUE);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(processor_switch), menubar_opt("processor"));
@@ -856,18 +1000,8 @@ GtkWidget *desktop_build(void)
 
 	/* Dock */
 	g = group_new(page, _("Dock"));
-	/* Two buttons side by side: Classic first. */
-	GtkWidget *seg = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_style_context_add_class(gtk_widget_get_style_context(seg), "linked");
-	gtk_style_context_add_class(gtk_widget_get_style_context(seg), "g4s-seg");
-	for (int i = 0; i < 2; i++) {
-		style_buttons[i] = i ? gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(style_buttons[0]), _("Modern"))
-				     : gtk_radio_button_new_with_label(NULL, _("Classic"));
-		gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(style_buttons[i]), FALSE);
-		gtk_widget_set_size_request(style_buttons[i], 90, -1);
-		g_signal_connect(style_buttons[i], "toggled", G_CALLBACK(on_style), GINT_TO_POINTER(i));
-		gtk_box_pack_start(GTK_BOX(seg), style_buttons[i], FALSE, FALSE, 0);
-	}
+	const char *looks[2] = {_("Classic"), _("Modern")};
+	GtkWidget *seg = segments(style_buttons, looks, 2, G_CALLBACK(on_style));
 	group_row(g, _("Style"), seg);
 	group_row(g, _("Glass"), slider_new(0, 100, 1, _("Light"), _("Dark"), &shade_scale));
 	g_signal_connect(shade_scale, "value-changed", G_CALLBACK(on_shade), NULL);
@@ -882,6 +1016,24 @@ GtkWidget *desktop_build(void)
 	g_signal_connect(size_scale, "value-changed", G_CALLBACK(on_dock_scale), NULL);
 	g_signal_connect(mag_scale, "value-changed", G_CALLBACK(on_dock_scale), NULL);
 	g_signal_connect(mag_switch, "notify::active", G_CALLBACK(on_mag_switch), NULL);
+	const char *names[3] = {_("Left"), _("Bottom"), _("Right")};
+	seg = segments(side_buttons, names, 3, G_CALLBACK(on_side));
+	group_row(g, _("Position on screen"), seg);
+	/* (Where G4 Linux's compositor is installed: it's an effect of its.) */
+	g_autofree char *compositor = g_find_program_in_path("g4-compositor");
+	if (compositor) {
+		const char *ways[2] = {_("Genie effect"), _("Scale effect")};
+		seg = segments(min_buttons, ways, 2, G_CALLBACK(on_minimise));
+		group_row(g, _("Minimise windows using"), seg);
+	}
+	hide_switch = switch_new(FALSE, G_CALLBACK(on_hide), NULL);
+	group_row(g, _("Hide the Dock automatically"), hide_switch);
+	ready_switch = switch_new(FALSE, G_CALLBACK(on_ready), NULL);
+	gtk_widget_set_sensitive(ready_switch, ready_fits());
+	group_row(g, _("Keep the Dock's programs ready"), ready_switch);
+	row_note(page, ready_fits() ? _("They open at once: they're started out of sight soon after login, while there's memory to spare. "
+					"So far Files, System Settings, Calculator, Notes and Text can do it, if they're in the Dock.")
+				    : _("The Dock's programs can be kept ready on a Mac with 768 MB of memory or more."));
 
 	/* Menu bar */
 	g = group_new(page, _("Menu Bar"));
@@ -899,7 +1051,6 @@ GtkWidget *desktop_build(void)
 	gtk_box_pack_start(GTK_BOX(hr), note_new(_("Something happens when the pointer reaches a corner of the screen.")), TRUE, TRUE, 0);
 
 	/* Desktop effects: where G4 Linux's compositor is installed. */
-	g_autofree char *compositor = g_find_program_in_path("g4-compositor");
 	if (compositor) {
 		g = group_new(page, _("Desktop Effects"));
 		fx_switch = switch_new(FALSE, NULL, NULL);

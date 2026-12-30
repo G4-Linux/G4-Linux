@@ -24,7 +24,7 @@ while True:
     open(t + "/stat.new", "w").write("cpu  %d 0 0 %d 0 0 0 0 0 0\n" % (busy, idle)); os.rename(t + "/stat.new", t + "/stat"); time.sleep(0.01)
 PY
 L=$!; sleep 0.5
-now() { date +%s%3N; }
+now() { local u; read -r u _ < /proc/uptime; echo $((10#${u/./} * 10)); }      # (by the clock that g4-power itself goes by: in a virtual machine the other one can go slower)
 until_() { local a; a=$(now); while [ "$(cat "$1")" != "$2" ] && [ $(($(now) - a)) -lt "$3" ]; do sleep 0.02; done; echo $(($(now) - a)); }
 "$T/g4-power" & P=$!
 d=$(until_ "$F/scaling_cur_freq" 765000 36000); [ "$d" -ge 28800 ] && [ "$d" -le 32500 ]; ok $? "at rest, down after 30 quiet seconds on the power adapter ($d ms)     (this computer has no battery, or its adapter is in)"

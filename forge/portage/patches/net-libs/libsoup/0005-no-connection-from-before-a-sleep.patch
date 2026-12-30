@@ -1,0 +1,112 @@
+connection: Don't use a connection from before a sleep
+
+An idle connection is closed by a timer, and timers stand still while the
+computer sleeps. So after waking one that was used shortly before still
+counted as open, however long the sleep. By then the server has given it
+up, a router on the way has forgotten it, or the computer has another
+address. A message sent over it waits until TCP gives up, for minutes,
+and with HTTP/2 all that follow wait with it.
+
+Compare CLOCK_BOOTTIME, which goes on, with CLOCK_MONOTONIC: a connection
+the computer has slept on for more than 10 seconds since its last message
+gets no other.
+
+--- a/libsoup/soup-connection-manager.c
++++ b/libsoup/soup-connection-manager.c
+@@ -433,7 +433,7 @@
+ 
+                         switch (soup_connection_get_state (conn)) {
+                         case SOUP_CONNECTION_IN_USE:
+-                                if (!need_new_connection && http_version == SOUP_HTTP_2_0 && soup_connection_get_owner (conn) == g_thread_self () && soup_connection_is_reusable (conn))
++                                if (!need_new_connection && http_version == SOUP_HTTP_2_0 && soup_connection_get_owner (conn) == g_thread_self () && soup_connection_is_reusable (conn) && !soup_connection_was_slept_on (conn))
+                                         return conn;
+                                 break;
+                         case SOUP_CONNECTION_IDLE:
+--- a/libsoup/soup-connection.c
++++ b/libsoup/soup-connection.c
+@@ -42,6 +42,7 @@
+ 	time_t       unused_timeout;
+ 	GSource     *idle_timeout_src;
+         gint64       idle_since;
++        gint64       slept_before;
+         guint        in_use;
+         SoupHTTPVersion http_version;
+ 
+@@ -94,6 +95,7 @@
+  * been used.
+  */
+ #define SOUP_CONNECTION_UNUSED_TIMEOUT 3
++#define SOUP_CONNECTION_MAX_SLEEP 10
+ 
+ #define HTTP2_INITIAL_WINDOW_SIZE (15 * 1024 * 1024) /* 15MB */
+ #define HTTP2_INITIAL_STREAM_WINDOW_SIZE (6 * 1024 * 1024) /* 6MB */
+@@ -396,6 +398,20 @@
+ 		       event, connection ? connection : priv->connection);
+ }
+ 
++/* How long the computer has slept since it was started, in microseconds: the monotonic clock, and with it our idle timer, stands still
++ * meanwhile, CLOCK_BOOTTIME goes on. */
++static gint64
++get_time_slept (void)
++{
++#ifdef CLOCK_BOOTTIME
++        struct timespec boot, mono;
++
++        if (clock_gettime (CLOCK_MONOTONIC, &mono) == 0 && clock_gettime (CLOCK_BOOTTIME, &boot) == 0)
++                return ((gint64)boot.tv_sec - mono.tv_sec) * G_USEC_PER_SEC + (boot.tv_nsec - mono.tv_nsec) / 1000;
++#endif
++        return 0;
++}
++
+ static gboolean
+ idle_timeout (gpointer conn)
+ {
+@@ -730,6 +746,7 @@
+ 
+         soup_connection_set_state (conn, SOUP_CONNECTION_IN_USE);
+         priv->unused_timeout = time (NULL) + SOUP_CONNECTION_UNUSED_TIMEOUT;
++        priv->slept_before = get_time_slept ();
+         start_idle_timer (conn);
+ }
+ 
+@@ -1152,9 +1169,22 @@
+ 	if (priv->unused_timeout && priv->unused_timeout < time (NULL))
+ 		return FALSE;
+ 
++        if (soup_connection_was_slept_on (conn))
++                return FALSE;
++
+         return soup_client_message_io_is_open (priv->io_data);
+ }
+ 
++/* Whether the computer has slept for a while since the connection got its last message. The server, a router on the way or our own
++ * address may have changed meanwhile without a word, and then every message sent over it waits until TCP gives up, for minutes. */
++gboolean
++soup_connection_was_slept_on (SoupConnection *conn)
++{
++        SoupConnectionPrivate *priv = soup_connection_get_instance_private (conn);
++
++        return get_time_slept () - priv->slept_before > SOUP_CONNECTION_MAX_SLEEP * G_USEC_PER_SEC;
++}
++
+ /* Microseconds since the last message was done */
+ gint64
+ soup_connection_get_idle_time (SoupConnection *conn)
+@@ -1217,6 +1247,7 @@
+         g_assert (g_atomic_int_get (&priv->state) == SOUP_CONNECTION_IN_USE);
+ 
+         priv->unused_timeout = 0;
++        priv->slept_before = get_time_slept ();
+         g_source_set_ready_time (priv->idle_timeout_src, -1);
+ 
+         if (priv->proxy_uri && soup_message_get_method (msg) == SOUP_METHOD_CONNECT)
+--- a/libsoup/soup-connection.h
++++ b/libsoup/soup-connection.h
+@@ -60,6 +60,7 @@
+                                                 gboolean          in_use);
+ gboolean        soup_connection_is_idle_open   (SoupConnection   *conn);
+ gint64          soup_connection_get_idle_time  (SoupConnection   *conn);
++gboolean        soup_connection_was_slept_on   (SoupConnection   *conn);
+ 
+ SoupClientMessageIO *soup_connection_setup_message_io    (SoupConnection *conn,
+                                                           SoupMessage    *msg);

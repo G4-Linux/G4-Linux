@@ -196,7 +196,11 @@ static void on_theme(GtkSettings *s, GParamSpec *ps, gpointer u)
  * "c" in the text. Command does what Control does there, as GTK's own key bindings, and never types: a key held
  * with it goes to the bindings alone. That is one comparison as a key reaches a field, and nothing otherwise. A
  * program that uses the key itself (a menu's shortcut, a handler of its own) has had it by then. A password's
- * field refuses to copy or cut what it hides, as it does with Control. */
+ * field refuses to copy or cut what it hides, as it does with Control..
+ *
+ * And with the arrow keys Command goes to an end of the line, or of the whole text, and Option goes word by word;
+ * with Shift too, what's passed is selected. Command-Delete takes away what's before the cursor in its line,
+ * Option-Delete the word. A web page being written in goes by a text view's bindings, so the same is true there. */
 static gboolean (*entry_key)(GtkWidget *, GdkEventKey *), (*view_key)(GtkWidget *, GdkEventKey *);
 
 static gboolean with_command(const GdkEventKey *e)
@@ -207,15 +211,48 @@ static gboolean on_entry_key(GtkWidget *w, GdkEventKey *e)
 {
 	return with_command(e) ? gtk_bindings_activate_event(G_OBJECT(w), e) : entry_key(w, e);
 }
+/* Command-Delete in a text view. GTK has a name for it that does nothing there ("delete-from-cursor", to the start of
+ * the line as it's shown), and the one that does something, to the start of the paragraph, takes the line before with
+ * it where the cursor's own is empty. */
+static gboolean delete_to_line_start(GtkTextView *v)
+{
+	GtkTextBuffer *b = gtk_text_view_get_buffer(v);
+	GtkTextIter at, start;
+	gtk_text_buffer_get_iter_at_mark(b, &at, gtk_text_buffer_get_insert(b));
+	start = at;
+	if (gtk_text_buffer_get_has_selection(b) || gtk_text_view_starts_display_line(v, &at) ||
+	    !gtk_text_view_backward_display_line_start(v, &start)) {
+		g_signal_emit_by_name(v, "backspace");
+		return TRUE;
+	}
+	gtk_text_view_reset_im_context(v);
+	gtk_text_buffer_begin_user_action(b);
+	if (!gtk_text_buffer_delete_interactive(b, &start, &at, gtk_text_view_get_editable(v)))
+		gtk_widget_error_bell(GTK_WIDGET(v));
+	gtk_text_buffer_end_user_action(b);
+	gtk_text_view_scroll_mark_onscreen(v, gtk_text_buffer_get_insert(b));
+	return TRUE;
+}
 static gboolean on_view_key(GtkWidget *w, GdkEventKey *e)
 {
-	return with_command(e) ? gtk_bindings_activate_event(G_OBJECT(w), e) : view_key(w, e);
+	if (!with_command(e))
+		return view_key(w, e);
+	if (e->keyval == GDK_KEY_BackSpace && !(e->state & GDK_SHIFT_MASK))
+		return delete_to_line_start(GTK_TEXT_VIEW(w));
+	return gtk_bindings_activate_event(G_OBJECT(w), e);
 }
 
 static void command_keys(void)
 {
 	static const struct { guint key; const char *signal; } same[] = {
 		{GDK_KEY_x, "cut-clipboard"}, {GDK_KEY_c, "copy-clipboard"}, {GDK_KEY_v, "paste-clipboard"}};
+	static const struct { guint key; GdkModifierType with; GtkMovementStep step; int count; } moves[] = {
+		{GDK_KEY_Left, GDK_SUPER_MASK, GTK_MOVEMENT_DISPLAY_LINE_ENDS, -1}, {GDK_KEY_Right, GDK_SUPER_MASK, GTK_MOVEMENT_DISPLAY_LINE_ENDS, 1},
+		{GDK_KEY_Up, GDK_SUPER_MASK, GTK_MOVEMENT_BUFFER_ENDS, -1}, {GDK_KEY_Down, GDK_SUPER_MASK, GTK_MOVEMENT_BUFFER_ENDS, 1},
+		{GDK_KEY_Left, GDK_MOD1_MASK, GTK_MOVEMENT_WORDS, -1}, {GDK_KEY_Right, GDK_MOD1_MASK, GTK_MOVEMENT_WORDS, 1}};
+	static const struct { guint key; GdkModifierType with; GtkDeleteType what; int count; } deletes[] = {
+		{GDK_KEY_BackSpace, GDK_SUPER_MASK, GTK_DELETE_DISPLAY_LINE_ENDS, -1},
+		{GDK_KEY_BackSpace, GDK_MOD1_MASK, GTK_DELETE_WORD_ENDS, -1}, {GDK_KEY_Delete, GDK_MOD1_MASK, GTK_DELETE_WORD_ENDS, 1}};
 	GtkWidgetClass *entry = g_type_class_ref(GTK_TYPE_ENTRY), *view = g_type_class_ref(GTK_TYPE_TEXT_VIEW);
 	entry_key = entry->key_press_event;
 	entry->key_press_event = on_entry_key;
@@ -228,6 +265,13 @@ static void command_keys(void)
 		for (guint i = 0; i < G_N_ELEMENTS(same); i++)
 			if (!label || same[i].key == GDK_KEY_c)
 				gtk_binding_entry_add_signal(b, same[i].key, GDK_SUPER_MASK, same[i].signal, 0);
+		for (guint i = 0; i < G_N_ELEMENTS(moves); i++)
+			for (int select = 0; select < 2; select++)
+				gtk_binding_entry_add_signal(b, moves[i].key, moves[i].with | (select ? GDK_SHIFT_MASK : 0), "move-cursor", 3,
+							     GTK_TYPE_MOVEMENT_STEP, moves[i].step, G_TYPE_INT, moves[i].count, G_TYPE_BOOLEAN, select);
+		for (guint i = 0; !label && i < G_N_ELEMENTS(deletes); i++)
+			gtk_binding_entry_add_signal(b, deletes[i].key, deletes[i].with, "delete-from-cursor", 2,
+						     GTK_TYPE_DELETE_TYPE, deletes[i].what, G_TYPE_INT, deletes[i].count);
 		if (types[t] == GTK_TYPE_TEXT_VIEW) {
 			gtk_binding_entry_add_signal(b, GDK_KEY_a, GDK_SUPER_MASK, "select-all", 1, G_TYPE_BOOLEAN, TRUE);
 			continue;
