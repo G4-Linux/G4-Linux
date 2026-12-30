@@ -429,6 +429,9 @@ Tools: overlay/.shchk/jsperf (not published).
              process the window ended that process when a frame from another site went that had looked at navigator.locks, or asked
              for a lock: it took the message for one a page may not send. Now it looks first at what the process has loaded.
              The function is the same as in 2.54.5. No switch.
+0303         ours: with 0292 and 0293 a page still made three or four steps now and then after an arrow or deleting key had been let
+             go: the key's end came while the window took in a picture, and lay unread when the waiting repeats went off. The window
+             looks for it first now, on X11. Needs 0292 and 0293. No switch. scripts/tests/browser-held-keys.py (ONLY=moment)
 
 Styles, tested
 --------------
