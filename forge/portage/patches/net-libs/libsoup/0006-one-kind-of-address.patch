@@ -1,0 +1,875 @@
+connection: Stay with one kind of address, IPv4 or IPv6
+
+Where a host has addresses of both kinds, chance decided over which a new
+connection went: GNetworkAddress hands out the IPv4 addresses first if
+their answer is the first to arrive, or if the other is more than 50 ms
+later, and GSocketClient starts with the other kind when a connection
+takes more than 250 ms, and uses whichever is there first. A server that
+ties a login to an address saw a stranger with each change.
+
+A session now remembers the kind that its connections go over. New ones,
+to every host, are given addresses of that kind first, and the others
+when the host has none, when all of that kind have failed, or when none
+has connected after 2 seconds. A host with only the other kind doesn't
+wait: that's known as soon as both lookups have answered.
+
+One connection that had to go over the other kind changes nothing, or a
+single answer that got lost would turn every other site round. After two
+in a row the session goes over to the other kind; so IPv6 that nothing
+gets through costs 2 seconds twice. A host that fails twice over the
+session's kind is given the other one, for itself alone.
+
+It's forgotten after a change of the network, a sleep, and 10 minutes
+without a message. Addresses in figures, localhost, names in .local and
+connections over a proxy stay as they were, and so does the name that a
+certificate is checked against.
+
+Measured with a name server and delays in a network of their own, a
+session that began over IPv6, a new host each time:
+
+                                          before             now
+  IPv6's answer 200 ms after IPv4's       IPv4, 55 ms        IPv6, 204 ms
+  a connection over IPv6 takes 400 ms     IPv4, 255 ms       IPv6, 805 ms
+                                                             (with the request)
+  only IPv4                               2 to 7 ms          2 to 6 ms
+  IPv6 refused                            IPv4, 40 ms        IPv4, 8 ms
+  IPv6's answer never comes               IPv4, 55 ms        IPv4, 2.0 s
+  nothing gets through over IPv6          IPv4, 280 ms       IPv4, 2.0 s twice,
+                                                             then 3 to 8 ms
+
+--- a/libsoup/meson.build
++++ b/libsoup/meson.build
+@@ -87,6 +87,7 @@
+   'soup-session-feature.c',
+   'soup-socket-properties.c',
+   'soup-status.c',
++  'soup-steady-address.c',
+   'soup-tld.c',
+   'soup-uri-utils.c',
+   'soup-version.c',
+--- a/libsoup/soup-connection-manager.c
++++ b/libsoup/soup-connection-manager.c
+@@ -11,6 +11,7 @@
+ #include "soup-message-private.h"
+ #include "soup-misc.h"
+ #include "soup-session-private.h"
++#include "soup-steady-address.h"
+ #include "soup-uri-utils-private.h"
+ #include "soup.h"
+ 
+@@ -23,6 +24,7 @@
+         GMutex mutex;
+         GCond cond;
+         GSocketConnectable *remote_connectable;
++        SoupAddressMemory *address_memory;
+         guint max_conns;
+         guint max_conns_per_host;
+         guint num_conns;
+@@ -249,6 +251,7 @@
+                                                       NULL,
+                                                       (GDestroyNotify)soup_host_free);
+         manager->conns = g_hash_table_new (NULL, NULL);
++        manager->address_memory = soup_address_memory_new ();
+         g_mutex_init (&manager->mutex);
+         g_cond_init (&manager->cond);
+ 
+@@ -262,6 +265,7 @@
+         g_assert (manager->num_conns == 0);
+ 
+         g_clear_object (&manager->remote_connectable);
++        soup_address_memory_close (manager->address_memory);
+         g_hash_table_destroy (manager->http_hosts);
+         g_hash_table_destroy (manager->https_hosts);
+         g_hash_table_destroy (manager->conns);
+@@ -514,6 +518,8 @@
+                              "socket-properties", socket_props,
+                              "force-http-version", force_http_version,
+                              NULL);
++        if (!manager->remote_connectable)
++                soup_connection_set_address_memory (conn, manager->address_memory);
+ 
+         g_signal_connect (conn, "disconnected",
+                           G_CALLBACK (connection_disconnected),
+--- a/libsoup/soup-connection.c
++++ b/libsoup/soup-connection.c
+@@ -18,6 +18,7 @@
+ #include "soup-socket-properties.h"
+ #include "soup-private-enum-types.h"
+ #include "soup-tls-interaction.h"
++#include "soup-steady-address.h"
+ #include <gio/gnetworking.h>
+ 
+ struct _SoupConnection {
+@@ -27,6 +28,8 @@
+ typedef struct {
+ 	GIOStream *connection;
+ 	GSocketConnectable *remote_connectable;
++        SoupAddressMemory *address_memory;
++        GSocketConnectable *steady_address;
+ 	GIOStream *iostream;
+ 	SoupSocketProperties *socket_props;
+         guint64 id;
+@@ -121,6 +124,8 @@
+ 	g_clear_pointer (&priv->socket_props, soup_socket_properties_unref);
+         g_clear_pointer (&priv->io_data, soup_client_message_io_destroy);
+ 	g_clear_object (&priv->remote_connectable);
++        g_clear_pointer (&priv->address_memory, soup_address_memory_unref);
++        g_clear_object (&priv->steady_address);
+         g_clear_object (&priv->remote_address);
+ 	g_clear_object (&priv->proxy_msg);
+ 
+@@ -400,8 +405,8 @@
+ 
+ /* How long the computer has slept since it was started, in microseconds: the monotonic clock, and with it our idle timer, stands still
+  * meanwhile, CLOCK_BOOTTIME goes on. */
+-static gint64
+-get_time_slept (void)
++gint64
++soup_get_time_slept (void)
+ {
+ #ifdef CLOCK_BOOTTIME
+         struct timespec boot, mono;
+@@ -540,6 +545,28 @@
+ 	soup_connection_event (conn, event, connection);
+ }
+ 
++void
++soup_connection_set_address_memory (SoupConnection    *conn,
++                                    SoupAddressMemory *memory)
++{
++        SoupConnectionPrivate *priv = soup_connection_get_instance_private (conn);
++
++        priv->address_memory = soup_address_memory_ref (memory);
++}
++
++/* What to connect to: the remote connectable, with the kind of address the session's connections go over first */
++static GSocketConnectable *
++get_connectable (SoupConnection *conn)
++{
++        SoupConnectionPrivate *priv = soup_connection_get_instance_private (conn);
++
++        g_clear_object (&priv->steady_address);
++        if (priv->address_memory)
++                priv->steady_address = soup_steady_address_new (priv->address_memory, priv->remote_connectable);
++
++        return priv->steady_address ? priv->steady_address : priv->remote_connectable;
++}
++
+ static GSocketClient *
+ new_socket_client (SoupConnection *conn)
+ {
+@@ -690,6 +717,11 @@
+         priv->remote_address = g_socket_get_remote_address (socket, NULL);
+         g_object_notify_by_pspec (G_OBJECT (conn), properties[PROP_REMOTE_ADDRESS]);
+ 
++        if (priv->steady_address) {
++                soup_steady_address_connected (SOUP_STEADY_ADDRESS (priv->steady_address), priv->remote_address);
++                g_clear_object (&priv->steady_address);
++        }
++
+         if (priv->remote_address && G_IS_PROXY_ADDRESS (priv->remote_address)) {
+                 GProxyAddress *paddr = G_PROXY_ADDRESS (priv->remote_address);
+ 
+@@ -746,7 +778,7 @@
+ 
+         soup_connection_set_state (conn, SOUP_CONNECTION_IN_USE);
+         priv->unused_timeout = time (NULL) + SOUP_CONNECTION_UNUSED_TIMEOUT;
+-        priv->slept_before = get_time_slept ();
++        priv->slept_before = soup_get_time_slept ();
+         start_idle_timer (conn);
+ }
+ 
+@@ -836,7 +868,7 @@
+ 
+         client = new_socket_client (conn);
+         g_socket_client_connect_async (client,
+-                                       priv->remote_connectable,
++                                       get_connectable (conn),
+                                        priv->cancellable,
+                                        (GAsyncReadyCallback)connect_async_ready_cb,
+                                        task);
+@@ -870,7 +902,7 @@
+ 
+         client = new_socket_client (conn);
+         connection = g_socket_client_connect (client,
+-                                              priv->remote_connectable,
++                                              get_connectable (conn),
+                                               priv->cancellable,
+                                               error);
+         g_object_unref (client);
+@@ -1182,7 +1214,7 @@
+ {
+         SoupConnectionPrivate *priv = soup_connection_get_instance_private (conn);
+ 
+-        return get_time_slept () - priv->slept_before > SOUP_CONNECTION_MAX_SLEEP * G_USEC_PER_SEC;
++        return soup_get_time_slept () - priv->slept_before > SOUP_CONNECTION_MAX_SLEEP * G_USEC_PER_SEC;
+ }
+ 
+ /* Microseconds since the last message was done */
+@@ -1247,7 +1279,9 @@
+         g_assert (g_atomic_int_get (&priv->state) == SOUP_CONNECTION_IN_USE);
+ 
+         priv->unused_timeout = 0;
+-        priv->slept_before = get_time_slept ();
++        priv->slept_before = soup_get_time_slept ();
++        if (priv->address_memory)
++                soup_address_memory_touch (priv->address_memory);
+         g_source_set_ready_time (priv->idle_timeout_src, -1);
+ 
+         if (priv->proxy_uri && soup_message_get_method (msg) == SOUP_METHOD_CONNECT)
+--- a/libsoup/soup-connection.h
++++ b/libsoup/soup-connection.h
+@@ -9,6 +9,7 @@
+ #include "soup-types-private.h"
+ #include "soup-message-private.h"
+ #include "soup-misc.h"
++#include "soup-steady-address.h"
+ 
+ G_BEGIN_DECLS
+ 
+@@ -61,6 +62,9 @@
+ gboolean        soup_connection_is_idle_open   (SoupConnection   *conn);
+ gint64          soup_connection_get_idle_time  (SoupConnection   *conn);
+ gboolean        soup_connection_was_slept_on   (SoupConnection   *conn);
++gint64          soup_get_time_slept            (void);
++void            soup_connection_set_address_memory (SoupConnection    *conn,
++                                                    SoupAddressMemory *memory);
+ 
+ SoupClientMessageIO *soup_connection_setup_message_io    (SoupConnection *conn,
+                                                           SoupMessage    *msg);
+--- /dev/null
++++ b/libsoup/soup-steady-address.c
+@@ -0,0 +1,602 @@
++/* -*- Mode: C; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 8 -*- */
++/*
++ * soup-steady-address.c: a session stays with one kind of address, IPv4 or IPv6
++ *
++ * A host with both kinds is asked for over either: GNetworkAddress hands out the IPv4 addresses when the IPv6 ones are 50 ms later, and
++ * GSocketClient starts with the other kind when a connection takes more than 250 ms, and uses whichever is there first. So a session's
++ * connections go now over the one and now over the other, and for a server that ties a login, or the proof that it's no robot, to an
++ * address, each change is a stranger.
++ *
++ * SoupAddressMemory is what a session knows: the kind that its connections go over. SoupSteadyAddress is what GSocketClient is given
++ * instead of a host's address: it hands out the addresses of that kind first, and the others when there are none of that kind, when all of
++ * them have failed, or when none has been connected to after MAX_WAIT.
++ */
++
++#ifdef HAVE_CONFIG_H
++#include <config.h>
++#endif
++
++#include "soup-steady-address.h"
++#include "soup-connection.h"
++
++#define MAX_WAIT (2 * G_USEC_PER_SEC)           /* so long the other kind is held back */
++#define MAX_AGE (10 * 60 * G_USEC_PER_SEC)      /* without a message for so long, any kind will do again */
++#define MAX_SLEEP (10 * G_USEC_PER_SEC)         /* likewise after the computer has slept for so long */
++#define MAX_MISSES 2                            /* so many times in a row the kind didn't connect: the other one from now on */
++#define ATTEMPT_DELAY (250 * 1000)              /* GSocketClient asks for another address when one hasn't connected after so long */
++
++/* ---- What the session knows ---- */
++
++struct _SoupAddressMemory {
++        gatomicrefcount ref_count;
++        GMutex mutex;
++        GSocketFamily family;           /* what the connections go over; INVALID: not known */
++        guint misses;                   /* so many connections in a row had to go over the other */
++        GHashTable *missed;             /* host -> how often it has: from MAX_MISSES on the other kind comes first for it */
++        gint64 used;
++        gint64 slept;
++        GNetworkMonitor *monitor;
++        gulong changed_id;
++};
++
++static GSocketFamily
++other_family (GSocketFamily family)
++{
++        return family == G_SOCKET_FAMILY_IPV6 ? G_SOCKET_FAMILY_IPV4 : G_SOCKET_FAMILY_IPV6;
++}
++
++static void
++forget (SoupAddressMemory *memory)
++{
++        memory->family = G_SOCKET_FAMILY_INVALID;
++        memory->misses = 0;
++        g_hash_table_remove_all (memory->missed);
++}
++
++static void
++forget_if_old (SoupAddressMemory *memory)
++{
++        if (memory->family != G_SOCKET_FAMILY_INVALID &&
++            (g_get_monotonic_time () - memory->used > MAX_AGE || soup_get_time_slept () - memory->slept > MAX_SLEEP))
++                forget (memory);
++}
++
++static void
++network_changed (GNetworkMonitor   *monitor,
++                 gboolean           available,
++                 SoupAddressMemory *memory)
++{
++        g_mutex_lock (&memory->mutex);
++        forget (memory);
++        g_mutex_unlock (&memory->mutex);
++}
++
++SoupAddressMemory *
++soup_address_memory_new (void)
++{
++        SoupAddressMemory *memory = g_new0 (SoupAddressMemory, 1);
++
++        g_atomic_ref_count_init (&memory->ref_count);
++        g_mutex_init (&memory->mutex);
++        memory->missed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++
++        return memory;
++}
++
++SoupAddressMemory *
++soup_address_memory_ref (SoupAddressMemory *memory)
++{
++        g_atomic_ref_count_inc (&memory->ref_count);
++        return memory;
++}
++
++void
++soup_address_memory_unref (SoupAddressMemory *memory)
++{
++        if (!g_atomic_ref_count_dec (&memory->ref_count))
++                return;
++
++        g_hash_table_destroy (memory->missed);
++        g_mutex_clear (&memory->mutex);
++        g_free (memory);
++}
++
++/* The session ends: what its last connections still hold no longer listens for the network. */
++void
++soup_address_memory_close (SoupAddressMemory *memory)
++{
++        GNetworkMonitor *monitor;
++
++        g_mutex_lock (&memory->mutex);
++        monitor = g_steal_pointer (&memory->monitor);
++        g_mutex_unlock (&memory->mutex);
++
++        if (monitor) {
++                g_signal_handler_disconnect (monitor, memory->changed_id);
++                g_object_unref (monitor);
++        }
++        soup_address_memory_unref (memory);
++}
++
++/* A message went over one of the connections: the server knows us by that address still. */
++void
++soup_address_memory_touch (SoupAddressMemory *memory)
++{
++        g_mutex_lock (&memory->mutex);
++        forget_if_old (memory);
++        memory->used = g_get_monotonic_time ();
++        memory->slept = soup_get_time_slept ();
++        g_mutex_unlock (&memory->mutex);
++}
++
++static GSocketFamily
++soup_address_memory_get_family (SoupAddressMemory *memory,
++                                const char        *host)
++{
++        GSocketFamily family;
++
++        g_mutex_lock (&memory->mutex);
++        forget_if_old (memory);
++        family = memory->family;
++        if (family != G_SOCKET_FAMILY_INVALID && GPOINTER_TO_UINT (g_hash_table_lookup (memory->missed, host)) >= MAX_MISSES)
++                family = other_family (family);
++        g_mutex_unlock (&memory->mutex);
++
++        return family;
++}
++
++/* missed: the host has addresses of the kind that was asked for, or didn't say in time whether it has, and was reached over the other */
++static void
++soup_address_memory_connected (SoupAddressMemory *memory,
++                               const char        *host,
++                               GSocketFamily      family,
++                               gboolean           missed)
++{
++        gboolean first = FALSE;
++
++        g_mutex_lock (&memory->mutex);
++        forget_if_old (memory);
++        if (memory->family == G_SOCKET_FAMILY_INVALID) {
++                memory->family = family;
++                first = !memory->monitor;
++        } else if (memory->family == family) {
++                memory->misses = 0;
++                g_hash_table_remove (memory->missed, host);
++        } else if (missed) {
++                if (++memory->misses >= MAX_MISSES) {
++                        forget (memory);
++                        memory->family = family;
++                } else {
++                        guint n = GPOINTER_TO_UINT (g_hash_table_lookup (memory->missed, host));
++
++                        g_hash_table_insert (memory->missed, g_strdup (host), GUINT_TO_POINTER (n + 1));
++                }
++        }
++        memory->used = g_get_monotonic_time ();
++        memory->slept = soup_get_time_slept ();
++
++        if (first) {
++                memory->monitor = g_object_ref (g_network_monitor_get_default ());
++                memory->changed_id = g_signal_connect_data (memory->monitor, "network-changed", G_CALLBACK (network_changed),
++                                                            soup_address_memory_ref (memory),
++                                                            (GClosureNotify)(void (*)(void))soup_address_memory_unref, 0);
++        }
++        g_mutex_unlock (&memory->mutex);
++}
++
++/* ---- The address ---- */
++
++struct _SoupSteadyAddress {
++        GObject parent_instance;
++
++        SoupAddressMemory *memory;
++        GSocketConnectable *remote;
++        const char *host;
++        gboolean asked;                 /* for addresses: not when a proxy is */
++        gboolean missed;
++};
++
++static void soup_steady_address_connectable_init (GSocketConnectableIface *iface);
++
++G_DEFINE_FINAL_TYPE_WITH_CODE (SoupSteadyAddress, soup_steady_address, G_TYPE_OBJECT,
++                               G_IMPLEMENT_INTERFACE (G_TYPE_SOCKET_CONNECTABLE, soup_steady_address_connectable_init))
++
++#define SOUP_TYPE_STEADY_ENUMERATOR (soup_steady_enumerator_get_type ())
++G_DECLARE_FINAL_TYPE (SoupSteadyEnumerator, soup_steady_enumerator, SOUP, STEADY_ENUMERATOR, GSocketAddressEnumerator)
++
++struct _SoupSteadyEnumerator {
++        GSocketAddressEnumerator parent_instance;
++
++        SoupSteadyAddress *address;
++        GSocketAddressEnumerator *all;
++        GSocketFamily family;           /* the kind that comes first; INVALID: as they come */
++        GQueue first, others;           /* addresses that haven't been handed out */
++        gboolean seen;                  /* there are some of the first kind */
++        gboolean asking, complete;
++        gboolean release;               /* the others may go too */
++        gboolean given;                 /* one has been handed out */
++        GError *error;
++
++        GQueue tasks;                   /* who waits for an address */
++        gint64 since;                   /* when somebody first asked, or was given the first address of the first kind */
++        GMainContext *context;
++        GSource *timer, *cancelled;
++
++        /* The addresses that are being connected to: GSocketClient doesn't tell when one fails, but it asks for another at once. It also
++         * asks when one has taken ATTEMPT_DELAY: when that will be, and for how many it has been. */
++        GQueue due;
++        guint late;
++};
++
++G_DEFINE_FINAL_TYPE (SoupSteadyEnumerator, soup_steady_enumerator, G_TYPE_SOCKET_ADDRESS_ENUMERATOR)
++
++static void
++clear_source (GSource **source)
++{
++        if (*source) {
++                g_source_destroy (*source);
++                g_clear_pointer (source, g_source_unref);
++        }
++}
++
++static void
++soup_steady_enumerator_finalize (GObject *object)
++{
++        SoupSteadyEnumerator *self = SOUP_STEADY_ENUMERATOR (object);
++
++        clear_source (&self->timer);
++        clear_source (&self->cancelled);
++        g_queue_clear_full (&self->first, g_object_unref);
++        g_queue_clear_full (&self->others, g_object_unref);
++        g_queue_clear_full (&self->due, g_free);
++        g_clear_error (&self->error);
++        g_clear_object (&self->all);
++        g_clear_object (&self->address);
++        g_main_context_unref (self->context);
++
++        G_OBJECT_CLASS (soup_steady_enumerator_parent_class)->finalize (object);
++}
++
++static void
++got_address (SoupSteadyEnumerator *self,
++             GSocketAddress       *address)
++{
++        if (self->family == G_SOCKET_FAMILY_INVALID) {
++                g_queue_push_tail (&self->first, address);
++        } else if (g_socket_address_get_family (address) == self->family) {
++                self->seen = TRUE;
++                g_queue_push_tail (&self->first, address);
++        } else {
++                g_queue_push_tail (&self->others, address);
++        }
++}
++
++static void
++release_others (SoupSteadyEnumerator *self)
++{
++        self->release = TRUE;
++        if (self->seen || !self->complete)
++                self->address->missed = TRUE;
++}
++
++static GSocketAddress *
++take_address (SoupSteadyEnumerator *self)
++{
++        GSocketAddress *address = g_queue_pop_head (&self->first);
++
++        return address || !self->release ? address : g_queue_pop_head (&self->others);
++}
++
++static GSocketAddress *
++soup_steady_enumerator_next (GSocketAddressEnumerator  *enumerator,
++                             GCancellable              *cancellable,
++                             GError                   **error)
++{
++        SoupSteadyEnumerator *self = SOUP_STEADY_ENUMERATOR (enumerator);
++        GSocketAddress *address;
++
++        while (!self->complete) {
++                GError *failed = NULL;
++
++                address = g_socket_address_enumerator_next (self->all, cancellable, &failed);
++                if (address) {
++                        got_address (self, address);
++                } else {
++                        self->complete = TRUE;
++                        if (failed && g_queue_is_empty (&self->first) && g_queue_is_empty (&self->others)) {
++                                g_propagate_error (error, failed);
++                                return NULL;
++                        }
++                        g_clear_error (&failed);
++                }
++        }
++
++        address = take_address (self);
++        if (!address && !self->release) {       /* (one after another here: those of the first kind have all failed) */
++                release_others (self);
++                address = take_address (self);
++        }
++
++        return address;
++}
++
++static void step (SoupSteadyEnumerator *self);
++
++static gboolean
++waited_enough (gpointer user_data)
++{
++        SoupSteadyEnumerator *self = user_data;
++
++        g_clear_pointer (&self->timer, g_source_unref);
++        if (!self->release)
++                release_others (self);
++        step (self);
++
++        return G_SOURCE_REMOVE;
++}
++
++static gboolean
++nobody_waits (GCancellable *cancellable,
++              gpointer      user_data)
++{
++        SoupSteadyEnumerator *self = g_object_ref (user_data);
++        GTask *task;
++
++        g_clear_pointer (&self->cancelled, g_source_unref);
++        clear_source (&self->timer);
++        while ((task = g_queue_pop_head (&self->tasks))) {
++                g_task_return_new_error_literal (task, G_IO_ERROR, G_IO_ERROR_CANCELLED, "Cancelled");
++                g_object_unref (task);
++        }
++        g_object_unref (self);
++
++        return G_SOURCE_REMOVE;
++}
++
++static void
++got_next (GObject      *source,
++          GAsyncResult *result,
++          gpointer      user_data)
++{
++        SoupSteadyEnumerator *self = user_data;
++        GError *error = NULL;
++        GSocketAddress *address = g_socket_address_enumerator_next_finish (G_SOCKET_ADDRESS_ENUMERATOR (source), result, &error);
++
++        self->asking = FALSE;
++        if (address) {
++                got_address (self, address);
++        } else {
++                self->complete = TRUE;
++                self->error = error;
++        }
++        step (self);
++        g_object_unref (self);
++}
++
++/* Gives those who wait what there is for them, and sees to it that there will be more. */
++static void
++step (SoupSteadyEnumerator *self)
++{
++        g_object_ref (self);
++
++        while (!g_queue_is_empty (&self->tasks)) {
++                GSocketAddress *address = take_address (self);
++                GTask *task;
++
++                if (!address && !self->release && !g_queue_is_empty (&self->others) &&
++                    (self->seen ? !self->late && g_queue_is_empty (&self->due) : self->complete)) {
++                        release_others (self);          /* all of the first kind have failed, or there are none */
++                        address = take_address (self);
++                }
++
++                if (!address && !self->complete) {
++                        if (!self->asking) {
++                                self->asking = TRUE;
++                                g_socket_address_enumerator_next_async (self->all, g_task_get_cancellable (g_queue_peek_head (&self->tasks)),
++                                                                        got_next, g_object_ref (self));
++                        }
++                        break;
++                }
++                if (!address && !g_queue_is_empty (&self->others))
++                        break;                          /* held back */
++
++                task = g_queue_pop_head (&self->tasks);
++                if (address) {
++                        gint64 *due = g_new (gint64, 1);
++
++                        *due = g_get_monotonic_time () + ATTEMPT_DELAY;
++                        g_queue_push_tail (&self->due, due);
++                        if (!self->given) {
++                                self->given = TRUE;
++                                self->since = g_get_monotonic_time ();
++                                clear_source (&self->timer);
++                        }
++                        g_task_return_pointer (task, address, g_object_unref);
++                } else if (self->error) {
++                        g_task_return_error (task, g_steal_pointer (&self->error));
++                } else {
++                        g_task_return_pointer (task, NULL, NULL);
++                }
++                g_object_unref (task);
++        }
++
++        if (g_queue_is_empty (&self->tasks) || g_queue_is_empty (&self->others)) {
++                clear_source (&self->timer);
++        } else if (!self->timer) {
++                gint64 left = self->since + MAX_WAIT - g_get_monotonic_time ();
++
++                self->timer = g_timeout_source_new (MAX (left, 0) / 1000);
++                g_source_set_callback (self->timer, waited_enough, self, NULL);
++                g_source_attach (self->timer, self->context);
++        }
++
++        g_object_unref (self);
++}
++
++static void
++soup_steady_enumerator_next_async (GSocketAddressEnumerator *enumerator,
++                                   GCancellable             *cancellable,
++                                   GAsyncReadyCallback       callback,
++                                   gpointer                  user_data)
++{
++        SoupSteadyEnumerator *self = SOUP_STEADY_ENUMERATOR (enumerator);
++        gint64 now = g_get_monotonic_time (), *due = g_queue_peek_head (&self->due);
++        GTask *task = g_task_new (self, cancellable, callback, user_data);
++
++        g_task_set_source_tag (task, soup_steady_enumerator_next_async);
++
++        if (!self->since) {
++                self->since = now;
++        } else if (due && *due <= now) {        /* this one takes long */
++                g_free (g_queue_pop_head (&self->due));
++                self->late++;
++        } else if (self->late) {                /* one of those has failed */
++                self->late--;
++        } else if (due) {                       /* it failed at once */
++                g_free (g_queue_pop_head (&self->due));
++        }
++
++        if (cancellable && !self->cancelled) {
++                self->cancelled = g_cancellable_source_new (cancellable);
++                g_source_set_callback (self->cancelled, G_SOURCE_FUNC (nobody_waits), self, NULL);
++                g_source_attach (self->cancelled, self->context);
++        }
++
++        g_queue_push_tail (&self->tasks, task);
++        step (self);
++}
++
++static GSocketAddress *
++soup_steady_enumerator_next_finish (GSocketAddressEnumerator  *enumerator,
++                                    GAsyncResult              *result,
++                                    GError                   **error)
++{
++        return g_task_propagate_pointer (G_TASK (result), error);
++}
++
++static void
++soup_steady_enumerator_init (SoupSteadyEnumerator *self)
++{
++        self->context = g_main_context_ref_thread_default ();
++}
++
++static void
++soup_steady_enumerator_class_init (SoupSteadyEnumeratorClass *klass)
++{
++        GSocketAddressEnumeratorClass *enumerator_class = G_SOCKET_ADDRESS_ENUMERATOR_CLASS (klass);
++
++        G_OBJECT_CLASS (klass)->finalize = soup_steady_enumerator_finalize;
++        enumerator_class->next = soup_steady_enumerator_next;
++        enumerator_class->next_async = soup_steady_enumerator_next_async;
++        enumerator_class->next_finish = soup_steady_enumerator_next_finish;
++}
++
++static GSocketAddressEnumerator *
++soup_steady_address_enumerate (GSocketConnectable *connectable)
++{
++        SoupSteadyAddress *address = SOUP_STEADY_ADDRESS (connectable);
++        SoupSteadyEnumerator *self = g_object_new (SOUP_TYPE_STEADY_ENUMERATOR, NULL);
++
++        address->asked = TRUE;
++        self->address = g_object_ref (address);
++        self->all = g_socket_connectable_enumerate (address->remote);
++        self->family = soup_address_memory_get_family (address->memory, address->host);
++
++        return G_SOCKET_ADDRESS_ENUMERATOR (self);
++}
++
++/* Which proxies there are for the address is GIO's business. Where there's none ("direct://") it asks the connectable for the addresses:
++ * that has to be us. */
++static GSocketAddressEnumerator *
++soup_steady_address_proxy_enumerate (GSocketConnectable *connectable)
++{
++        SoupSteadyAddress *address = SOUP_STEADY_ADDRESS (connectable);
++        GSocketAddressEnumerator *theirs = g_socket_connectable_proxy_enumerate (address->remote), *ours;
++        char *uri;
++
++        if (!G_IS_PROXY_ADDRESS_ENUMERATOR (theirs))
++                return theirs;
++
++        g_object_get (theirs, "uri", &uri, NULL);
++        ours = g_object_new (G_TYPE_PROXY_ADDRESS_ENUMERATOR, "connectable", connectable, "uri", uri, NULL);
++        g_free (uri);
++        g_object_unref (theirs);
++
++        return ours;
++}
++
++static char *
++soup_steady_address_to_string (GSocketConnectable *connectable)
++{
++        return g_socket_connectable_to_string (SOUP_STEADY_ADDRESS (connectable)->remote);
++}
++
++static void
++soup_steady_address_connectable_init (GSocketConnectableIface *iface)
++{
++        iface->enumerate = soup_steady_address_enumerate;
++        iface->proxy_enumerate = soup_steady_address_proxy_enumerate;
++        iface->to_string = soup_steady_address_to_string;
++}
++
++static void
++soup_steady_address_finalize (GObject *object)
++{
++        SoupSteadyAddress *address = SOUP_STEADY_ADDRESS (object);
++
++        g_clear_object (&address->remote);
++        soup_address_memory_unref (address->memory);
++
++        G_OBJECT_CLASS (soup_steady_address_parent_class)->finalize (object);
++}
++
++static void
++soup_steady_address_init (SoupSteadyAddress *address)
++{
++}
++
++static void
++soup_steady_address_class_init (SoupSteadyAddressClass *klass)
++{
++        G_OBJECT_CLASS (klass)->finalize = soup_steady_address_finalize;
++}
++
++/* NULL: an address in figures, or a name of this computer or its own network. Those stay as they are. */
++GSocketConnectable *
++soup_steady_address_new (SoupAddressMemory  *memory,
++                         GSocketConnectable *remote)
++{
++        SoupSteadyAddress *address;
++        const char *host;
++
++        if (!G_IS_NETWORK_ADDRESS (remote))
++                return NULL;
++        host = g_network_address_get_hostname (G_NETWORK_ADDRESS (remote));
++        if (g_hostname_is_ip_address (host) || !g_ascii_strcasecmp (host, "localhost") ||
++            g_str_has_suffix (host, ".localhost") || g_str_has_suffix (host, ".local"))
++                return NULL;
++
++        address = g_object_new (SOUP_TYPE_STEADY_ADDRESS, NULL);
++        address->memory = soup_address_memory_ref (memory);
++        address->remote = g_object_ref (remote);
++        address->host = host;
++
++        return G_SOCKET_CONNECTABLE (address);
++}
++
++static gboolean
++is_public (GInetAddress *inet)
++{
++        return !g_inet_address_get_is_loopback (inet) && !g_inet_address_get_is_link_local (inet) && !g_inet_address_get_is_site_local (inet) &&
++                !(g_inet_address_get_family (inet) == G_SOCKET_FAMILY_IPV6 && (g_inet_address_to_bytes (inet)[0] & 0xfe) == 0xfc);
++}
++
++/* A connection has succeeded, to peer. */
++void
++soup_steady_address_connected (SoupSteadyAddress *address,
++                               GSocketAddress    *peer)
++{
++        if (address->asked && G_IS_INET_SOCKET_ADDRESS (peer) && !G_IS_PROXY_ADDRESS (peer) &&
++            is_public (g_inet_socket_address_get_address (G_INET_SOCKET_ADDRESS (peer))))
++                soup_address_memory_connected (address->memory, address->host, g_socket_address_get_family (peer), address->missed);
++}
+--- /dev/null
++++ b/libsoup/soup-steady-address.h
+@@ -0,0 +1,28 @@
++/* -*- Mode: C; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 8 -*- */
++
++#ifndef __SOUP_STEADY_ADDRESS_H__
++#define __SOUP_STEADY_ADDRESS_H__ 1
++
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++
++typedef struct _SoupAddressMemory SoupAddressMemory;
++
++SoupAddressMemory  *soup_address_memory_new   (void);
++SoupAddressMemory  *soup_address_memory_ref   (SoupAddressMemory  *memory);
++void                soup_address_memory_unref (SoupAddressMemory  *memory);
++void                soup_address_memory_close (SoupAddressMemory  *memory);
++void                soup_address_memory_touch (SoupAddressMemory  *memory);
++
++#define SOUP_TYPE_STEADY_ADDRESS (soup_steady_address_get_type ())
++G_DECLARE_FINAL_TYPE (SoupSteadyAddress, soup_steady_address, SOUP, STEADY_ADDRESS, GObject)
++
++GSocketConnectable *soup_steady_address_new       (SoupAddressMemory  *memory,
++                                                   GSocketConnectable *remote);
++void                soup_steady_address_connected (SoupSteadyAddress  *address,
++                                                   GSocketAddress     *peer);
++
++G_END_DECLS
++
++#endif /* __SOUP_STEADY_ADDRESS_H__ */
