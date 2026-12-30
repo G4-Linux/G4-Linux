@@ -165,6 +165,15 @@ run keyboard gb-mac
 [ "$(asked)" = org.g4linux.settings.keyboard ] && pass "action org.g4linux.settings.keyboard" || fail "action: $(asked)"
 for k in 'nz-mac;id' dvorak '../x' '--root'; do run keyboard "$k"; [ $st != 0 ] && pass "keyboard refuses '$k'" || fail "keyboard took '$k'"; done
 
+echo "== network-address (whether an address works, and going back: network-address.py)"
+D=$R/etc/dhcpcd.conf; before=$(cat $D)
+run network-address wired eth0 192.168.1.20 24 192.168.1.1 192.168.1.1
+[ $st = 0 ] && grep -q '^static ip_address=192.168.1.20/24$' $D && [ "$(head -3 $D)" = "$before" ] && [ "$(stat -c '%U %a' $D)" = "root 644" ] &&
+	pass "network-address: in dhcpcd.conf, after the owner's lines" || fail "network-address: st=$st $msg $(cat $D)"
+[ "$(asked)" = org.g4linux.settings.network-address ] && pass "action org.g4linux.settings.network-address" || fail "action: $(asked)"
+run network-address wired eth0 192.168.1.20 24 192.168.2.1 ""; [ $st != 0 ] && pass "network-address refuses a router elsewhere ($msg)" || fail "network-address took a router elsewhere"
+run network-address wired eth0 automatic "" "" ""; [ $st = 0 ] && [ "$(cat $D)" = "$before" ] && pass "network-address automatic: as before" || fail "network-address automatic: st=$st $msg $(cat $D)"
+
 echo "== anything else"
 run bogus; [ $st = 127 ] && [ "$(asked)" = org.freedesktop.policykit.exec ] &&
 	pass "an unknown action: pkexec asks for pkexec's own action (an administrator), which isn't given" || fail "bogus: $st $(asked)"

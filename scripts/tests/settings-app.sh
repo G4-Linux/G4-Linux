@@ -75,9 +75,12 @@ root)
 	cp /usr/share/zoneinfo/zone1970.tab /usr/share/zoneinfo/zone.tab $R/usr/share/zoneinfo/
 	ln -s ../usr/share/zoneinfo/Pacific/Auckland $R/etc/localtime; echo Pacific/Auckland > $R/etc/timezone
 	touch $R/etc/runlevels/default/chronyd
+	# A network socket with no cable in it, and dhcpcd's settings with an owner's line.
+	mkdir -p $R/sys/class/net/eth0/device; echo 1 > $R/sys/class/net/eth0/type; echo 0 > $R/sys/class/net/eth0/carrier
+	printf 'persistent\n# ---- G4 Linux ----\nnoarp\n' > $R/etc/dhcpcd.conf
 	mkdir -p $R/etc/init.d $R/bin $R/var/lib && touch $R/etc/init.d/chronyd
 	# Stand-ins for the programs the helper runs: each notes how it was asked.
-	for p in g4-setup usermod rc-service rc-update g4-rage128; do
+	for p in g4-setup usermod rc-service rc-update g4-rage128 dhcpcd; do
 		printf '#!/bin/sh\necho "%s $*" >> %s/ran\n' "$p" "$R" > $R/bin/$p; chmod 755 $R/bin/$p
 	done
 	# (rc-update's stand-in also adds and removes the runlevel's link, as the real one does.)
