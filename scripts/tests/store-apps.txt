@@ -72,7 +72,6 @@ Dungeon Crawl Stone Soup | window 300 ; type Tester ; key Return
 Angband | window 180 ; key Return ; key Return
 Abuse | window 180 ; key Return ; click 160 100
 Stella | window 180 ; key Return ; key Down
-Snes9x | window 180 ; key alt+f
 VICE | look a red border at the end, round a blue screen ; window 300 ; wait 20 ; type print 6*7 ; key Return ; type poke 53280,2 ; key Return
 Fuse | window 180 ; key F1
 Atari800 | window 180 ; key F1

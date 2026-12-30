@@ -1,10 +1,6 @@
 # Licences accepted for one package each, beyond @FREE and @BINARY-REDISTRIBUTABLE (read
 # because metadata/layout.conf lists profile-license). Nothing else under these licences is
 # accepted without asking first.
-#
-# Snes9x: free to copy and use, not for sale. G4 Linux is free and sells nothing; its store
-# entry says it's free for personal use. (The only SNES emulator fast enough for a G4.)
-games-emulation/snes9x Snes9x
 
 # Free to share, not for sale (each package alone): the Marathon trilogy, which Bungie lets be
 # given away; the ScummVM freeware adventures, released by their makers for free distribution

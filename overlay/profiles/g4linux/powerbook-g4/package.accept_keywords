@@ -210,8 +210,6 @@ games-fps/doom-data ~ppc
 <app-text/App-XML-DocBook-Builder-9999 **
 <games-emulation/stella-9999 ~ppc
 <games-emulation/stella-9999 **
-<games-emulation/snes9x-9999 ~ppc
-<games-emulation/snes9x-9999 **
 <games-emulation/mednafen-9999 ~ppc
 <games-emulation/mednafen-9999 **
 <dev-libs/trio-9999 **
