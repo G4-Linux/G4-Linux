@@ -508,7 +508,7 @@ Client *owner_of(Client *c)
 
 bool is_visible_here(Client *c)
 {
-	return !c->minimised && (c->desktop == ALL_DESKTOPS || c->desktop == cur_desktop);
+	return !c->minimised && !c->waiting && (c->desktop == ALL_DESKTOPS || c->desktop == cur_desktop);
 }
 
 /* ---- Geometry ---- */
@@ -961,7 +961,7 @@ void park_check(Client *c)
 
 static void minimise_tree(Client *c, bool with_owner)
 {
-	if (c->minimised)
+	if (c->minimised || c->waiting)
 		return;
 	c->minimised = true;
 	c->min_with_owner = with_owner;
@@ -976,7 +976,7 @@ static void minimise_tree(Client *c, bool with_owner)
 
 void minimise(Client *c)
 {
-	if (c->type == T_DOCK || c->type == T_DESKTOP || c->minimised)
+	if (c->type == T_DOCK || c->type == T_DESKTOP || c->minimised || c->waiting)
 		return;
 	/* A dialog goes into the Dock with its window. */
 	Client *o;
@@ -1093,22 +1093,69 @@ static Client *client_new(Window w, XWindowAttributes *wa)
 	return c;
 }
 
+/* A new window is there: in front, with the keyboard, if it may; else behind, asking for attention. */
+static void come_forward_new(Client *c)
+{
+	if (!c->visible) {
+		/* Opened on a workspace not shown (a dialog of a window there): it asks for
+		 * attention, so the Dock can say so. */
+		if (!c->minimised && (c->type == T_NORMAL || c->type == T_DIALOG || c->type == T_UTILITY)) {
+			c->attention = true;
+			set_net_state(c);
+		}
+		has_come(c);
+		return;
+	}
+	if (focus_allowed(c)) {
+		/* In front; and the keyboard, if it takes it (a splash screen shows, but the
+		 * keyboard stays where it is). */
+		raise_client(c);
+		if (focusable(c) && c->type != T_SPLASH)
+			focus_client(c, last_time);
+	} else {
+		/* Not given focus: it waits behind the window in front, asking for attention. */
+		debug("0x%lx: not given the focus (0x%lx in front)", c->win, active ? active->win : 0);
+		stack_below_active(c);
+		if (c->type != T_DOCK && c->type != T_DESKTOP && c->type != T_MENU && c->type != T_SPLASH &&
+		    c->type != T_NOTIFICATION) {
+			c->attention = true;
+			set_net_state(c);
+		}
+	}
+	has_come(c);
+}
+
+/* Marked by its program to wait out of sight (come_out, below)? */
+static bool says_waiting(Window w)
+{
+	long v;
+	return get_long_prop(w, A(G4_WAITING), XA_CARDINAL, &v) && v;
+}
+
 void manage(Window w, bool adopting)
 {
 	XWindowAttributes wa;
 	if (!w || w == root || w == wmwin || find_client(w))
 		return;
-	unsigned long serial = NextRequest(dpy);
-	assist_forget(NULL);                /* (a new window: Snap Assist's cards go) */
-	if (!adopting)
-		show_desktop(false);        /* (and the desktop shown is covered again) */
+	/* (Its mark read before anything: one that waits out of sight changes nothing on the screen. A dialog of
+	 * one that waits, below, waits with it.) */
+	bool waiting = says_waiting(w);
+	Client *for_ = waiting ? NULL : client_of(get_window_prop(w, XA_WM_TRANSIENT_FOR));
+	if (for_ && for_->waiting)
+		waiting = true;
+	if (!waiting) {
+		assist_forget(NULL);        /* (a new window: Snap Assist's cards go) */
+		if (!adopting)
+			show_desktop(false); /* (and the desktop shown is covered again) */
+	}
+	unsigned long serial = NextRequest(dpy);        /* (nothing between this and the grab: Client's serial) */
 	XGrabServer(dpy);
 	if (!XGetWindowAttributes(dpy, w, &wa) || wa.override_redirect || wa.class == InputOnly) {
 		debug("0x%lx: not to be managed (gone, override-redirect or input-only)", w);
 		XUngrabServer(dpy);
 		return;
 	}
-	if (adopting && wa.map_state != IsViewable) {
+	if (adopting && wa.map_state != IsViewable && !waiting) {
 		long st;
 		if (!get_long_prop(w, A(WM_STATE), A(WM_STATE), &st) || st != IconicState) {
 			XUngrabServer(dpy);
@@ -1155,8 +1202,12 @@ void manage(Window w, bool adopting)
 	 * the desktop are on all of them. */
 	Client *o = owner_of(c);
 	long d;
+	/* (The mark again, now that its changes are told: taken off in between, it's a window like any other.) */
+	c->waiting = c->type != T_DOCK && c->type != T_DESKTOP && (o ? o->waiting : says_waiting(w));
 	if (c->type == T_DOCK || c->type == T_DESKTOP)
 		c->desktop = ALL_DESKTOPS;
+	else if (c->waiting)
+		c->desktop = WAITING_DESKTOP;
 	else if (o)
 		c->desktop = o->desktop;
 	else if (get_long_prop(w, A(NET_WM_DESKTOP), XA_CARDINAL, &d) &&
@@ -1205,10 +1256,10 @@ void manage(Window w, bool adopting)
 			c->have_saved = true;
 		}
 	}
-	c->minimised = adopting ? iconic_before == IconicState : c->start_iconic;
+	c->minimised = !c->waiting && (adopting ? iconic_before == IconicState : c->start_iconic);
 	/* (A new one too: a GTK program told it's behind works out the look of everything in it for that, and again for the front, all
 	 * before its first picture.) */
-	if (!adopting && !c->minimised && wa.map_state != IsViewable && c->type != T_SPLASH && focus_allowed(c))
+	if (!adopting && !c->minimised && !c->waiting && wa.map_state != IsViewable && c->type != T_SPLASH && focus_allowed(c))
 		coming_forward(c);
 	set_wm_state(c, c->minimised ? IconicState : NormalState);
 	set_net_state(c);
@@ -1223,6 +1274,8 @@ void manage(Window w, bool adopting)
 			park_client(c);
 	} else if (is_visible_here(c)) {
 		show_client(c);
+	} else if (c->waiting) {
+		park_client(c);             /* (with no compositor: left unmapped) */
 	}
 	/* (The server held until now: everything asked of the window, its map above all,
 	 * is done while it's still this window. Let go sooner, a program destroying it and
@@ -1241,38 +1294,85 @@ void manage(Window w, bool adopting)
 	apps_note_new();                /* (its program's icon read while nothing's happening) */
 	fq_changed();
 	dirty_stack = dirty_lists = true;
-	debug("managing 0x%lx \"%s\" (%s) type %d %dx%d+%d+%d%s%s", w, c->name, c->res_class ? c->res_class : "?",
-	      c->type, c->w, c->h, c->x, c->y, c->decorated ? " framed" : "", c->minimised ? " minimised" : "");
+	debug("managing 0x%lx \"%s\" (%s) type %d %dx%d+%d+%d%s%s%s", w, c->name, c->res_class ? c->res_class : "?",
+	      c->type, c->w, c->h, c->x, c->y, c->decorated ? " framed" : "", c->minimised ? " minimised" : "",
+	      c->waiting ? " waiting" : "");
 
-	if (adopting)
+	if (adopting || c->waiting)
 		return;
-	if (!c->visible) {
-		/* Opened on a workspace not shown (a dialog of a window there): it asks for
-		 * attention, so the Dock can say so. */
-		if (!c->minimised && (c->type == T_NORMAL || c->type == T_DIALOG || c->type == T_UTILITY)) {
-			c->attention = true;
-			set_net_state(c);
-		}
-		has_come(c);
+	if (waiting) {
+		assist_forget(NULL);        /* (its mark was taken off in between) */
+		show_desktop(false);
+	}
+	come_forward_new(c);
+}
+
+/* ---- Waiting out of sight ----
+ *
+ * A program started ahead of time (the Dock's, after login: g4-shell) marks its window before it maps it:
+ * _G4_WAITING, a CARDINAL of 1 (says_waiting). Such a window is drawn like any other and kept as another workspace's is
+ * (park_client; without a compositor it stays unmapped), on a workspace that isn't one (WAITING_DESKTOP: the
+ * compositor shows the current one's). To everybody else it isn't there: not in _NET_CLIENT_LIST (so no dot
+ * in the Dock, not in All Windows or the window menu), Command-Tab, Command-`, Force Quit or Snap Assist; it
+ * takes no focus and asks for no attention, and its dialogs wait with it. Its program takes the mark off when
+ * it's wanted (the Dock's click), and only that brings it out: an _NET_ACTIVE_WINDOW may be the one GTK sends as
+ * the window is first presented. It then comes on the workspace shown as a new window would, its place worked
+ * out afresh: the screen, the windows and the display with the pointer may all be others by now. */
+static void come_out_tree(Client *c)
+{
+	c->waiting = false;
+	c->desktop = cur_desktop;
+	c->sticky = false;
+	c->home.valid = false;
+	Rect was = {c->x, c->y, c->w, c->h};
+	place(c);
+	Rect to = {c->x, c->y, c->w, c->h};
+	c->x = was.x;
+	c->y = was.y;
+	move_resize(c, to.x, to.y, to.w, to.h);
+	if (c->fullscreen || c->max_v || c->max_h)
+		refit(c);
+	show_client(c);
+	for (Client *t = clients; t; t = t->next)
+		if (t->waiting && owner_of(t) == c)
+			come_out_tree(t);
+}
+
+static bool belongs(Client *t, Client *to)
+{
+	for (int i = 0; i < 32 && t; i++, t = owner_of(t))
+		if (t == to)
+			return true;
+	return false;
+}
+
+void come_out(Client *c)
+{
+	Client *o;
+	for (int i = 0; i < 32 && (o = owner_of(c)) && o->waiting; i++)
+		c = o;
+	if (!c->waiting)
 		return;
-	}
-	if (focus_allowed(c)) {
-		/* In front; and the keyboard, if it takes it (a splash screen shows, but the
-		 * keyboard stays where it is). */
-		raise_client(c);
-		if (focusable(c) && c->type != T_SPLASH)
-			focus_client(c, last_time);
-	} else {
-		/* Not given focus: it waits behind the window in front, asking for attention. */
-		debug("0x%lx: not given the focus (0x%lx in front)", c->win, active ? active->win : 0);
-		stack_below_active(c);
-		if (c->type != T_DOCK && c->type != T_DESKTOP && c->type != T_MENU && c->type != T_SPLASH &&
-		    c->type != T_NOTIFICATION) {
-			c->attention = true;
-			set_net_state(c);
+	debug("0x%lx comes out", c->win);
+	assist_forget(NULL);
+	show_desktop(false);
+	come_out_tree(c);
+	if (focus_allowed(c))
+		coming_forward(c);
+	come_forward_new(c);
+	Client *m = c->focused ? modal_of(c) : NULL;
+	if (m)
+		focus_client(m, last_time);
+	/* (In its place in the stack before the compositor is told it's on the workspace shown.) */
+	restack();
+	for (Client *t = clients; t; t = t->next)
+		if (belongs(t, c)) {
+			set_desktop_prop(t);
+			set_net_state(t);
 		}
-	}
-	has_come(c);
+	dirty_lists = true;
+	apps_note_new();
+	fq_changed();
 }
 
 void map_request(Window w)
@@ -1281,6 +1381,12 @@ void map_request(Window w)
 	debug("map request 0x%lx%s", w, c ? " (managed)" : find_client(w) ? " (one of ours)" : "");
 	if (!c) {
 		manage(w, false);
+		return;
+	}
+	/* (Waiting out of sight with no compositor, it isn't mapped: presented by its program, the mark off.) */
+	if (c->waiting) {
+		if (!says_waiting(w))
+			come_out(c);
 		return;
 	}
 	/* Mapped again by the program while minimised: shown, in front. */
@@ -1312,6 +1418,7 @@ void unmanage(Client *c, int how)
 	switcher_forget(c);
 	fq_forget(c);
 	bool was_active = c == active;
+	bool stays_out = how == U_EXITING && c->waiting && says_waiting(c->win);   /* (the next g4-wm reads its mark) */
 	Client *next = was_active && how != U_EXITING ? next_focus(c) : NULL;
 	if (was_active) {
 		/* (Not left pointing at a window that's gone. Starting afresh, it stays: the
@@ -1339,6 +1446,8 @@ void unmanage(Client *c, int how)
 		XSelectInput(dpy, c->win, NoEventMask);
 		if (has_shape)
 			XShapeSelectInput(dpy, c->win, 0);
+		if (stays_out)
+			XUnmapWindow(dpy, c->win);
 		XReparentWindow(dpy, c->win, root, rx, ry);
 		XSetWindowBorderWidth(dpy, c->win, c->old_bw);
 		if (!fq_is_own(c->win))
@@ -1353,8 +1462,10 @@ void unmanage(Client *c, int how)
 			XDeleteProperty(dpy, c->win, A(NET_WM_ALLOWED_ACTIONS));
 		} else {
 			/* Leaving: its state stays for the next window manager to read; it is
-			 * mapped, or it would be lost to the next one. */
-			XMapWindow(dpy, c->win);
+			 * mapped, or it would be lost to the next one. (One that waits isn't: its
+			 * program maps it when it's wanted.) */
+			if (!stays_out)
+				XMapWindow(dpy, c->win);
 		}
 	}
 	frame_destroy(c);
@@ -1475,6 +1586,9 @@ void property_changed(Client *c, Atom a, int state)
 		apps_note_new();
 	} else if (a == A(NET_WM_PID)) {
 		read_pid(c);
+	} else if (a == A(G4_WAITING)) {
+		if (c->waiting && !says_waiting(c->win))
+			come_out(c);
 	}
 }
 

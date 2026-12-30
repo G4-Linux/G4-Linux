@@ -1653,6 +1653,7 @@ static void draw_win(Win *w, double t)
  * mapped (parked: below everything, out of the pointer's reach), so their pictures live
  * on for the cube and the bar of workspaces: this keeps them off the screen. (Without a
  * compositor, and for full-screen windows, it unmaps them, as Window Maker did.) */
+#define WAITING_DESKTOP 0x7FFFFFFEL     /* (g4-wm's: of windows waiting out of sight, _G4_WAITING) */
 static int here(Win *w)
 {
 	return !w->managed || w->desktop < 0 || cur_desktop < 0 || w->desktop == cur_desktop;
@@ -5068,6 +5069,12 @@ int main(int argc, char **argv)
 				} else if (e.xproperty.atom == atom_desktop && (w = find_by_client(e.xproperty.window))) {
 					long was = w->desktop;
 					w->desktop = prop_card(w->client, atom_desktop, -1);
+					/* (g4-wm's workspace of windows that wait out of sight: this one comes out, as a new
+					 * one opens. Its program has drawn it long since: nothing to wait for.) */
+					if (was == WAITING_DESKTOP && here(w) && w->mapped) {
+						if (fx.fade && !cube.on && w->first_until <= 0) start_anim(w, A_OPEN, 0.22);
+						damage_win(w);
+					}
 					/* (Sent to another desktop: both pictures in the bar again.) */
 					if (sp.on && was != w->desktop) {
 						if (was >= 0 && was < SP_MAX) sp.made[was] = 0;

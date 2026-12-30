@@ -3771,6 +3771,169 @@ def t_desktops_dynamic(s):
           (desk_props(s), names_raw(s)))
 
 
+def t_waiting(s, compositor=True):
+    """A program started ahead of time (_G4_WAITING on its window before it's mapped): out of
+    sight, in no list (the Dock's, Command-Tab's, Force Quit's), no focus, no attention,
+    whatever is sent to it and through a restart; the mark taken off, it comes out on the
+    workspace shown, in the middle, in front, in the theme of now, its dialog with it."""
+    if compositor:
+        owner = s.root.create_window(-10, -10, 1, 1, 0, s.d.screen().root_depth)
+        owner.set_selection_owner(s.atom('_NET_WM_CM_S0'), X.CurrentTime)
+        s.d.sync()
+    away = 0x7ffffffe
+    mark = {'_G4_WAITING': (Xatom.CARDINAL, 32, [1])}
+    bars(s)
+    desktop_of = lambda w: s.prop(s.win(w), '_NET_WM_DESKTOP')
+
+    def waits(w, when):
+        check(wait_for(lambda: desktop_of(w) == [away]), '%s: on no workspace: %r' % (when, desktop_of(w)))
+        time.sleep(0.15)
+        check(w not in s.clients() and w not in s.stacking(), '%s: in no list' % when)
+        check(s.active() != w and '_NET_WM_STATE_DEMANDS_ATTENTION' not in s.states(w) and s.wm_state(w) == 1,
+              '%s: no focus, no attention, Normal: %r' % (when, s.states(w)))
+        if compositor:
+            check(s.viewable(w) and input_rects(s, s.frame(w)) == [], '%s: mapped, the pointer passes it by' % when)
+            order = toplevel_order(s)
+            check(all(order.index(s.frame(w)) < order.index(s.frame(o)) for o in s.clients() if input_rects(s, s.frame(o))), '%s: below everything' % when)
+        else:
+            check(not s.viewable(w), '%s: not mapped, with no compositor' % when)
+
+    def comes_out(w):
+        s.win(w).delete_property(s.atom('_G4_WAITING'))
+        s.d.sync()
+        check(wait_for(lambda: s.viewable(w) and w in s.clients()), 'the mark off: shown, and listed')
+
+    a = s.make('Front A', 300, 200, cls='FrontA', hints=dict(flags=Xutil.USPosition, x=40, y=120))
+    b = s.make('Front B', 300, 200, cls='FrontB', hints=dict(flags=Xutil.USPosition, x=80, y=160))
+    check(wait_for(lambda: s.active() == b), 'B in front')
+    w = s.make('Waiting W', 400, 300, cls='Waity', props=mark, wait=False)
+    waits(w, 'made')
+    check(s.active() == b, 'B still in front')
+    for source in (1, 2, 0):
+        s.message(w, '_NET_ACTIVE_WINDOW', source, 0)
+    s.message(w, '_NET_WM_DESKTOP', 0, 2)
+    s.message(w, '_NET_WM_DESKTOP', 0xffffffff, 2)
+    s.message(w, 'WM_CHANGE_STATE', 3)
+    s.message(w, '_NET_RESTACK_WINDOW', 2, 0, X.Above)
+    s.set_state(w, 1, '_NET_WM_STATE_STICKY')
+    waits(w, 'asked forward, elsewhere and away')
+    d = s.make('Its dialog', 200, 100, cls='Waity', transient=w, kind='DIALOG', wait=False,
+               props={'_NET_WM_STATE': (Xatom.ATOM, 32, [s.atom('_NET_WM_STATE_MODAL')])})
+    waits(d, 'its dialog')
+    s.message(0, '_NET_CURRENT_DESKTOP', 1, 0)
+    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [1]), 'workspace 2')
+    waits(w, 'on workspace 2')
+    s.message(0, '_NET_NUMBER_OF_DESKTOPS', 1)
+    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [0] and s.prop(s.root, '_NET_NUMBER_OF_DESKTOPS') == [1]), 'one workspace left')
+    waits(w, 'with one workspace')
+    s.message(0, '_NET_NUMBER_OF_DESKTOPS', 3)
+    s.message(0, '_NET_SHOWING_DESKTOP', 1)
+    time.sleep(0.2)
+    waits(w, 'the desktop shown')
+    s.message(0, '_NET_SHOWING_DESKTOP', 0)
+    # Command-Tab, and Force Quit.
+    s.message(a, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.active() == a), 'A in front')
+    xdo('keydown', 'super')
+    xdo('key', 'Tab')
+    check(wait_for(lambda: switcher(s) is not None), 'Command-Tab')
+    check({r[0] for r in switcher(s)['apps']} == {a, b}, 'A and B alone in it: %r' % (switcher(s)['apps'],))
+    xdo('key', 'Escape')
+    xdo('keyup', 'super')
+    s.message(None, '_G4_FORCE_QUIT', 0)
+    check(wait_for(lambda: fq_window(s) is not None and fq_state(s, fq_window(s)) is not None), 'Force Quit')
+    check({r[0] for r in fq_state(s, fq_window(s))['rows']} == {a, b}, 'A and B alone in it')
+    xdo('key', 'Escape')
+    check(wait_for(lambda: fq_window(s) is None), 'closed')
+    # g4-wm started again (a new build): still out of sight, and never seen on the way.
+    seen = []
+    s.wm.send_signal(signal.SIGHUP)
+    end = time.monotonic() + 1.5
+    while time.monotonic() < end:
+        try:
+            if s.frame(w) is None and s.viewable(w) and s.frame(w) is None:
+                seen.append(time.monotonic())
+        except error.BadWindow:
+            pass
+    check(wait_for(lambda: s.prop(s.root, '_NET_SUPPORTING_WM_CHECK') and s.frame(w)), 'g4-wm again')
+    check(not seen, 'never on the screen meanwhile (%d looks)' % len(seen))
+    waits(w, 'after a restart')
+    # Wanted: on the workspace shown, in Dark by now, its dialog with it.
+    appearance(s, 'dark accent=#ff9500 mode=dark')
+    s.message(0, '_NET_CURRENT_DESKTOP', 2, 0)
+    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [2]), 'workspace 3')
+    comes_out(w)
+    check(wait_for(lambda: desktop_of(w) == [2] and desktop_of(d) == [2]), 'on workspace 3, the dialog too: %r %r' % (desktop_of(w), desktop_of(d)))
+    check(wait_for(lambda: s.active() == d and s.viewable(d)), 'its dialog has the keyboard')
+    x, y, ww, hh = s.geom(s.frame(w))
+    wa = s.prop(s.root, '_NET_WORKAREA')[:4]
+    check(near(x + ww // 2, wa[0] + wa[2] // 2, 3) and near(y, wa[1] + (wa[3] - hh) // 3, 3), 'in the middle, a little high: %r' % ((x, y, ww, hh),))
+    check(input_rects(s, s.frame(w)) != [], 'the pointer reaches it')
+    order = toplevel_order(s)
+    check(order.index(s.frame(d)) > order.index(s.frame(w)), 'the dialog above it')
+    check(wait_for(lambda: all(v < 0x60 for v in bar_pixel(s, w))), 'its bar dark: %r' % (bar_pixel(s, w),))
+    s.win(d).destroy()
+    s.d.sync()
+    check(wait_for(lambda: s.active() == w), 'the dialog gone: in front itself')
+    s.message(w, '_NET_WM_DESKTOP', 0, 2)
+    check(wait_for(lambda: desktop_of(w) == [0]), 'and a window like any other: sent to workspace 1')
+    # Where it asked to be, if it asked; and stepping past a window that's there.
+    s.message(0, '_NET_CURRENT_DESKTOP', 1, 0)
+    asked = s.make('Asked', 300, 200, cls='Asked', props=mark, wait=False, hints=dict(flags=Xutil.USPosition, x=500, y=300), x=500, y=300)
+    one = s.make('One', 400, 300, cls='One', props=mark, wait=False)
+    two = s.make('Two', 400, 300, cls='Two', props=mark, wait=False)
+    for v in (asked, one, two):
+        waits(v, 'three waiting')
+    for v in (asked, one, two):
+        comes_out(v)
+        check(wait_for(lambda: s.active() == v), 'in front')
+    g = s.geom(s.frame(asked))
+    check(near(g[0], 500) and near(g[1], 300), 'where it asked to be: %r' % (g,))
+    g1, g2 = s.geom(s.frame(one)), s.geom(s.frame(two))
+    check(g2[0] > g1[0] and g2[1] > g1[1], 'the second a step down and right: %r %r' % (g1, g2))
+    # Wanted before the person's last click elsewhere: shown, behind, asking for attention.
+    late = s.make('Late', 400, 300, cls='Late', props=dict(mark, _NET_WM_USER_TIME=(Xatom.CARDINAL, 32, [1])), wait=False)
+    waits(late, 'an old one')
+    s.win(two).change_property(s.atom('_NET_WM_USER_TIME'), Xatom.CARDINAL, 32, [5000000])
+    s.d.sync()
+    comes_out(late)
+    check(wait_for(lambda: '_NET_WM_STATE_DEMANDS_ATTENTION' in s.states(late)), 'it asks for attention: %r' % (s.states(late),))
+    check(s.active() == two and '_NET_WM_STATE_FOCUSED' not in s.states(late), 'the one in front stays there')
+    # The mark taken off at once, before g4-wm has got to it, or just after: a window as ever.
+    many = []
+    for i in range(12):
+        v = s.make('Quick %d' % i, 200, 150, cls='Quick', props=mark, wait=False)
+        if i % 3:
+            time.sleep(0.01 * (i % 3))
+        s.win(v).delete_property(s.atom('_G4_WAITING'))
+        s.d.flush()
+        many.append(v)
+    check(wait_for(lambda: all(v in s.clients() and s.viewable(v) and desktop_of(v) == [1] for v in many)), 'all twelve shown')
+    # Closed by its program while it waits: gone, and nothing said.
+    gone = s.make('Gone', 200, 150, cls='Gone', props=mark, wait=False)
+    waits(gone, 'one more')
+    was = s.active()
+    s.win(gone).destroy()
+    s.d.sync()
+    time.sleep(0.3)
+    check(s.active() == was, 'its going changes nothing')
+    if compositor:
+        # The compositor gone and come again: unmapped, and parked again.
+        x = s.make('Stays', 200, 150, cls='Stays', props=mark, wait=False)
+        waits(x, 'with a compositor')
+        owner.destroy()
+        s.d.sync()
+        check(wait_for(lambda: not s.viewable(x)), 'the compositor gone: unmapped')
+        check(x not in s.clients(), 'and in no list')
+        comes_out(x)
+        check(wait_for(lambda: s.active() == x), 'wanted: in front')
+
+
+def t_waiting_plain(s):
+    """The same with no compositor: not mapped at all until it's wanted."""
+    t_waiting(s, compositor=False)
+
+
 TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal, t_override, t_selfresize,
          t_hints, t_fullscreen, t_minimise, t_show_desktop, t_desktops, t_desktop_keys, t_struts, t_workarea_quiet, t_crash, t_stress, t_close, t_focus_stealing, t_locked,
          t_restart, t_replace, t_exit, t_move, t_keys, t_shaped, t_frame_extents, t_argb, t_corners, t_zenity, t_adopt,
@@ -3778,7 +3941,7 @@ TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal
          t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_fullscreen_resting, t_reused_ids, t_tile_real, t_tile_minimums,
          t_tile_seam, t_terminal_padding, t_snap_assist,
          t_switcher, t_switcher_icon, t_switcher_windows, t_force_quit, t_force_quit_menu, t_close_offer, t_undrawn_background,
-         t_last_picture, t_grown_background, t_look, t_desktops_dynamic, t_desktops_parked, t_looks]
+         t_last_picture, t_grown_background, t_look, t_desktops_dynamic, t_desktops_parked, t_waiting, t_waiting_plain, t_looks]
 
 
 def sanitizer_reports():
