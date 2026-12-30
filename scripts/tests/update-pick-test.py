@@ -225,5 +225,33 @@ check("release.sh can't publish it without the ID", dn is None and "ID" in r.std
 d4, _ = meta(d3, "2026.12.5", 2, POLICY)
 check("another line's release keeps it as it was", next(e for e in d4["releases"] if e["version"] == "2027")["settings"]["gentoo"] == A)
 
+
+
+# ---- Images that put a release in place at once ----
+def images(doc, *names):
+    p = os.path.join(tmp, "images.json")
+    json.dump(doc, open(p, "w"))
+    lists = []
+    for n in names:
+        lists.append(os.path.join(tmp, n + ".list"))
+        for f in (lists[-1], lists[-1] + ".sig", os.path.join(tmp, n + ".data")):
+            open(f, "w").write(n)
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "forge", "update-meta.py"), "--images", p, *lists], capture_output=True, text=True)
+    return json.load(open(p)) if r.returncode == 0 else None, r
+
+
+one, other = "image-2027-u3-from-u2-up", "image-2027-u3-from-u2-smp"
+sha = lambda n: hashlib.sha512(n.encode()).hexdigest()
+check("a release that names no image: none", g["IMAGES"] == "" and pick(d3, "2027", 2)["IMAGES"] == "")
+di, _ = images(d3, one, other)
+check("images named for it: a Mac is told their names and sums", di and pick(di, "2027", 2)["IMAGES"] == f"{other}={sha(other)} {one}={sha(one)}")
+check("...and all else is as it was", di and {k: v for k, v in pick(di, "2027", 2).items() if k not in ("IMAGES", "MADE")} == {k: v for k, v in pick(d3, "2027", 2).items() if k not in ("IMAGES", "MADE")})
+check("...a Mac that has it already isn't", di and pick(di, "2027", 3)["IMAGES"] == "")
+dn, r = images(d3, "image-2027-u4-from-u3-up")
+check("one for another update can't be named", dn is None and "no release" in r.stderr)
+for what, wrong in {"another update's": {"image-2027-u4-from-u2-up": A}, "a sum that isn't one": {one: "abc; reboot"}, "a name that isn't one": {"image-2027-u3-from-u2-up; reboot": A},
+                    "no names": [one], "nothing": None}.items():
+    check(f"...nor is it told of {what}", pick(v2(rel("2026.12.5"), [rel("2027", 3, "2027", images=wrong)]), "2027", 2)["IMAGES"] == "")
+
 print("update-pick: %d failed" % fails)
 sys.exit(1 if fails else 0)

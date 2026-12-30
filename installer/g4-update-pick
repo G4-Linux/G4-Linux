@@ -13,7 +13,8 @@ line still offered, and for each the oldest version that may come to it in place
    "releases": [{"version": "2028", "revision": 0, "name": "G4 Linux 28 Central",
                  "shown": "28", "from": "2027", "binhost": ..., "repos": ..., "notes": ...,
                  "offline": true, "size": {"download": N, "installed": N, "repos": N},
-                 "settings": {"url": ..., "size": N, "gentoo": ID}}, ...],
+                 "settings": {"url": ..., "size": N, "gentoo": ID},
+                 "images": {"image-2028-u1-from-u0-up": SHA-512 of its .list, ...}}, ...],
    "install": {"version": "2028", "name": "G4 Linux 28 Central", "url": "https://..."},
    "indexes": {BINHOST: SHA-512 of its list of packages, for each release still in use}}
 
@@ -41,6 +42,8 @@ Output (shell-quoted):
   U_REPOS_SIZE     the package settings' archive, in bytes (0: not said)
   U_SETTINGS U_SETTINGS_SIZE U_GENTOO   G4 Linux's own part of them by itself ("settings": {"url", "size", "gentoo"}),
                    and the ID of the Gentoo part it goes with (forge/repos-id.py); all or none of the three
+  U_IMAGES         NAME=SHA-512 of each image that puts this very release in place at once (g4-update-image), if it names any:
+                   the name says for which Macs one is
 """
 import json
 import re
@@ -128,6 +131,13 @@ def settings_of(e):
     return "", 0, ""
 
 
+def images_of(e):
+    """The images the release names for itself: "NAME=SHA-512 of its list ..."."""
+    every, own = e.get("images"), f"image-{e['version']}-u{int(e.get('revision', 0) or 0)}-from-u"
+    return " ".join(f"{n}={s}" for n, s in sorted(every.items()) if isinstance(s, str) and re.fullmatch(r"[0-9a-f]{128}", s)
+                    and n.startswith(own) and re.fullmatch(r"\d+-(up|smp)", n[len(own):])) if isinstance(every, dict) else ""
+
+
 def main(path, cur, rev):
     d = json.load(open(path))
     rev = int(rev or 0)
@@ -144,6 +154,7 @@ def main(path, cur, rev):
         k = kind(v, r, cur, rev)
         size = best.get("size") or {}
         out["SETTINGS"], out["SETTINGS_SIZE"], out["GENTOO"] = settings_of(best)
+        out["IMAGES"] = images_of(best) if k == "packages" else ""
         out["REPOS_SIZE"] = int(size.get("repos", 0) or 0)
         out.update(STATE="available", VERSION=v, REVISION=r, KIND=k,
                    NAME=best.get("name") or "G4 Linux " + shown(v),
@@ -172,7 +183,7 @@ def main(path, cur, rev):
                    INSTALL_URL=inst.get("url") or DOWNLOAD_PAGE)
         if not best:
             out["STATE"] = "new-install"
-    for k in ("VERSION", "NAME", "SHOWN", "BINHOST", "INDEX", "REPOS", "NOTES", "FROM", "KIND", "SETTINGS", "GENTOO",
+    for k in ("VERSION", "NAME", "SHOWN", "BINHOST", "INDEX", "REPOS", "NOTES", "FROM", "KIND", "SETTINGS", "GENTOO", "IMAGES",
               "INSTALL_VERSION", "INSTALL_NAME", "INSTALL_URL"):
         out.setdefault(k, "")
     for k in ("REVISION", "OFFLINE", "DOWNLOAD", "INSTALLED", "REPOS_SIZE", "SETTINGS_SIZE"):

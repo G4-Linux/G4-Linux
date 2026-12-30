@@ -379,7 +379,7 @@ class Plan:
                 raise Not("the packages here have changed since Portage was asked")
             return now
         if "G4_EMERGE" not in os.environ:
-            raise Not(f"{len(self.extra)} packages more than the image is for ({self.extra[0]}), and Portage isn't asked")
+            raise Not(f"{self.extra[0]} is more than the image is for, and Portage isn't asked")
         said = portage("--update", "--deep", "--newuse", "--with-bdeps=n", *os.environ["G4_EMERGE"].split(), "@world")
         would, odd = set(), None
         for l in said.splitlines():

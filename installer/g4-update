@@ -243,19 +243,22 @@ brings_said() {
 			!known ? "" : b == 0 ? ", downloaded already" : b < 1e6 ? sprintf(", %.0f KB to download", b / 1e3) : sprintf(", %.0f MB to download", b / 1e6) }'
 }
 
-# ---- An update as one image (g4-update-image): a trial ----
-# Only if G4_UPDATE_IMAGE says so: 1, for the image beside the release's packages, or the folder or address it's in. It is for a Mac
-# in exactly the state it was made for. Anything else, and anything about it that isn't right: 1, and it's the packages, as ever
+# ---- An update as one image (g4-update-image) ----
+# Only if update.json names one for this update, from the one this Mac has, for its kind of kernel. (Or for a trial, if G4_UPDATE_IMAGE
+# says so: 1, for the image beside the release's packages, or the folder or address it's in. 0: never.) It is for a Mac in exactly
+# the state it was made for. Anything else, and anything about it that isn't right or sure: 1, and it's the packages, as ever
 # (why is in the log). Otherwise the update is in place, with all that comes after one.
 image() {
-	local at="${G4_UPDATE_IMAGE:-}" tool="$LIBEXEC/g4-update-image" dir="$CACHE/image" name why code=1
-	[ -n "$at" ] && [ -x "$tool" ] || return 1
-	case "$at" in 1) at=$U_BINHOST ;; /*) at="file://$at" ;; esac
+	local at="${G4_UPDATE_IMAGE:-}" tool="$LIBEXEC/g4-update-image" dir="$CACHE/image" name sum why code=1
 	name="image-$U_VERSION-u$U_REVISION-from-u$(revision)-$("$LIBEXEC/g4-kernel-flavour")"
+	sum=$(printf '%s\n' $U_IMAGES | awk -F= -v n="$name" '$1 == n { print $2 }')
+	[ -n "$at$sum" ] && [ "$at" != 0 ] && [ -x "$tool" ] || return 1
+	case "$at" in ""|1) at=$U_BINHOST ;; /*) at="file://$at" ;; esac
 	rm -rf "${dir:?}"; mkdir -p "$dir" || return 1
 	why=$({ fetch "$at/$name.list" "$dir/$name.list" && fetch "$at/$name.list.sig" "$dir/$name.list.sig"; } 2>&1) &&
 		{ signed "$dir/$name.list" || { why="its list isn't signed with G4 Linux's key"; false; }; } &&
-		why=$("$tool" fits "$dir/$name.list" "$CACHE/index/Packages" 2>&1) &&
+		{ [ -z "$sum" ] || [ "$(sha512sum < "$dir/$name.list")" = "$sum  -" ] || { why="its list isn't the one that update.json names"; false; }; } &&
+		why=$(G4_EMERGE="$BINARY $KEEP_LOCAL" "$tool" fits "$dir/$name.list" "$CACHE/index/Packages" 2>&1) && export G4_ASKED="$why" &&
 		say "Downloading the update..." && why=$(fetch "$at/$name.data" "$dir/$name.data" 2>&1) &&
 		say "Installing it..." && { why=$("$tool" apply "$dir/$name.list" "$dir/$name.data" "$CACHE/index/Packages" 2>&1); code=$?; }
 	rm -rf "${dir:?}"
