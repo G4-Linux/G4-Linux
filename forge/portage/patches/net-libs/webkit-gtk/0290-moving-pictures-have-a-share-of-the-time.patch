@@ -1,0 +1,121 @@
+Moving pictures have a share of the time, not all of it (G4 Linux).
+Each frame of an animated WebP, GIF or PNG is unpacked when its turn comes, and again in every round, unless all of them are small
+enough to be kept. A news page with a few of them kept a G4 busy for as long as it was open. Now what unpacking a frame took has to
+be waited for before the next one of any such picture is shown: a third of the time for a picture's first two rounds, a tenth
+afterwards. What takes less, what ends by itself, and films are shown as before.
+WEBKIT_MOVING_PICTURES_IN_FULL=1 turns it off.
+Tested on a PowerBook6,2, a page with three animated WebP pictures (640x360, 25 a second) and a GIF, twice each way: the page's
+process took 66 % of the processor half a minute after opening, and 17 to 18 % with this; the pictures still move.
+
+--- a/Source/WebCore/platform/graphics/BitmapImageSource.cpp
++++ b/Source/WebCore/platform/graphics/BitmapImageSource.cpp
+@@ -34,6 +34,7 @@
+ #include "ImageFrameAnimator.h"
+ #include "ImageObserver.h"
+ #include "Logging.h"
++#include <wtf/CPUTime.h>
+ 
+ namespace WebCore {
+ 
+@@ -569,7 +570,11 @@
+ 
+     if (!isCompatibleWithOptionsAtIndex(index, subsamplingLevel, options)) {
+         DecodingOptions decodingOptions = { DecodingMode::Synchronous, options.shouldDecodeToHDR() };
++        auto before = CPUTime::forCurrentThread();
+         PlatformImagePtr platformImage = m_decoder->createFrameImageAtIndex(index, subsamplingLevel, decodingOptions);
++        // (G4 Linux: a small moving picture is decoded here, as it's drawn; ImageFrameAnimator.cpp says what this is for)
++        if (m_frames.size() > 1)
++            ImageFrameAnimator::decodingTook(CPUTime::forCurrentThread() - before);
+ 
+         RefPtr nativeImage = NativeImage::create(WTF::move(platformImage));
+         if (!nativeImage)
+--- a/Source/WebCore/platform/graphics/ImageFrameAnimator.cpp
++++ b/Source/WebCore/platform/graphics/ImageFrameAnimator.cpp
+@@ -46,6 +46,31 @@
+     ASSERT(m_currentFrameIndex < m_frameCount);
+ }
+ 
++// G4 Linux: moving pictures have a share of the processor, all together.
++//
++// Each frame of an animated WebP, GIF or PNG is decoded when its turn comes, and again in every round. A news page with a few of them
++// kept a G4 busy with nothing else for as long as it was open. So what a frame took has to be waited for before the next one is shown:
++// a picture that repeats for ever may use a third of the time in its first two rounds, and a tenth afterwards. One that takes less,
++// or that ends by itself, is shown as before. WEBKIT_MOVING_PICTURES_IN_FULL=1 turns this off.
++static constexpr RepetitionCount roundsWithLargeShare = 2;
++static MonotonicTime s_largeShareIsFreeAt;
++static MonotonicTime s_smallShareIsFreeAt;
++
++void ImageFrameAnimator::decodingTook(Seconds duration)
++{
++    ASSERT(isMainThread());
++    static const bool isOff = [] {
++        auto* value = getenv("WEBKIT_MOVING_PICTURES_IN_FULL");
++        return value && !strcmp(value, "1");
++    }();
++    if (isOff)
++        return;
++
++    auto now = MonotonicTime::now();
++    s_largeShareIsFreeAt = std::min(std::max(now, s_largeShareIsFreeAt) + 2 * duration, now + 1_s);
++    s_smallShareIsFreeAt = std::min(std::max(now, s_smallShareIsFreeAt) + 9 * duration, now + 3_s);
++}
++
+ void ImageFrameAnimator::ref() const
+ {
+     m_source.get()->ref();
+@@ -152,6 +177,9 @@
+     // Setting 'm_desiredFrameStartTime' to 'time' means we are late; otherwise we are early.
+     m_desiredFrameStartTime = std::max(time, m_desiredFrameStartTime + duration);
+ 
++    if (m_repetitionCount == RepetitionCountInfinite)
++        m_desiredFrameStartTime = std::max(m_desiredFrameStartTime, m_repetitionsComplete < roundsWithLargeShare ? s_largeShareIsFreeAt : s_smallShareIsFreeAt);
++
+     startTimer(m_desiredFrameStartTime - time);
+     return true;
+ }
+--- a/Source/WebCore/platform/graphics/ImageFrameAnimator.h
++++ b/Source/WebCore/platform/graphics/ImageFrameAnimator.h
+@@ -56,6 +56,9 @@
+     bool isAnimating() const { return !!m_frameTimer; }
+     bool isAnimationAllowed() const;
+ 
++    // G4 Linux: what decoding a frame of a moving picture took of the processor. All of them together have a share of it.
++    static void decodingTook(Seconds);
++
+     bool hasEverAnimated() const { return !!m_desiredFrameStartTime; }
+     unsigned currentFrameIndex() const { return m_currentFrameIndex; }
+ 
+--- a/Source/WebCore/platform/graphics/ImageFrameWorkQueue.cpp
++++ b/Source/WebCore/platform/graphics/ImageFrameWorkQueue.cpp
+@@ -28,7 +28,9 @@
+ 
+ #include "BitmapImageSource.h"
+ #include "ImageDecoder.h"
++#include "ImageFrameAnimator.h"
+ #include "Logging.h"
++#include <wtf/CPUTime.h>
+ #include <wtf/SystemTracing.h>
+ #include <wtf/text/TextStream.h>
+ 
+@@ -76,7 +78,9 @@
+             if (minimumDecodingDuration > 0_s)
+                 startingTime = MonotonicTime::now();
+ 
++            auto before = CPUTime::forCurrentThread();
+             PlatformImagePtr platformImage = protectedDecoder->createFrameImageAtIndex(request.index, request.subsamplingLevel, request.options);
++            auto decodingTime = CPUTime::forCurrentThread() - before;
+             RefPtr nativeImage = NativeImage::create(WTF::move(platformImage));
+ 
+             // Pretend as if decoding the frame took minimumDecodingDuration.
+@@ -87,7 +91,10 @@
+             }
+ 
+             // Even if we fail to decode the frame, it is important to sync the main thread with this result.
+-            callOnMainThread([protectedThis, protectedWorkQueue, protectedSource, request, nativeImage = WTF::move(nativeImage)] () mutable {
++            callOnMainThread([protectedThis, protectedWorkQueue, protectedSource, request, decodingTime, nativeImage = WTF::move(nativeImage)] () mutable {
++                if (request.animatingState == ImageAnimatingState::Yes)
++                    ImageFrameAnimator::decodingTook(decodingTime);
++
+                 // The WorkQueue may have been recreated before the frame was decoded.
+                 if (protectedWorkQueue.ptr() != protectedThis->m_workQueue || protectedSource.ptr() != protectedThis->m_source.get()) {
+                     LOG(Images, "ImageFrameWorkQueue::%s - %p - url: %s. WorkQueue was recreated at index = %d.", __FUNCTION__, protectedThis.ptr(), protectedSource->sourceUTF8().data(), request.index);

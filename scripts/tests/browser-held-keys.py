@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""A page stops when an arrow or page key is let go, also one that takes longer to draw than the key to repeat (our engine's patch 0292).
+
+  browser-held-keys.py               with a Browser built here from browser/g4-browser.c, on this computer's own WebKitGTK; needs Xvfb and a compiler
+  BROWSER=PATH browser-held-keys.py  with that one, on the X server and the message bus there are (for a G4's own Browser and engine)
+  SLOW=150,0,page,keys               how long the page takes for a picture after a key, in ms; "page": a long page with shadows and colours, no time added; "keys": 100 ms in its script for each key
+  ONLY=letter                        only the rounds with this word in their name
+
+A key is held for HOLD s (2) and repeats every 40 ms, as on G4 Linux. WebKit kept all repeats and gave the page one a picture, so a slow page went on for a long time after the key was let go: the rounds
+at 150 ms fail on a WebKit without the patch (2.54.5 too). Now two steps at most come after that (rarely some more: what has been sent can't be called back), and more of them than pictures while it's held. A letter that's held arrives as often as before."""
+import ctypes, http.server, json, os, shutil, signal, subprocess, sys, tempfile, threading, time
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")); B = os.environ.get("BROWSER"); LONG = float(os.environ.get("LONG", 1)); HOLD = float(os.environ.get("HOLD", 2)); EVERY = .04
+if not B and not os.environ.get("HELD_TEST"):
+    sys.exit(subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1024x768x24", "dbus-run-session", sys.executable, *sys.argv], env=dict(os.environ, HELD_TEST="1")).returncode)
+T = tempfile.mkdtemp(prefix="held-", dir=os.environ.get("TMPDIR", "/var/tmp")); H = T + "/home"; os.makedirs(H); state = {}; bad = 0; pages = 0; to = ""
+
+PAGE = """<!DOCTYPE html><html><head><title>held</title><style>body { margin: 0; font: 16px/20px serif } #top { position: fixed; top: 0; left: 0; right: 0; height: 90px; background: #fff } #f, #e { font: 16px/30px monospace; width: 900px; height: 30px; border: 0; padding: 0;
+margin: 0; display: block; outline: none; white-space: pre } #all { padding: 100px 40px } #all.dear p { margin: 12px; padding: 12px; border-radius: 9px; box-shadow: 0 3px 14px #0006; background: linear-gradient(#fff, #dde6f4); text-shadow: 0 1px 2px #9ab }
+#all p { margin: 0; padding: 10px }</style></head><body><div id="top"><input id="f"><div id="e" contenteditable="true"></div></div><div id="all"></div><script>
+const $ = (id) => document.getElementById(id), slow = %s, dear = %d, page = %d, go = "%s", log = []; let turn = 0, answers = 0, asked = false, left = 5;
+const words = "The mountains in the west were white until noon, and the road along the lake was empty but for two dogs and a cart. ";
+let all = ""; for (let i = 0; i < 700; i++) all += "<p>" + i + " " + words.repeat(1 + i %% 4) + "</p>"; $("all").innerHTML = all; if (slow === null) $("all").className = "dear";
+const text = "0123456789".repeat(8); $("f").value = text; $("e").textContent = text;
+const where = () => { const a = document.activeElement; return a == $("f") ? a.selectionStart : a == $("e") ? getSelection().focusOffset : scrollY; };
+const say = () => fetch("/say", { method: "POST", body: JSON.stringify({ page, turn: ++turn, answers, log, y: scrollY, end: document.documentElement.scrollHeight - innerHeight, focus: document.activeElement.id, where: where(), field: $("f").value, text: $("e").textContent }) }).then((r) => r.text()).then((to) => { if (to) location = to; });
+const busy = (ms) => { const end = performance.now() + ms; while (performance.now() < end); };
+const picture = () => { asked = false; busy(slow); log.push(["picture", Date.now(), where()]); };
+addEventListener("keydown", (e) => { log.push(["down", Date.now(), where(), e.key, e.repeat]); if (!asked) { asked = true; requestAnimationFrame(picture); } if (go && e.repeat && !--left) location = go; if (e.key != "F9") busy(dear); }, true);
+for (const k of ["keyup", "mousedown"]) addEventListener(k, (e) => { log.push([k, Date.now(), where(), e.key, [e.clientX, e.clientY]]); if (k == "mousedown") setTimeout(say, 0); }, true);
+addEventListener("keydown", (e) => { if (e.key == "F9") { e.preventDefault(); answers++; setTimeout(say, 0); } });
+addEventListener("load", () => setTimeout(say, 0));
+</script></body></html>"""
+
+
+class Pages(http.server.BaseHTTPRequestHandler):
+    def log_message(s, *a): pass
+
+    def do_GET(s):
+        global pages
+        slow, _, go = s.path[1:].partition("-")
+        if slow not in ("page", "keys") and not slow.isdigit(): s.send_error(404); return
+        pages += 1; d = (PAGE % ({"page": "null", "keys": 0}.get(slow, slow), 100 * (slow == "keys"), pages, f"http://localhost:{s.server.server_port}/{slow}" if go else "")).encode()
+        s.send_response(200); s.send_header("Content-Type", "text/html; charset=utf-8"); s.send_header("Content-Length", str(len(d))); s.send_header("Cache-Control", "no-store"); s.end_headers(); s.wfile.write(d)
+
+    def do_POST(s):
+        global state, to
+        d = json.loads(s.rfile.read(int(s.headers["Content-Length"]))); a, to = to.encode(), ""; s.send_response(200); s.send_header("Content-Length", str(len(a))); s.end_headers(); s.wfile.write(a)
+        if (d["page"], d["turn"]) > (state.get("page", 0), state.get("turn", 0)): state = d
+
+
+def ok(good, what):
+    global bad
+    print(("   ok: " if good else "   BAD: ") + what, flush=True); bad += not good
+
+
+def until(what, seconds=30):
+    end = time.time() + seconds * LONG
+    while time.time() < end:
+        if what(): return True
+        time.sleep(.05)
+    return False
+
+
+def there():   # (nothing is typed or clicked once the Browser has ended: something else would get it)
+    if p.poll() is not None: ok(False, "the Browser is still there"); raise SystemExit(1)
+
+
+def send(name, on): there(); t.XTestFakeKeyEvent(d, x.XKeysymToKeycode(d, ctypes.c_ulong(x.XStringToKeysym(name.encode()))), on, now); x.XSync(d, 0)
+def key(name, *held):
+    for k in [*held, name]: send(k, 1)
+    for k in [name, *held]: send(k, 0)
+
+
+def ask():   # what the page says when it has dealt with all keys before this one
+    n = (state["page"], state["answers"]); key("F9")
+    if not until(lambda: (state["page"], state["answers"]) > n, 60): ok(False, "the page answers"); raise SystemExit(1)
+    return state
+
+
+def click(a, b): there(); t.XTestFakeMotionEvent(d, -1, int(a), int(b), now); t.XTestFakeButtonEvent(d, 1, 1, now); t.XTestFakeButtonEvent(d, 1, 0, now); x.XSync(d, 0)
+def fresh(path, *first):   # that page, with these keys first
+    global to
+    n = pages; to = f"http://127.0.0.1:{server.server_port}/{path}"; key("F9")
+    if not until(lambda: state.get("page", 0) > n, 60): ok(False, f"the page {path} comes"); raise SystemExit(1)
+    time.sleep(.5 * LONG)
+    for k in first: key(*k) if isinstance(k, tuple) else click(*k); time.sleep(.3 * LONG)
+    ask()
+
+
+def hold(name, during=None):   # held for .3 s and then for HOLD, in which the X server repeats it; about how often that is, and when it was let go by the page's clock
+    begin = time.time(); send(name, 1); time.sleep(.3 + HOLD / 3); (during or (lambda: None))(); time.sleep(max(0, begin + .3 + HOLD - time.time())); end = time.time(); send(name, 0)
+    return 1 + int((end - begin - .3) / EVERY), end * 1000
+
+
+def held(what, slow, name, first, even=True):   # even: each step goes as far as the others
+    if os.environ.get("ONLY", "") not in what: return
+    fresh(slow, *first); begin = len(state["log"]) if state else 0; was = state["where"]; n, end = hold(name); time.sleep(3 if LONG == 1 else 6); log = ask()["log"][begin:]
+    downs = [e for e in log if e[0] == "down" and e[3] != "F9"]; pictures = [e for e in log if e[0] == "picture"]; after = sum(e[1] > end + 5 for e in downs); shown = sum(e[1] <= end for e in pictures); far = abs(state["where"] - was); even = not even or bool(downs and far and far % len(downs) == 0)
+    at = [e[2] for e in log if e[1] <= end + 5]; print(f"      {what}, {slow}: sent some {n}, held {len(downs) - after}, after {after}; pictures {shown}, after {len(pictures) - shown}; moved {far:.0f}, after the key {abs(state['where'] - at[-1]) if at else 0:.0f}", flush=True)
+    good = after <= 2 and even and sum(e[0] == "keyup" and e[3] == downs[0][3] for e in log) == 1; ok(good, f"{what}, {slow}: it stops with the key" if good else f"{what}, {slow}: {after} steps after the key was let go; it moved by {far:.0f} with {len(downs)} steps")
+    if slow == "150": ok(len(downs) - after >= 1.5 * shown, f"{what}, {slow}: {len(downs) - after} steps in {shown} pictures while it was held")
+
+
+if not B and subprocess.run(["pkg-config", "--exists", "webkit2gtk-4.1", "libsoup-3.0", "libxml-2.0", "gtk+-3.0"]).returncode: print("needs WebKitGTK's headers"); sys.exit(2)
+delay, interval = ctypes.c_uint(0), ctypes.c_uint(0); d = None
+try:
+    if not B:
+        B = T + "/g4-browser"; flags = subprocess.run(["pkg-config", "--cflags", "--libs", "webkit2gtk-4.1", "libsoup-3.0", "libxml-2.0", "gtk+-3.0", "x11"], capture_output=True, text=True, check=True).stdout.split()
+        subprocess.run(["gcc", "-O1", "-w", f"-I{ROOT}/browser", "-o", B, f"{ROOT}/browser/g4-browser.c", f"{ROOT}/browser/reader.c", *flags, "-lm"], check=True)
+    x, t = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXtst.so.6"); x.XOpenDisplay.restype = ctypes.c_void_p; x.XStringToKeysym.restype = ctypes.c_ulong; d = ctypes.c_void_p(x.XOpenDisplay(None)); now = ctypes.c_ulong(0)
+    x.XkbGetAutoRepeatRate(d, 0x100, ctypes.byref(delay), ctypes.byref(interval)); x.XkbSetAutoRepeatRate(d, 0x100, 300, int(EVERY * 1000)); x.XSync(d, 0)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pages); threading.Thread(target=server.serve_forever, daemon=True).start()
+    env = dict(os.environ, HOME=H, XDG_CONFIG_HOME=H + "/.config", XDG_CACHE_HOME=H + "/.cache", XDG_DATA_HOME=H + "/.local/share")
+    p = subprocess.Popen([B, f"http://127.0.0.1:{server.server_port}/0"], env=env, stdout=subprocess.DEVNULL, stderr=open(os.environ.get("ERR", "/dev/null"), "w"))
+    ok(until(lambda: state, 120), "the page came"); time.sleep(1.5 * LONG); w, h = x.XDisplayWidth(d, 0) // 2, x.XDisplayHeight(d, 0) // 2
+    click(w, h); pressed = lambda: [e for e in state["log"] if e[0] == "mousedown"]
+    if not until(pressed): ok(False, "a click arrives"); raise SystemExit(1)
+    at = [w - pressed()[0][4][0], h - pressed()[0][4][1]]; body, field, editor = [w, h], [at[0] + 300, at[1] + 15], [at[0] + 300, at[1] + 45]
+
+    for slow in os.environ.get("SLOW", "150,0,page,keys").split(","):
+        held("Down", slow, "Down", [body]); held("Up", slow, "Up", [body, ("End",)]); held("Page Down", slow, "Next", [body], False)
+        held("Right in a field", slow, "Right", [field, ("Home",)]); held("Right in an editor", slow, "Right", [editor, ("Home",)])
+    if os.environ.get("ONLY", "letter") in "letter":
+        fresh("150", field, ("Home",)); n, _ = hold("a"); got = ask()["field"].count("a"); ok(abs(got - n) < 6, f"a letter sent some {n} times arrives {got} times")
+    if os.environ.get("ONLY", "order") in "order":
+        fresh("150", field, ("Home",)); [key(k) for k in ("a", "b", "c", "Left", "d")]; got = ask()["field"][:6]; ok(got == "abdc01", f"abc, arrow, d: {got}")
+        fresh("150", field, ("Home",)); hold("Right"); key("x"); s = ask(); n = sum(e[0] == "down" and e[3] == "ArrowRight" for e in s["log"]); got = s["field"].find("x"); ok(got == n, f"a letter right after a held arrow is where that stopped: at {got} after {n} steps")
+        fresh("150", body); hold("Down", lambda: click(at[0] + 300, at[1] + 15)); s = ask(); k = [e[0] for e in s["log"] if e[0] != "picture" and e[3] != "F9"]; ok("mousedown" in k[k.index("down"):] and s["focus"] == "f" and k[-1] == "keyup", "a click while a key is held arrives")
+    if os.environ.get("ONLY", "page") in "page":
+        n = pages; fresh("150-go", body); hold("Down"); ok(until(lambda: state["page"] >= n + 2, 60), "a key is held while the page goes over to another site's"); time.sleep(1.5 * LONG); click(*body); y = ask()["y"]; key("Down"); ok(ask()["y"] > y, "there the key goes on working")
+
+        def of(c, what):   # (a process can end meanwhile)
+            try: return open(f"/proc/{c}/{what}").read()
+            except OSError: return ""
+        def children(q): return [c for c in os.listdir("/proc") if c.isdigit() and of(c, "stat").rpartition(")")[2].split()[1:2] == [str(q)]]
+        def web(q): return [int(c) for r in children(q) for c in [r, *web(r)] if "WebKitWebProcess" in of(c, "cmdline")]
+        fresh("150", body); gone = web(p.pid); n = pages; hold("Down", lambda: [os.kill(c, signal.SIGKILL) for c in gone]); time.sleep(1 * LONG)
+        if pages == n: key("r", "Control_L")
+        ok(gone and until(lambda: state["page"] > n, 60), "the page's process ends while a key is held, and the page comes again"); time.sleep(1.5 * LONG); click(*body); y = ask()["y"]; key("Down"); ok(ask()["y"] > y, "there the key works")
+    p.terminate()
+finally:
+    if d and delay.value: x.XkbSetAutoRepeatRate(d, 0x100, delay, interval); x.XSync(d, 0)
+    try: p.kill()
+    except NameError: pass
+    shutil.rmtree(T, ignore_errors=True)
+print("ALL PASSED" if not bad else f"{bad} FAILED"); sys.exit(bool(bad))

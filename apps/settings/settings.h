@@ -107,6 +107,8 @@ void account_refresh(void);
 GtkWidget *wifi_build(void);
 void wifi_shown(void);
 void wifi_activated(void);
+GtkWidget *network_build(void);
+void network_shown(void);
 GtkWidget *bluetooth_build(void);
 void bluetooth_shown(void);
 void bluetooth_hidden(void);

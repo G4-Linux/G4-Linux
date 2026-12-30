@@ -2,6 +2,7 @@
 /* Benchmark: how fast is this Mac? One button, and a page with what came out.
  *
  *   g4-benchmark [RESULT.json]     show it, or a result that was saved
+ *   g4-benchmark --road            what the page about the road to the graphics chip measures with (road-run.c), not for people
  *
  * g4-bench does the measuring, as a program of its own (run --events --wait): it says what it's about to do and waits
  * for a line back. The window uses that to draw between two tests, and only every few seconds: a window that draws
@@ -34,6 +35,7 @@ static char *result_file;			/* where the result on show is */
 static gboolean full, stopping, owed;
 static int done, all;
 static gint64 began, drawn;
+static const char *before_road = "start";	/* the page to go back to from the road */
 static guint reply_id;
 static gulong painted_id;
 
@@ -97,11 +99,13 @@ static void show_page(const char *name)
 	gtk_widget_set_visible(b_compare, res);
 	gtk_widget_set_visible(b_save, res);
 	gtk_widget_set_visible(b_back, cmp);
+	road_shown(!strcmp(name, "road"));		/* (first: what it measured has ended then, and Stop is about this page) */
 	enable("quick", !measuring); enable("full", !measuring); enable("open", !measuring);
 	enable("stop", measuring);
 	enable("save", res); enable("compare", res); enable("send", res);
 	enable("every", res || cmp);
 	enable("again", res); enable("back", cmp);
+	enable("road", !measuring && strcmp(name, "road")); enable("road-back", !strcmp(name, "road"));
 	if (!strcmp(name, "start")) {
 		g_autofree char *p = last_path();
 		gtk_widget_set_visible(b_last, g_file_test(p, G_FILE_TEST_EXISTS));
@@ -131,7 +135,7 @@ static void show_result(struct json *j)
 /* While it's asked, nothing else begins and the page stays the result it's about. */
 static void asking(void)
 {
-	static const char *const others[] = { "quick", "full", "open", "last", "save", "compare", "again", "back", "every", "send" };
+	static const char *const others[] = { "quick", "full", "open", "last", "save", "compare", "again", "back", "every", "send", "road" };
 	if (!win) return;
 	enable("last", TRUE);
 	if (!send_busy()) { show_page(on_page()); return; }
@@ -418,12 +422,30 @@ static void compare_with(const char *path)
 #define ACT(name, body) static void name(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; body; }
 ACT(a_quick, measure(FALSE))
 ACT(a_full, measure(TRUE))
-ACT(a_stop, stop_it())
+ACT(a_stop, if (road_busy()) road_stop(); else stop_it())
 ACT(a_save, save())
 ACT(a_send, ask_to_send())
 ACT(a_again, show_page("start"))
 ACT(a_back, show_page("result"))
 ACT(a_close, gtk_window_close(win))
+ACT(a_road_back, show_page(before_road))
+ACT(a_road_start, road_start())
+
+static void a_road(GSimpleAction *a, GVariant *p, gpointer u)
+{
+	(void)a; (void)p; (void)u;
+	before_road = !strcmp(on_page(), "result") ? "result" : !strcmp(on_page(), "compare") ? "compare" : "start";
+	show_page("road");
+}
+
+/* The road's page has begun to measure, or stopped */
+static void on_road(void)
+{
+	enable("stop", road_busy());
+	enable("road-start", road_can() && !road_busy());
+}
+
+static void on_front(GObject *o, GParamSpec *p, gpointer u) { (void)o; (void)p; (void)u; road_front(); }
 
 static void a_open(GSimpleAction *a, GVariant *p, gpointer u)
 {
@@ -457,7 +479,7 @@ static void a_every(GSimpleAction *a, GVariant *v, gpointer u)
 
 static const G4Menu MENUS[] = {
 	{"Benchmark", NULL, NULL}, {"Hide Benchmark", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Benchmark", "app.quit", "<Primary>q"},
-	{"File", NULL, NULL}, {"Quick Test", "app.quick", "<Primary>1"}, {"Full Test", "app.full", "<Primary>2"}, {"Stop", "app.stop", "<Primary>period"}, {"-", NULL, NULL},
+	{"File", NULL, NULL}, {"Quick Test", "app.quick", "<Primary>1"}, {"Full Test", "app.full", "<Primary>2"}, {"Road to the Graphics Chip", "app.road", "<Primary>3"}, {"Stop", "app.stop", "<Primary>period"}, {"-", NULL, NULL},
 	{"Open…", "app.open", "<Primary>o"}, {"Save…", "app.save", "<Primary>s"}, {"Compare With…", "app.compare", "<Primary>d"},
 	{"Send to G4 Linux…", "app.send", NULL}, {"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
 	{"View", NULL, NULL}, {"Show Every Test", "app.every", "<Primary>e"},
@@ -474,11 +496,11 @@ static GtkWidget *button(const char *text, const char *action, const char *cls)
 }
 
 /* What it is, how long it takes, and its button */
-static GtkWidget *choice(const char *name, const char *about, const char *action, GtkWidget **keep, const char *cls)
+static GtkWidget *choice(const char *name, const char *about, const char *verb, const char *action, GtkWidget **keep, const char *cls)
 {
 	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16), *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
 	add_class(h, "bm-card");
-	GtkWidget *b = button(_("Start"), action, cls);
+	GtkWidget *b = button(verb, action, cls);
 	if (keep) *keep = b;
 	gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
 	gtk_box_pack_start(GTK_BOX(v), label(name, "bm-group", FALSE), FALSE, FALSE, 0);
@@ -500,8 +522,9 @@ static GtkWidget *start_new(void)
 	gtk_box_pack_start(GTK_BOX(h), i, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(h), w, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(v), h, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(v), choice(_("Quick test"), _("The most important tests. About a minute."), "app.quick", &b_quick, "suggested-action"), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(v), choice(_("Full test"), _("Every test, and more often, so that small differences show. About 13 minutes."), "app.full", NULL, NULL), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(v), choice(_("Quick test"), _("The most important tests. About a minute."), _("Start"), "app.quick", &b_quick, "suggested-action"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(v), choice(_("Full test"), _("Every test, and more often, so that small differences show. About 13 minutes."), _("Start"), "app.full", NULL, NULL), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(v), choice(_("The road to the graphics chip"), _("How fast pictures get there, as you watch, and the clocks on the way."), _("Show"), "app.road", NULL, NULL), FALSE, FALSE, 0);
 	GtkWidget *note = label(_("Plug this Mac in and quit your other apps first. Then leave it alone until it’s done: whatever else it does makes the numbers lower."), "bm-dim", TRUE);
 	gtk_box_pack_start(GTK_BOX(v), note, FALSE, FALSE, 0);
 	b_last = button(_("Show the Last Result"), "app.last", NULL);
@@ -548,13 +571,18 @@ static void build(void)
 	gtk_window_set_default_size(win, 760, 580);
 	add_class(GTK_WIDGET(win), "g4-benchmark");
 	g_signal_connect(win, "destroy", G_CALLBACK(on_closed), NULL);
+	g_signal_connect(win, "notify::is-active", G_CALLBACK(on_front), NULL);
 	pages = gtk_stack_new();
 	result_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	compare_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	gtk_stack_add_named(GTK_STACK(pages), start_new(), "start");
+	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);		/* (three choices in large text can be higher than the screen) */
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_container_add(GTK_CONTAINER(sw), start_new());
+	gtk_stack_add_named(GTK_STACK(pages), sw, "start");
 	gtk_stack_add_named(GTK_STACK(pages), measure_new(), "measure");
 	gtk_stack_add_named(GTK_STACK(pages), result_box, "result");
 	gtk_stack_add_named(GTK_STACK(pages), compare_box, "compare");
+	gtk_stack_add_named(GTK_STACK(pages), road_new(button(_("Back"), "app.road-back", NULL), on_road), "road");
 	foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	add_class(foot, "bm-foot");
 	GtkWidget *e = gtk_check_button_new_with_label(_("Show every test"));
@@ -584,6 +612,7 @@ static void words_of(GtkWidget *w, gpointer u)
 {
 	(void)u;
 	if (GTK_IS_LABEL(w)) g_printerr("words: %s\n", gtk_label_get_text(GTK_LABEL(w)));
+	else if (GTK_IS_DRAWING_AREA(w)) g_printerr("heard: %s: %s\n", atk_object_get_name(gtk_widget_get_accessible(w)), atk_object_get_description(gtk_widget_get_accessible(w)));
 	else if (GTK_IS_CONTAINER(w)) gtk_container_foreach(GTK_CONTAINER(w), words_of, NULL);
 }
 
@@ -598,7 +627,8 @@ static gboolean test_step(gpointer u)
 	}
 	const char *v = strchr(s, '=') ? strchr(s, '=') + 1 : "";
 	gboolean there = g_str_has_prefix(s, "page=") ? !strcmp(on_page(), v) : g_str_has_prefix(s, "do=") ? g_action_group_get_action_enabled(G_ACTION_GROUP(app), v)
-		: g_str_has_prefix(s, "done=") ? done >= atoi(v) : g_str_has_prefix(s, "answer=") ? send_ready() : !strcmp(s, "sent") ? !send_busy() : TRUE;
+		: g_str_has_prefix(s, "done=") ? done >= atoi(v) : g_str_has_prefix(s, "answer=") ? send_ready() : !strcmp(s, "sent") ? !send_busy()
+		: g_str_has_prefix(s, "road=") ? road_samples() >= atoi(v) : !strcmp(s, "road-ended") ? !road_busy() : TRUE;
 	if (!there && waited++ < 1200) return G_SOURCE_CONTINUE;
 	g_printerr("test: %s%s\n", s, there ? "" : ": WARNING: it isn't there");
 	waited = 0;
@@ -644,6 +674,7 @@ static void on_startup(GApplication *a, gpointer u)
 		{"quick", a_quick, NULL, NULL, NULL, {0}}, {"full", a_full, NULL, NULL, NULL, {0}}, {"stop", a_stop, NULL, NULL, NULL, {0}},
 		{"open", a_open, NULL, NULL, NULL, {0}}, {"last", a_last, NULL, NULL, NULL, {0}}, {"save", a_save, NULL, NULL, NULL, {0}},
 		{"compare", a_compare, NULL, NULL, NULL, {0}}, {"send", a_send, NULL, NULL, NULL, {0}}, {"again", a_again, NULL, NULL, NULL, {0}}, {"back", a_back, NULL, NULL, NULL, {0}},
+		{"road", a_road, NULL, NULL, NULL, {0}}, {"road-start", a_road_start, NULL, NULL, NULL, {0}}, {"road-back", a_road_back, NULL, NULL, NULL, {0}},
 		{"close", a_close, NULL, NULL, NULL, {0}}, {"every", NULL, NULL, "false", a_every, {0}},
 	};
 	gtk_window_set_default_icon_name("g4-benchmark");
@@ -678,6 +709,7 @@ static void on_open(GApplication *a, GFile **f, int n, const char *hint, gpointe
 
 int main(int argc, char **argv)
 {
+	if (argc == 2 && !strcmp(argv[1], "--road")) return road_run();
 	signal(SIGPIPE, SIG_IGN);		/* g4-bench may end while it's being answered */
 	g4_tr_init();
 	g_set_prgname("g4-benchmark");

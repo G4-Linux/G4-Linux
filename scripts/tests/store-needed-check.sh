@@ -204,6 +204,7 @@ for n, d in enumerate(reversed(pkgdir.split(":"))):
 
 # The disc: its packages (and their slots) and the libraries they provide.
 on_disc, disc_slots, disc_provides = set(), set(), set()
+disc_use = {}      # CATEGORY/NAME -> (its USE flags that are on, all it knows)
 for cat in os.listdir(vdb):
     d = os.path.join(vdb, cat)
     if not os.path.isdir(d):
@@ -213,6 +214,9 @@ for cat in os.listdir(vdb):
         on_disc.add(cp)
         sf = os.path.join(d, pf, "SLOT")
         disc_slots.add((cp, open(sf).read().strip().split("/")[0] if os.path.exists(sf) else "0"))
+        on, known = (set(open(f).read().replace("+", " ").split()) if os.path.exists(f := os.path.join(d, pf, k)) else set()
+                     for k in ("USE", "IUSE"))
+        disc_use[cp] = (on, known)
         p = os.path.join(d, pf, "PROVIDES")
         if os.path.exists(p):
             disc_provides |= sonames(open(p).read())
@@ -361,6 +365,23 @@ def look(pkg, command, brought):
         wrong.append("it would have no entry in Launchpad: none of its own starts a program that's there")
     return wrong, notes
 
+def rebuilt(dep):
+    """packages the disc has, but without a USE flag that a dependency asks for (net-libs/ngtcp2[gnutls]): Portage
+    brings the binary package that has it in their place, so what that provides counts"""
+    out = []
+    for tok in (dep or "").split():
+        m = re.match(r"^[<>=~]*[^!|()\[]+\[(.+)\]$", tok)
+        for cp, slot in dep_cps(tok) if m else ():
+            if not (cp in on_disc if slot is None else (cp, slot) in disc_slots):
+                continue
+            flags = {re.sub(r"\([+-]\)$", "", f) for f in m[1].split(",") if not re.match(r"[-!]|.*[?=]$", f)}
+            have, known = disc_use.get(cp, (set(), set()))
+            if flags & known - have:
+                fit = [e for e in builds.get(cp, []) if flags & known <= set(e.get("USE", "").split())]
+                if fit:
+                    out.append(max(fit, key=lambda e: int(e.get("BUILD_TIME", "0") or 0)))
+    return out
+
 hidden, shown, none_at_all, opens, some = set(), set(), [], [], set(atoms)
 app = {}
 for line in open(conf).read().splitlines() + ["[end]"]:
@@ -414,6 +435,10 @@ for atom in atoms:
         brought[e["CPV"]] = e
         asked.setdefault((cp_of_cpv(e["CPV"]), slot_of(e)), (e, []))[1].append(atom)
         todo += list(dep_cps(needs(e)))
+        for r in rebuilt(needs(e)):
+            if r["CPV"] not in brought:
+                brought[r["CPV"]] = r
+                asked.setdefault((cp_of_cpv(r["CPV"]), slot_of(r)), (r, []))[1].append(atom)
     brings[atom] = brought
     have = set(disc_provides)
     for e in brought.values():

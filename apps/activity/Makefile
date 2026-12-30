@@ -24,7 +24,7 @@ all: g4-activity g4-activity-signal g4-activity-altivec
 g4-activity: $(OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 
-$(OBJ): %.o: %.c activity.h Makefile
+$(OBJ): %.o: %.c activity.h g4battery.h Makefile
 	$(CC) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags $(PKGS)) -DACT_HELPER='"$(HELPER)"' -DACT_ALTIVEC='"$(ALTIVEC)"' -c -o $@ $<
 
 quit.o: pidsig.h

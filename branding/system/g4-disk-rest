@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# G4 Linux: a notebook's hard disk no longer parks its heads all the time while the Mac is on its power adapter.
+# Run by g4-power's service at the start, and by pbbuttonsd (/etc/power/event.d) as the adapter comes or goes and after sleep.
+#
+# Many 2.5-inch disks start with their power management at 128: the heads go to their rest after a few seconds without
+# work, and the next read waits for them. A PowerBook5,5's disk did that 2.2 times a minute on a quiet desktop, 516,745
+# times in its life; at 254, not once in the next 25 minutes. On the battery a disk has the value it started with: heads
+# at rest save power, and are safer in a Mac that is carried about.
+# Only for turning disks inside the Mac with that feature switched on, and a value from 1 to 253.
+R=${G4_DISK_ROOT:-}
+case ${1:-} in suspend|cover-*) exit 0 ;; esac
+command -v smartctl > /dev/null || exit 0
+source=ac; grep -q '^AC Power *: 0' "$R/proc/pmu/info" 2> /dev/null && source=battery
+mkdir -p "$R/run/g4linux"
+for b in "$R"/sys/block/sd[a-z]; do
+	[ "$(cat "$b/queue/rotational" 2> /dev/null)" = 1 ] || continue
+	d=${b##*/}; keep=$R/run/g4linux/disk-rest-$d
+	p=$(udevadm info -q property -n "$d" 2> /dev/null)
+	case $p in *ID_BUS=ata*) ;; *) continue ;; esac
+	case $p in *ID_ATA_FEATURE_SET_APM_ENABLED=1*) ;; *) continue ;; esac
+	now=$(smartctl -g apm "/dev/$d" 2> /dev/null | sed -n 's/^APM level is: *\([0-9][0-9]*\).*/\1/p')
+	case $now in ''|0|255) continue ;; esac
+	# The value it started with, once for each start of the Mac; after sleep the disk has it again by itself.
+	if [ ! -s "$keep" ]; then [ "$now" -lt 254 ] || continue; echo "$now" > "$keep"; fi
+	want=254; [ $source = ac ] || read -r want < "$keep"
+	[ "$now" = "$want" ] || smartctl -q silent -s apm,"$want" "/dev/$d"
+done
+exit 0

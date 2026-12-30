@@ -18,6 +18,9 @@
   a:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
   h1 { margin: 0; }
   a.g4, a.g4:hover { display: inline-block; background: none; border: 0; padding: 0; }
+  ul.marks a { max-width: 13em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  ul.marks + ul, p.all + ul { margin-top: 2em; padding-top: 2em; border-top: 1px solid var(--edge); }
+  p.all { color: var(--quiet); font-size: 12px; }
   p.note { color: var(--quiet); font-size: 12px; margin-top: 3em; }
 </style>
 <h1><a class="g4" href="https://g4linux.com/" title="G4 Linux" aria-label="G4 Linux"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 24">
@@ -28,6 +31,7 @@
 <form action="https://html.duckduckgo.com/html/" method="get">
   <input name="q" placeholder="Search the web" autofocus>
 </form>
+<!-- bookmarks -->
 <ul>
   <li><a href="https://g4linux.com/">G4 Linux</a>
   <li><a href="https://lite.duckduckgo.com/lite/">DuckDuckGo</a>

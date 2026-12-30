@@ -18,6 +18,10 @@
 #include <glib/gstdio.h>
 #include "g4tr.h"
 
+#ifndef HELPER
+#define HELPER "/usr/libexec/g4-settings-helper"
+#endif
+
 char *g4_config_file(const char *name)
 {
 	return g_build_filename(g_get_user_config_dir(), "g4linux", name, NULL);
@@ -110,6 +114,10 @@ void input_prefs_load(InputPrefs *p)
 		p->set |= PREF_CONTROL_CLICK;
 		p->control_click = kv_get_bool(kv, "control-click", TRUE);
 	}
+	if (kv_get(kv, "two-finger-scroll")) {
+		p->set |= PREF_TWO_FINGERS;
+		p->two_finger_scroll = kv_get_bool(kv, "two-finger-scroll", FALSE);
+	}
 }
 
 gboolean input_prefs_save(const InputPrefs *p)
@@ -131,6 +139,8 @@ gboolean input_prefs_save(const InputPrefs *p)
 		kv_set_bool(kv, "natural-scrolling", p->natural_scrolling);
 	if (p->set & PREF_CONTROL_CLICK)
 		kv_set_bool(kv, "control-click", p->control_click);
+	if (p->set & PREF_TWO_FINGERS)
+		kv_set_bool(kv, "two-finger-scroll", p->two_finger_scroll);
 	return kv_save(kv);
 }
 
@@ -366,6 +376,33 @@ static gboolean scrolls(Display *dpy, int dev, gboolean pad)
 	if (data)
 		XFree(data);
 	return yes;
+}
+
+/* The kernel's ADB driver says which trackpads can tell two fingers from one, and has the switch, which only root
+ * may turn: g4-settings-helper does, with polkit's leave for whoever is at the Mac. The kernel keeps it over a
+ * sleep and forgets it at a restart, so g4-settingsd sets it at each login. A wheel of its own comes and goes with it,
+ * and gets natural scrolling as a mouse plugged in does; the trackpad itself, its tapping and the pointer's speed
+ * have no part in it. */
+static char adbhid_says(const char *what)
+{
+	g_autofree char *name = g_strconcat("/sys/module/adbhid/parameters/", what, NULL), *path = g4_system_path(name), *text = NULL;
+	return g_file_get_contents(path, &text, NULL, NULL) ? *text : 0;
+}
+
+int two_fingers_now(void)
+{
+	char pads = adbhid_says("two_finger_pads"), on = adbhid_says("two_finger_scroll");
+	return !g_ascii_isdigit(pads) || pads == '0' || !on ? -1 : on == 'Y' || on == '1';
+}
+
+void apply_two_fingers(const InputPrefs *p)
+{
+	int now = two_fingers_now(), want = (p->set & PREF_TWO_FINGERS) && p->two_finger_scroll;
+	if (now < 0 || now == want)
+		return;
+	/* (not waited for: polkit takes a moment to start on a G4) */
+	const char *argv[] = {"pkexec", "--disable-internal-agent", HELPER, "two-finger-scroll", want ? "on" : "off", NULL};
+	g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL, NULL, NULL, NULL, NULL);
 }
 
 void apply_pointers(Display *dpy, const InputPrefs *p, PointerReport *report)

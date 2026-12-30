@@ -556,6 +556,17 @@ static void t_app_password_units(void)
 	account_free(a);
 	CHECK(provider_for_email("someone@googlemail.com") && provider_for_email("someone@googlemail.com")->app_password,
 	      "googlemail.com is Google's, app password up front");
+	/* An address at Fasthosts itself; one at a domain of one's own is mail-own-domain.sh's. */
+	a = account_new();
+	a->email = g_strdup("someone@livemail.co.uk");
+	account_use_provider(a, provider_for_email(a->email));
+	SAME(a->imap_host, "mail.livemail.co.uk");
+	SAME(a->smtp_host, "smtp.livemail.co.uk");
+	SAME(a->imap_user, "someone@livemail.co.uk");
+	SAME(a->smtp_user, "someone@livemail.co.uk");
+	CHECK(a->imap_port == 993 && a->imap_sec == SEC_TLS && a->smtp_port == 465 && a->smtp_sec == SEC_TLS, "Fasthosts: TLS on 993 and 465");
+	CHECK(!app_password_for(a), "Fasthosts takes the address's own password");
+	account_free(a);
 }
 
 /* ---- Signing in with Google and Microsoft: the parts that need no server ---- */
@@ -2474,6 +2485,18 @@ int main(int argc, char **argv)
 		r = t_oauth_off();
 	} else if (!strcmp(what, "apppw")) {
 		r = t_apppw(argc > 2 ? argv[2] : "localhost");
+	} else if (!strcmp(what, "own-ports") && argc >= 5) {
+		/* own-ports HOST IMAP-PORT SMTP-PORT: an account set up with TLS chosen, on ports of one's own */
+		Account *a = fake_account("own", "other", "ann@example.org", argv[2], atoi(argv[3]), atoi(argv[4]));
+		const char *pw = g_getenv("G4_MAIL_TEST_PASSWORD");
+		GError *e = NULL;
+		Imap *im = account_try_imap(a, pw, FALSE, &e);
+		printf("imap %s %s %d %s\n", im ? "ok" : "no", a->imap_sec == SEC_TLS ? "tls" : "starttls", e ? e->code : -1, e ? e->message : "");
+		imap_close(im);
+		g_clear_error(&e);
+		gboolean ok = account_try_smtp(a, pw, FALSE, &e);
+		printf("smtp %s %s %d %s\n", ok ? "ok" : "no", a->smtp_sec == SEC_TLS ? "tls" : "starttls", e ? e->code : -1, e ? e->message : "");
+		g_clear_error(&e);
 	} else if (!strcmp(what, "autoconfig") && argc >= 3) {
 		r = t_autoconfig(argv[2]);
 	} else {

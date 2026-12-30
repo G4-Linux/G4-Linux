@@ -73,14 +73,14 @@ disc's menu waits eight seconds and an installed Mac's three: press an arrow key
 - **Without 3D** next, if that doesn't help.
 - **Safe graphics** last: a plain desktop in fewer colours, on the screen just as the Mac's firmware set it.
 - **The graphics chip's own driver** is there on a Mac that G4 Linux was installed on from Safe graphics, and on some
-  with a GeForce 4 (below). Use the desktop for a minute and it stays.
+  with a GeForce 4 (below). Use the desktop for five minutes and it stays.
 - **Mac mini: a DVI screen that stays dark** is for a Mac mini on DVI. A VGA screen works too.
 
 A Mac that G4 Linux is installed on from Safe graphics starts with Safe graphics afterwards, too.
 
 **GeForce 4 MX, 420 Go or 440 Go** (some Power Mac G4s, the PowerBook G4s of January 2003, some 17-inch iMac G4s of
 2003): on some of these Macs the screen stays dark with NVIDIA's driver. Choose **Safe graphics**; after you've used the
-desktop for a minute, the installed system goes on starting that way.
+desktop for five minutes, the installed system goes on starting that way.
 
 If the desktop still doesn't come, **Install G4 Linux (text installer, no desktop)** in the disc's
 menu installs from the keyboard. It asks for your account and time zone as well, and can use
@@ -126,7 +126,8 @@ written.
   **Control** and **Shift** and press **U**, type the number, then press the space bar.
   € is 20ac, ā 0101, ē 0113, ī 012b, ō 014d and ū 016b.
 - **Scroll** with the arrow keys, or with two fingers on the 2005 models'
-  trackpads.
+  trackpads. Some laptops from before 2005 can, too: if yours can, **Scroll with two
+  fingers** is in System Settings > Keyboard & Trackpad, off until you switch it on.
 
 | Keys | What they do |
 | --- | --- |
@@ -240,10 +241,16 @@ the Mac.
 These are on the disc, and in Launchpad:
 
 - **Browser**, with tabs, an ad and tracker blocker, and a Reader that shows only the article.
+  Its menu has two choices for the site you're on, both much quicker on a G4: **Always use Reader for
+  this site**, and, for the few that have one, **Use this site's light edition**.
   Middle-click a link to open it in a new tab. Downloads go to your Downloads folder.
+  Its Settings choose what the first window shows, and whether there's a bar with your bookmarks. When a page doesn't
+  answer for 15 seconds, a bar offers to wait or to stop it.
 - **Mail**, **Calendar** and **Contacts**, with your own accounts: see [Mail and calendar
   accounts](#mail-and-calendar-accounts).
 - **Files**, for your folders and disks. Press the space bar to look at a file without opening it.
+  With **Windows Sharing** from the App Store it opens a Windows PC's shared folders: **Go ▸ Connect to Server…**, then
+  `smb://` and the computer's name.
 - **Photos** and **Pictures**: your library and albums, and one picture or PDF at a time, with tools
   to crop, draw and sign.
 - **Camera**, for photos, and videos of up to ten minutes. Choose a webcam that needs no driver of its
@@ -268,17 +275,19 @@ These are on the disc, and in Launchpad:
 plays the video at a size a G4 can manage. (The browser's menu has it for any page.) In
 Terminal: `g4-watch ADDRESS`.
 
-**From the App Store:** AbiWord for word processing, Transmission for torrents, WeeChat for IRC, Git
+**From the App Store:** AbiWord for word processing, Gnumeric for spreadsheets, Transmission for torrents, WeeChat for IRC, Git
 and other tools for programmers, and games.
 
 ## Mail and calendar accounts
 
 In Mail, choose **Add Account** from the File menu. In Calendar and Contacts, choose **Accounts** from
-the program's own menu. Mail knows iCloud, Gmail, Yahoo, Fastmail, Xtra and One NZ, and takes any other
-provider that has IMAP and SMTP. Calendar and Contacts know iCloud and Fastmail, and take any CalDAV or
+the program's own menu. Mail knows iCloud, Gmail, Yahoo, Fastmail, Xtra, One NZ and Fasthosts, and takes
+any other provider that has IMAP and SMTP. Calendar and Contacts know iCloud and Fastmail, and take any CalDAV or
 CardDAV server. (We've tried those two with a server of our own, not yet with a real iCloud or Fastmail
 account.)
 
+- For a **mail server of your own**, type its names and ports. Mail finds out by itself whether a port wants TLS or
+  STARTTLS; without either it doesn't sign in.
 - Many providers want an **app password**: a long one, made for one program. Mail says when, and shows
   how to get it.
 - **Gmail** works in Mail with an app password.

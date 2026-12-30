@@ -1,0 +1,110 @@
+drm/nouveau: a new buffer never lies under the tile region of one that is gone
+
+A tile region tells the chip that a stretch of its memory is laid out in small blocks. When the
+buffer goes, the region has to go too, or the next one put there is drawn in as if it were tiled.
+nv10_bo_set_tiling() clears the regions that nobody holds each time a buffer gets its place, but it
+passes over a region that is still held, or whose fence isn't done yet, and nobody comes back to it
+until yet another buffer gets a place.
+
+A region can still be held then: TTM gives away the memory of a deleted buffer as soon as the chip has
+done with it (ttm_bo_evict_cb() does so when memory is short), and nouveau_bo_del_ttm(), which lets
+go of the region, comes later.
+
+What the 3D engine draws into the new buffer then doesn't arrive where the old region lies. Copies do,
+so a window looks right until something is drawn in it with 3D. On a PowerBook6,2 (GeForce FX Go5200)
+a film through Xv ended in the middle of a row, or wasn't there at all. Seen with kernels r18 and r20; on
+this chip it can only happen since its regions work (0119, r17).
+
+So before a buffer is used, every region that lies over its memory is cleared, whoever holds it: the
+memory is the new buffer's, and nouveau_bo_move() has waited for all that the chip had to do there.
+The holder keeps the number of the region and gives it back as before. The regions are changed by one
+at a time now. A fence that's left with a region already cleared is let go of too.
+
+Seen on the PowerBook6,2 (kernel r20) before this change, with 3D windows opened and closed beside it:
+of new windows with a picture through Xv, 12 of 44 were painted in part; without the 3D windows none of
+29. The chip was read at 6 such pictures: each time a region began at 0x10000, and each time painting ended
+at byte 0x10000 of the window's buffer. At 4 of them it was also looked up where X drew: at address 0. In
+other windows the hole was 0x180000 bytes long, the size of the regions of the 3D windows. With whole
+pictures (3 read) X drew at address 0 too, and no region lay there. Which of the two ways left the region
+behind wasn't traced: that's from reading the source, and both are closed.
+
+--- a/drivers/gpu/drm/nouveau/nouveau_bo.c
++++ b/drivers/gpu/drm/nouveau/nouveau_bo.c
+@@ -70,6 +70,8 @@
+ 		nvkm_fb_tile_init(fb, i, addr, size, pitch, flags, tile);
+ 
+ 	nvkm_fb_tile_prog(fb, i, tile);
++	reg->addr = addr;
++	reg->size = pitch ? size : 0;
+ }
+ 
+ static struct nouveau_drm_tile *
+@@ -113,6 +115,23 @@
+ 	struct nouveau_drm_tile *tile, *found = NULL;
+ 	int i;
+ 
++	mutex_lock(&drm->tile.prog);
++
++	/* A region that still lies over this memory belonged to the buffer that
++	 * was here before. That one may not have let go of it yet (TTM gives the
++	 * memory away first, nouveau_bo_del_ttm() comes later), but the memory is
++	 * the new buffer's now, and nouveau_bo_move() has waited for everything
++	 * the chip had to do there. Who holds the region doesn't change here. */
++	for (i = 0; i < fb->tile.regions; i++) {
++		tile = &drm->tile.reg[i];
++		if (tile->size && tile->addr < addr + size &&
++		    addr < tile->addr + tile->size) {
++			nvkm_fb_tile_fini(fb, i, &fb->tile.region[i]);
++			nvkm_fb_tile_prog(fb, i, &fb->tile.region[i]);
++			tile->size = 0;
++		}
++	}
++
+ 	for (i = 0; i < fb->tile.regions; i++) {
+ 		tile = nv10_bo_get_tile_region(dev, i);
+ 
+@@ -120,7 +139,7 @@
+ 			found = tile;
+ 			continue;
+ 
+-		} else if (tile && fb->tile.region[i].pitch) {
++		} else if (tile && (fb->tile.region[i].pitch || tile->fence)) {
+ 			/* Kill an unused tile region. */
+ 			nv10_bo_update_tile_region(dev, tile, 0, 0, 0, 0);
+ 		}
+@@ -130,6 +149,7 @@
+ 
+ 	if (found)
+ 		nv10_bo_update_tile_region(dev, found, addr, size, pitch, zeta);
++	mutex_unlock(&drm->tile.prog);
+ 	return found;
+ }
+ 
+--- a/drivers/gpu/drm/nouveau/nouveau_drm.c
++++ b/drivers/gpu/drm/nouveau/nouveau_drm.c
+@@ -702,6 +702,7 @@
+ 	INIT_LIST_HEAD(&drm->clients);
+ 	mutex_init(&drm->clients_lock);
+ 	spin_lock_init(&drm->tile.lock);
++	mutex_init(&drm->tile.prog);
+ 
+ 	/* workaround an odd issue on nvc1 by disabling the device's
+ 	 * nosnoop capability.  hopefully won't cause issues until a
+--- a/drivers/gpu/drm/nouveau/nouveau_drv.h
++++ b/drivers/gpu/drm/nouveau/nouveau_drv.h
+@@ -76,6 +76,7 @@
+ struct nouveau_drm_tile {
+ 	struct nouveau_fence *fence;
+ 	bool used;
++	u32 addr, size;		/* what the chip has for this region (size 0: nothing) */
+ };
+ 
+ enum nouveau_drm_object_route {
+@@ -292,6 +293,7 @@
+ 	struct {
+ 		struct nouveau_drm_tile reg[15];
+ 		spinlock_t lock;
++		struct mutex prog;	/* one at a time changes the regions */
+ 	} tile;
+ 
+ 	/* modesetting */

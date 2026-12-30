@@ -2,7 +2,7 @@
 // Mail, with something done at once after a search's last letter: before the search field has told of it, which is 150 ms later. Real key and mouse
 // events go to the window one after another, with nothing in between, so it doesn't depend on how busy the computer is. What was done to which message
 // is read from Mail's own store. The whole program runs (its main() is mail_main here), with a server that can't be reached. One case for each run.
-// By mail-search-at-once.sh.
+// And the keys that move through the list of messages, on the same letters. By mail-search-at-once.sh.
 #include "window.c"
 
 int mail_main(int argc, char **argv);
@@ -246,6 +246,40 @@ static void choose_in_menu(const char *label)
 	check(FALSE, "it's not in the menu", label);
 }
 
+/* The list has the keyboard, in a window that has it (which this screen, without a window manager, gives to none). */
+static void to_the_list(void)
+{
+	gtk_widget_grab_focus(list_view);
+	GdkEvent *e = gdk_event_new(GDK_FOCUS_CHANGE);
+	e->focus_change.window = g_object_ref(gtk_widget_get_window(GTK_WIDGET(main_window)));
+	e->focus_change.in = TRUE;
+	gdk_event_set_device(e, gdk_seat_get_keyboard(gdk_display_get_default_seat(gdk_display_get_default())));
+	gtk_main_do_event(e);
+	gdk_event_free(e);
+	check(gtk_widget_has_focus(list_view), "the list is to have the keyboard, it hasn't", "");
+}
+
+/* K goes to message ID: it's chosen, and shown. */
+static void goes_to(guint k, gint64 id)
+{
+	key(k, 0);
+	wait_ms(300);
+	g_autofree char *what = g_strdup_printf("%s is to choose and show message %d, not", gdk_keyval_name(k), (int)id),
+			*is = g_strdup_printf("%d (shown: %d)", (int)selected_id(), (int)viewer_msg(viewer));
+	check(selected_id() == id && viewer_msg(viewer) == id, what, is);
+}
+
+/* A new letter comes: the list is made anew. */
+static void a_new_one(int id)
+{
+	a_message(ui_db, id, 1, 0, id, "wiremu", "Foxtrot");
+	sql(ui_db, "UPDATE msgs SET date = 1797800100 WHERE subject = 'Foxtrot'");
+	gint64 was = selected_id();
+	list_rebuild(TRUE);
+	wait_ms(300);
+	check(row_of(id) == 0 && selected_id() == was, "the new letter is to be first and the choice as it was, it isn't", "");
+}
+
 static void go(void)
 {
 #define CASE(name) if (!strcmp(which, name))
@@ -454,6 +488,50 @@ static void go(void)
 		menu_bar("delete", NULL);
 		wait_ms(900);
 		inbox_has(0, "Alpha; Charlie; Delta wharfs; Echo wharf; Echo; ");
+	}
+	/* The keys that move through the list. */
+	CASE("Arrows after a click") {
+		to_the_list();
+		press(BRAVO, 1, FALSE);
+		goes_to(GDK_KEY_Down, CHARLIE);
+		goes_to(GDK_KEY_Up, BRAVO);
+	}
+	CASE("Arrows as Mail opens") {
+		to_the_list();
+		goes_to(GDK_KEY_Down, ALPHA);
+		goes_to(GDK_KEY_Down, BRAVO);
+		goes_to(GDK_KEY_Up, ALPHA);
+	}
+	CASE("Arrows once new mail came") {
+		to_the_list();
+		press(BRAVO, 1, FALSE);
+		a_new_one(20);
+		goes_to(GDK_KEY_Down, CHARLIE);
+		goes_to(GDK_KEY_Up, BRAVO);
+		goes_to(GDK_KEY_Up, ALPHA);
+	}
+	CASE("Home and End once new mail came") {
+		to_the_list();
+		press(BRAVO, 1, FALSE);
+		a_new_one(20);
+		goes_to(GDK_KEY_End, order && order->len ? g_array_index(order, Entry, order->len - 1).id : -1);
+		goes_to(GDK_KEY_Home, 20);
+	}
+	CASE("Arrows after Delete") {
+		to_the_list();
+		press(BRAVO, 1, FALSE);
+		wait_ms(300);
+		key(GDK_KEY_BackSpace, 0);
+		wait_ms(900);
+		inbox_has(0, "Alpha; Charlie; Delta wharfs; Echo wharf; Echo; ");
+		check(selected_id() == CHARLIE, "the next one is to be chosen, it isn't", "");
+		goes_to(GDK_KEY_Down, DELTA);
+		goes_to(GDK_KEY_Up, CHARLIE);
+		goes_to(GDK_KEY_Up, ALPHA);
+	}
+	CASE("End as Mail opens") {
+		to_the_list();
+		goes_to(GDK_KEY_End, order && order->len ? g_array_index(order, Entry, order->len - 1).id : -1);
 	}
 }
 

@@ -1,0 +1,41 @@
+nouveau: an iMac G4 keeps its light
+
+The screen's first script (LVDS_INIT) in the graphics ROM of an iMac G4 (PowerMac6,3) writes 80000001 to 0x0010f0: the
+light behind the panel is on, but at no strength. Nothing sets it again, so the picture is there and nobody can see it.
+
+On these iMacs the register is read before the script and written back after it, if it held a strength.
+
+Measured on a PowerMac6,3: 85340535 before the script, 80000001 after it; with the first value written back by hand
+the screen is lit. The PowerMac6,1 has the same chip and hasn't been looked at.
+
+--- a/drivers/gpu/drm/nouveau/nouveau_bios.c	2026-12-30 22:18:05.836035521 +1300
++++ b/drivers/gpu/drm/nouveau/nouveau_bios.c	2026-12-30 22:18:05.848166561 +1300
+@@ -109,14 +109,28 @@
+ 	uint8_t sub = bios->data[bios->fp.xlated_entry + script] + (bios->fp.link_c_increment && dcbent->or & DCB_OUTPUT_C ? 1 : 0);
+ 	uint16_t scriptofs = ROM16(bios->data[bios->init_script_tbls_ptr + sub * 2]);
+ #ifdef __powerpc__
++	struct nvif_object *device = &drm->client.device.object;
+ 	struct pci_dev *pdev = to_pci_dev(dev->dev);
++	uint32_t light = 0;
+ #endif
+ 
+ 	if (!bios->fp.xlated_entry || !sub || !scriptofs)
+ 		return -EINVAL;
+ 
++#ifdef __powerpc__
++	/* An iMac G4's light: the script leaves it on, but at no strength */
++	if (script == LVDS_INIT && (of_machine_is_compatible("PowerMac6,1") ||
++				    of_machine_is_compatible("PowerMac6,3")))
++		light = nvif_rd32(device, 0x0010f0);
++#endif
++
+ 	run_digital_op_script(dev, scriptofs, dcbent, head, bios->fp.dual_link);
+ 
++#ifdef __powerpc__
++	if (light & 0x7fff0000)
++		nvif_wr32(device, 0x0010f0, light);
++#endif
++
+ 	if (script == LVDS_PANEL_OFF) {
+ 		/* off-on delay in ms */
+ 		mdelay(ROM16(bios->data[bios->fp.xlated_entry + 7]));

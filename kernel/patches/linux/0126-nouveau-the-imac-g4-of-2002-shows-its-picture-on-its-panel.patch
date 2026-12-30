@@ -1,0 +1,71 @@
+nouveau: the iMac G4 of 2002 shows its picture on its own panel
+
+With 0123 nouveau no longer sets this Mac's chip up again (PowerMac4,2, NV11), but its panel stayed dark, for two reasons:
+
+- Open Firmware keeps the panel's EDID in the graphics chip's own node of the device tree. nouveau looks only in the
+  nodes below it, one for each output, and this Mac has none, so the panel was "disconnected". The digital output takes
+  the EDID from the chip's node now.
+- The panel's transmitter listens to the second head, and its clock comes from the second PLL (TMDS register 4 is 0x88,
+  SEL_CLK 0x50000): Open Firmware has left them like that. nouveau binds a transmitter to a head only as it runs the
+  ROM's scripts for an output, and this ROM has none. It sent the picture through the first head, and the transmitter
+  went on listening to the second, which was off. The panel belongs to the second head now, and the clock's binding is
+  put back as it was.
+
+Tried on that iMac with the first half only, the output switched on by hand: the first head sent 1024x768, the panel
+stayed dark. With both halves the panel shows its picture from the start, the screen goes off and on again, and the
+kernel's log has no complaint from the chip.
+
+--- a/drivers/gpu/drm/nouveau/nouveau_connector.c
++++ b/drivers/gpu/drm/nouveau/nouveau_connector.c
+@@ -496,6 +496,19 @@
+ 			return nv_encoder;
+ 		}
+ 	}
++
++	/* The iMac G4 of 2002 has its panel's EDID at the chip's own node */
++	if (nv_encoder->dcb->type == DCB_OUTPUT_TMDS &&
++	    of_machine_is_compatible("PowerMac4,2")) {
++		int len = 0;
++		const void *edid = of_get_property(dn, "EDID", &len);
++
++		if (edid && len >= EDID_LENGTH) {
++			nv_connector->edid =
++				kmemdup(edid, EDID_LENGTH, GFP_KERNEL);
++			return nv_encoder;
++		}
++	}
+ #endif
+ 	return NULL;
+ }
+--- a/drivers/gpu/drm/nouveau/dispnv04/dfp.c
++++ b/drivers/gpu/drm/nouveau/dispnv04/dfp.c
+@@ -207,8 +207,15 @@
+ 	struct nv04_mode_state *state = &nv04_display(dev)->mode_reg;
+ 	uint32_t bits1618 = nv_encoder->dcb->or & DCB_OUTPUT_A ? 0x10000 : 0x40000;
+ 
+-	if (nv_encoder->dcb->location != DCB_LOC_ON_CHIP)
++	if (nv_encoder->dcb->location != DCB_LOC_ON_CHIP) {
++#ifdef __powerpc__
++		/* The iMac G4 of 2002: the panel's clock as Open Firmware had it */
++		if (head && of_machine_is_compatible("PowerMac4,2"))
++			state->sel_clk |= nv04_display(dev)->saved_reg.sel_clk &
++					  (0x5 << 16);
++#endif
+ 		return;
++	}
+ 
+ 	/* SEL_CLK is only used on the primary ramdac
+ 	 * It toggles spread spectrum PLL output and sets the bindings of PLLs
+--- a/drivers/gpu/drm/nouveau/nouveau_bios.c
++++ b/drivers/gpu/drm/nouveau/nouveau_bios.c
+@@ -1833,6 +1833,10 @@
+ 	if (nouveau_drm(dev)->client.device.info.chipset == 0x11 &&
+ 	    of_machine_is_compatible("PowerMac4,2")) {
+ 		fabricate_dcb_apple_nv17(dev, dcb, DCB_OUTPUT_B);
++		/* No script in the ROM binds the panel's transmitter to a head:
++		 * it stays with the second one, as Open Firmware left it.
++		 */
++		dcb->entry[0].heads = 1 << 1;
+ 		return;
+ 	}
+ 

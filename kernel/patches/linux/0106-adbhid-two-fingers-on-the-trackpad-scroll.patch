@@ -1,0 +1,490 @@
+adbhid: two fingers on the trackpad scroll
+
+Some trackpads of the G4 laptops from before 2005 can tell two fingers from one, going by Apple's driver for them, and say so in
+every packet: a bit that was the third button's on Apple's mice. This driver took no notice. Which ones can, register 1 says. It was
+read on a PowerBook6,2 and a PowerBook5,5: both can. On any other Mac the driver goes by register 1.
+
+With the new parameter two_finger_scroll on, what two fingers do turns a wheel instead of moving the pointer:
+
+- The wheel is an input device of its own ("ADB trackpad scrolling"), there only while the parameter is on. It turns
+  in parts of a step (REL_WHEEL_HI_RES), so that a page glides, and across as well (REL_HWHEEL_HI_RES).
+- What is nearly straight up and down stays so. Movement too small for a part of a step is kept for the next.
+- Two fingers that come down together scroll at once: one packet that says two is enough, within 0.2 s of the first finger. With a light
+  touch the pad says it once or twice, and then only one finger until both are lifted. One finger alone never made it say two.
+- If the second comes later, it takes six such packets (0.06 s); each that says one finger takes one off, and those at the pad's edge
+  don't count: a thumb may only have brushed it. The pointer waits meanwhile. How far it went before the pad first said two stays.
+- Once it scrolls, it does until the last finger is lifted. With fingers that move slowly the pad says "one finger" again and again,
+  for up to two seconds.
+- As a finger lands or lifts, the middle of what the pad feels jumps: the position leaps by up to 70 in a packet, and less and less in
+  the next few. While two fingers are or were on the pad, such a leap turns no wheel and doesn't move the pointer, and whether
+  they go up and down or across is seen anew after it.
+- While the button is held, or a tap drags, everything is as it was.
+
+A packet had five bytes on the PowerBook5,5, not four as Apple's driver describes: the fifth has three more bits of each movement,
+and the bit for a palm is always 0 in it. Four bytes work too, and there a palm among the fingers does nothing.
+
+It's off by default, and then the driver asks and tells exactly what it did before. It can be turned on and off at any time,
+as root: /sys/module/adbhid/parameters/two_finger_scroll. It stays as it is over a sleep, not over a restart.
+two_finger_pads beside it says how many trackpads of the Mac can do it, for everybody to read: those with "tpad" and four buttons in
+register 1. Any other stays as it is with it on, too.
+two_finger_step is how far fingers go for a step of a wheel.
+
+Nothing is written to the trackpad for any of this. Tapping goes on inside it, as pbbuttonsd sets it.
+
+Which bit means what was found in Apple's published driver for these trackpads (AppleADBMouse, in Darwin), and then in what a real
+one sent. None of that driver's code is here.
+
+Tested: scripts/tests/adb-trackpad: the driver itself on a pretend ADB, 91 checks (one finger, two, the change between them, a finger
+that brushes the pad, a light touch, leaps, lifting, the button, tapping, a palm, packets of four and five bytes and of other lengths,
+trackpads that can't, sleep, keys). With the parameter off it does what the driver before did, call for call, on 60 pretend Macs with
+3000 made-up packets each. 42 mistakes made on purpose are all noticed. The packets that a PowerBook5,5's trackpad sent, 7924 of them,
+went through it as well: with it off every one does what it did before; with it on, so do all 80 touches of one finger, among them 85
+seconds of ordinary use, and no wheel turns in them. All 35 touches in which the pad said two fingers scroll, one of them the side of a
+hand, by a step, and the pointer doesn't move in any of them once the pad has said so.
+It compiles for a G4 without a warning.
+On a real Mac, a PowerBook5,5, two fingers scrolled with this driver as it was before the 0.2 s and the six packets were chosen (it took
+three in a row then, or ten). In 14 of 135 touches there it went on moving the pointer, or did so first, although the pad had said two.
+With the rules above all 14 scroll, going by what the pad said in them. In one more it said two only at the very end.
+Not tested: these rules on a real Mac. If the pad never says two in a touch, the pointer moves, as with one finger.
+
+--- a/drivers/macintosh/adbhid.c
++++ b/drivers/macintosh/adbhid.c
+@@ -35,8 +35,13 @@
+  * Move to syfs
+  */
+ 
++#include <linux/bitops.h>
++#include <linux/jiffies.h>
++#include <linux/minmax.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/slab.h>
++#include <linux/spinlock.h>
+ #include <linux/init.h>
+ #include <linux/notifier.h>
+ #include <linux/input.h>
+@@ -207,8 +212,66 @@ static const u16 adb_to_linux_keycodes[128] = {
+ 	/* 0x7f */ KEY_POWER,		/* 116 */
+ };
+ 
++/*
++ * Two fingers on the trackpad scroll.
++ *
++ * Some trackpads say in register 1 that they have four buttons (its last byte). They have
++ * one: the other bits tell what lies on the pad, 0 being yes. A packet is four bytes long, or
++ * five (data[0] is the ADB command); those read on a PowerBook5,5 all had five:
++ *
++ *	data[1], data[2]	button and tap, and seven bits of y and of x
++ *	data[3] bit 7		at the edge
++ *	data[3] bit 3		a palm, in four bytes; in five it is always 0, and says nothing
++ *	data[4] bit 7		two fingers
++ *	data[4] bit 3		a finger at all
++ *	data[3] to data[5]	bits 6 to 4 are three more bits of y each, bits 2 to 0 of x
++ *
++ * With two_finger_scroll on, what two fingers do turns a wheel instead of moving the
++ * pointer. The wheel is an input device of its own, which is there only then. With it
++ * off, nothing here has a part in what the pointer's device sends. Nothing is written
++ * to the trackpad for any of this.
++ */
++static bool two_finger_scroll;
++static int two_finger_pads;
++static int two_finger_step = 60;
++
++#define WHEEL_DETENT	120	/* REL_WHEEL_HI_RES has this many for a step of a wheel */
++#define WHEEL_TOGETHER	200	/* ms. If the pad says two so soon, they came down together, and scroll */
++#define WHEEL_SURE	6	/* any later, and it must say so this often: a thumb may only have brushed it */
++#define WHEEL_SETTLE	6	/* packets in which the position may leap, once a finger came or went */
++#define WHEEL_LEAP	8	/* a leap: so much more than in the packet before, or another way */
++#define WHEEL_DECIDE	8	/* movement after which it's up and down, or across */
++#define WHEEL_AGAIN	48	/* and after which that is looked at again */
++
++enum { WHEEL_UNDECIDED, WHEEL_VERTICAL, WHEEL_HORIZONTAL, WHEEL_BOTH };
++
++struct trackpad_wheel {
++	struct input_dev *input;
++	char phys[40];
++	bool scrolling;			/* until the last finger is lifted */
++	bool two;			/* what the packet before said */
++	bool touched;			/* something lies on the pad, since: */
++	unsigned long since;		/* (jiffies) */
++	int seen;			/* how often it said two, late. Each packet that says one takes one off */
++	int settle;			/* packets left in which the position may leap */
++	int leap;			/* how large the leap's packet before was, or 0 */
++	int last_x, last_y;		/* and the movement in it */
++	int direction;
++	int wait_x, wait_y;		/* movement until there's a direction */
++	int way_x, way_y;		/* how far it went since then, back and forth alike */
++	int rest_x, rest_y;		/* movement too small for a wheel so far */
++	int detent_x, detent_y;		/* parts of a step of an ordinary wheel */
++};
++
++/* Which devices there are, and which have a wheel. The spinlock is for hid->wheel alone,
++ * which the packets look at in the interrupt. */
++static DEFINE_MUTEX(adbhid_mutex);
++static DEFINE_SPINLOCK(wheel_lock);
++
+ struct adbhid {
+ 	struct input_dev *input;
++	bool two_fingers;		/* a trackpad that says so */
++	struct trackpad_wheel *wheel;
+ 	int id;
+ 	int default_id;
+ 	int original_handler_id;
+@@ -402,6 +465,196 @@ static void
+ }
+ 
+ static void
++trackpad_wheel_turn(struct trackpad_wheel *w, int code, int code_hi_res, int movement,
++		    int *rest, int *detent)
++{
++	int step = clamp(READ_ONCE(two_finger_step), 10, 1000), turn;
++
++	*rest += movement * WHEEL_DETENT;
++	turn = *rest / step;
++	if (!turn)
++		return;
++	*rest -= turn * step;
++	input_report_rel(w->input, code_hi_res, turn);
++	*detent += turn;
++	if (abs(*detent) >= WHEEL_DETENT) {
++		input_report_rel(w->input, code, *detent / WHEEL_DETENT);
++		*detent %= WHEEL_DETENT;
++	}
++}
++
++/* Whether it's up and down, or across, isn't known yet. */
++static void
++trackpad_wheel_way(struct trackpad_wheel *w)
++{
++	w->direction = WHEEL_UNDECIDED;
++	w->wait_x = w->wait_y = w->way_x = w->way_y = 0;
++}
++
++static void
++trackpad_wheel_begin(struct trackpad_wheel *w, bool scrolling)
++{
++	trackpad_wheel_way(w);
++	w->scrolling = scrolling;
++	w->rest_x = w->rest_y = w->detent_x = w->detent_y = 0;
++	w->seen = 0;
++}
++
++/* Nothing is known of what lies on the pad: a new touch, or the end of one. */
++static void
++trackpad_wheel_forget(struct trackpad_wheel *w)
++{
++	trackpad_wheel_begin(w, false);
++	w->two = w->touched = false;
++	w->settle = w->leap = w->last_x = w->last_y = 0;
++}
++
++/*
++ * As a finger comes or goes, the middle of what the pad feels jumps to another place: the
++ * position leaps, by up to 70 in a packet, and less and less in those after it.
++ */
++static bool
++trackpad_leaps(struct trackpad_wheel *w, bool two, int x, int y)
++{
++	int size = max(abs(x), abs(y));
++
++	if (two != w->two)
++		w->settle = WHEEL_SETTLE;
++	w->two = two;
++
++	if (w->leap && (size < w->leap || (w->settle && size <= w->leap + 2))) {
++		w->leap = size;
++	} else if (w->settle && max(abs(x - w->last_x), abs(y - w->last_y)) > WHEEL_LEAP) {
++		w->leap = size;
++		w->settle = WHEEL_SETTLE;
++	} else {
++		w->leap = 0;
++	}
++	if (w->settle)
++		w->settle--;
++	w->last_x = x;
++	w->last_y = y;
++	return w->leap;
++}
++
++/* A packet of a trackpad that knows two fingers. True: its movement isn't the pointer's. */
++static bool
++trackpad_wheel_packet(struct trackpad_wheel *w, const unsigned char *data, int nb)
++{
++	int x, y, i, bits = 7;
++	bool two, leaps, was;
++
++	/* Only four bytes, or five, say how many fingers there are. */
++	if (nb != 5 && nb != 6) {
++		trackpad_wheel_forget(w);
++		return false;
++	}
++
++	/*
++	 * The button held, or a tap that drags: everything as ever. Fingers that are still
++	 * there after it count as late ones.
++	 */
++	if (!(data[1] & data[2] & 0x80)) {
++		trackpad_wheel_forget(w);
++		w->touched = !(data[4] & 0x08);
++		w->since = jiffies - msecs_to_jiffies(WHEEL_TOGETHER) - 1;
++		return false;
++	}
++
++	/* No finger is left. What the last ones did as they went isn't the pointer's either. */
++	if (data[4] & 0x08) {
++		was = w->scrolling;
++		trackpad_wheel_forget(w);
++		return was;
++	}
++
++	y = data[1] & 0x7f;
++	x = data[2] & 0x7f;
++	for (i = 3; i < nb; i++, bits += 3) {
++		y |= (data[i] >> 4 & 0x07) << bits;
++		x |= (data[i] & 0x07) << bits;
++	}
++	y = sign_extend32(y, bits - 1);
++	x = sign_extend32(x, bits - 1);
++
++	two = !(data[4] & 0x80);
++	leaps = trackpad_leaps(w, two, x, y);
++
++	if (!w->scrolling) {
++		if (!w->touched) {
++			w->touched = true;
++			w->since = jiffies;
++		}
++		if (!two) {
++			if (w->seen)
++				w->seen--;
++			return leaps;
++		}
++		if (time_after(jiffies, w->since + msecs_to_jiffies(WHEEL_TOGETHER))) {
++			/* A thumb that lies at the edge while a finger points. */
++			if (!(data[3] & 0x80))
++				return leaps;
++			/* Until it's sure, the pointer waits. */
++			if (++w->seen < WHEEL_SURE)
++				return true;
++		}
++		trackpad_wheel_begin(w, true);
++		return true;
++	}
++
++	/*
++	 * It scrolls until no finger is left, whatever is said of two: with fingers that move
++	 * slowly the pad loses one of them for up to two seconds.
++	 */
++	if (leaps) {
++		/* The drift before it, as the finger landed, says nothing of where both go. */
++		trackpad_wheel_way(w);
++		return true;
++	}
++
++	/* A palm among them. */
++	if (nb == 5 && !(data[3] & 0x08))
++		return true;
++
++	/* A page read up and down doesn't slip sideways. */
++	w->way_x += abs(x);
++	w->way_y += abs(y);
++	if (w->way_x + w->way_y >= (w->direction ? WHEEL_AGAIN : WHEEL_DECIDE)) {
++		w->direction = w->way_y >= 2 * w->way_x ? WHEEL_VERTICAL :
++			       w->way_x >= 2 * w->way_y ? WHEEL_HORIZONTAL : WHEEL_BOTH;
++		w->way_x = w->way_y = 0;
++	}
++	x += w->wait_x;
++	y += w->wait_y;
++	if (!w->direction) {
++		w->wait_x = x;
++		w->wait_y = y;
++		return true;
++	}
++	w->wait_x = w->wait_y = 0;
++
++	/* Fingers that go down turn the wheel down, which is less than 0. */
++	if (w->direction != WHEEL_HORIZONTAL)
++		trackpad_wheel_turn(w, REL_WHEEL, REL_WHEEL_HI_RES, -y, &w->rest_y, &w->detent_y);
++	if (w->direction != WHEEL_VERTICAL)
++		trackpad_wheel_turn(w, REL_HWHEEL, REL_HWHEEL_HI_RES, x, &w->rest_x, &w->detent_x);
++	input_sync(w->input);
++	return true;
++}
++
++static bool
++trackpad_scrolls(struct adbhid *hid, const unsigned char *data, int nb)
++{
++	unsigned long flags;
++	bool taken;
++
++	spin_lock_irqsave(&wheel_lock, flags);
++	taken = hid->wheel && trackpad_wheel_packet(hid->wheel, data, nb);
++	spin_unlock_irqrestore(&wheel_lock, flags);
++	return taken;
++}
++
++static void
+ adbhid_mouse_input(unsigned char *data, int nb, int autopoll)
+ {
+ 	int id = (data[0] >> 4) & 0x0f;
+@@ -458,6 +711,11 @@ adbhid_mouse_input(unsigned char *data, int nb, int au
+ 	switch (adbhid[id]->mouse_kind)
+ 	{
+ 	    case ADBMOUSE_TRACKPAD:
++		if (adbhid[id]->two_fingers && trackpad_scrolls(adbhid[id], data, nb)) {
++			/* The pointer stays where it is. Its buttons are told as ever. */
++			data[1] &= 0x80;
++			data[2] &= 0x80;
++		}
+ 		data[1] = (data[1] & 0x7f) | ((data[1] & data[2]) & 0x80);
+ 		data[2] = data[2] | 0x80;
+ 		break;
+@@ -910,9 +1168,106 @@ adbhid_input_register(int id, int default_id, int orig
+ 	adbhid[id] = NULL;
+ 	return err;
+ }
++
++/* The wheel comes, and goes, with two_finger_scroll. (adbhid_mutex is held.) */
++static int adbhid_wheel_register(struct adbhid *hid)
++{
++	struct trackpad_wheel *w = kzalloc_obj(struct trackpad_wheel);
++	struct input_dev *dev = input_allocate_device();
++	int err = -ENOMEM;
+ 
++	if (!w || !dev)
++		goto fail;
++
++	snprintf(w->phys, sizeof(w->phys), "%s1", hid->phys);
++	w->input = dev;
++	dev->name = "ADB trackpad scrolling";
++	dev->phys = w->phys;
++	dev->id = hid->input->id;
++
++	/* A pointer's movement and buttons are never sent: without them it isn't taken for a mouse. */
++	dev->evbit[0] = BIT_MASK(EV_KEY) | BIT_MASK(EV_REL);
++	dev->keybit[BIT_WORD(BTN_MOUSE)] = BIT_MASK(BTN_LEFT) |
++		BIT_MASK(BTN_MIDDLE) | BIT_MASK(BTN_RIGHT);
++	dev->relbit[0] = BIT_MASK(REL_X) | BIT_MASK(REL_Y) |
++		BIT_MASK(REL_WHEEL) | BIT_MASK(REL_WHEEL_HI_RES) |
++		BIT_MASK(REL_HWHEEL) | BIT_MASK(REL_HWHEEL_HI_RES);
++
++	err = input_register_device(dev);
++	if (err)
++		goto fail;
++
++	spin_lock_irq(&wheel_lock);
++	hid->wheel = w;
++	spin_unlock_irq(&wheel_lock);
++	return 0;
++
++ fail:	input_free_device(dev);
++	kfree(w);
++	return err;
++}
++
++static void adbhid_wheel_unregister(struct adbhid *hid)
++{
++	struct trackpad_wheel *w = hid->wheel;
++
++	if (!w)
++		return;
++	spin_lock_irq(&wheel_lock);
++	hid->wheel = NULL;
++	spin_unlock_irq(&wheel_lock);
++	input_unregister_device(w->input);
++	kfree(w);
++}
++
++static int adbhid_wheels(void)
++{
++	int i, err = 0;
++
++	for (i = 1; i < 16; i++) {
++		struct adbhid *hid = adbhid[i];
++
++		if (!hid)
++			continue;
++		if (!hid->two_fingers || !two_finger_scroll)
++			adbhid_wheel_unregister(hid);
++		else if (!hid->wheel && !err)
++			err = adbhid_wheel_register(hid);
++	}
++	return err;
++}
++
++static int two_finger_scroll_set(const char *val, const struct kernel_param *kp)
++{
++	int err;
++
++	mutex_lock(&adbhid_mutex);
++	err = param_set_bool(val, kp);
++	if (!err)
++		err = adbhid_wheels();
++	if (err) {
++		two_finger_scroll = false;
++		adbhid_wheels();
++	}
++	mutex_unlock(&adbhid_mutex);
++	return err;
++}
++
++static const struct kernel_param_ops two_finger_scroll_ops = {
++	.flags = KERNEL_PARAM_OPS_FL_NOARG,
++	.set = two_finger_scroll_set,
++	.get = param_get_bool,
++};
++module_param_cb(two_finger_scroll, &two_finger_scroll_ops, &two_finger_scroll, 0644);
++MODULE_PARM_DESC(two_finger_scroll, "Two fingers on the trackpad scroll, where it can tell them from one (default: off)");
++module_param(two_finger_pads, int, 0444);
++MODULE_PARM_DESC(two_finger_pads, "How many trackpads of this Mac can tell two fingers from one (only to be read)");
++module_param(two_finger_step, int, 0644);
++MODULE_PARM_DESC(two_finger_step, "How far two fingers go for a step of a wheel, in the trackpad's own 400 to the inch (default: 60)");
++
+ static void adbhid_input_unregister(int id)
+ {
++	adbhid_wheel_unregister(adbhid[id]);
+ 	input_unregister_device(adbhid[id]->input);
+ 	kfree(adbhid[id]->keycode);
+ 	kfree(adbhid[id]);
+@@ -952,6 +1307,9 @@ adbhid_probe(void)
+ 	struct adb_request req;
+ 	int i, default_id, org_handler_id, cur_handler_id;
+ 	u16 reg = 0;
++
++	mutex_lock(&adbhid_mutex);
++	two_finger_pads = 0;
+ 
+ 	adb_register(ADB_MOUSE, 0, &mouse_ids, adbhid_mouse_input);
+ 	adb_register(ADB_KEYBOARD, 0, &keyboard_ids, adbhid_keyboard_input);
+@@ -994,6 +1352,7 @@ adbhid_probe(void)
+ 	for (i = 0; i < mouse_ids.nids; i++) {
+ 		int id = mouse_ids.id[i];
+ 		int mouse_kind;
++		bool two_fingers = false;
+ 		char *desc = "standard";
+ 
+ 		adb_get_infos(id, &default_id, &org_handler_id);
+@@ -1053,6 +1412,7 @@ adbhid_probe(void)
+ 			    (req.reply[3] == 0x61) && (req.reply[4] == 0x64)) {
+ 				mouse_kind = ADBMOUSE_TRACKPAD;
+ 				desc = "trackpad";
++				two_fingers = req.reply_len == 9 && req.reply[8] == 4;
+ 				init_trackpad(id);
+ 			}
+ 			else if ((req.reply_len >= 4) &&
+@@ -1077,8 +1437,15 @@ adbhid_probe(void)
+ 		       desc, id, cur_handler_id);
+ 		reg |= adbhid_input_reregister(id, default_id, org_handler_id,
+ 					       cur_handler_id, mouse_kind);
++		if (adbhid[id]) {
++			adbhid[id]->two_fingers = two_fingers;
++			two_finger_pads += two_fingers;
++		}
+ 	}
+ 	adbhid_input_devcleanup(reg);
++	if (adbhid_wheels())
++		pr_warn("ADB HID: no wheel for the trackpad's two fingers\n");
++	mutex_unlock(&adbhid_mutex);
+ }
+ 
+ static void 

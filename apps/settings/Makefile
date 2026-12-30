@@ -37,7 +37,7 @@ endif
 
 SHARED = apply.c kv.c appearance.c access.c
 APP_SRC = main.c ui.c util.c passwd.c pane-general.c pane-access.c pane-desktop.c pane-displays.c graphics-chip.c pane-sound.c pane-input.c \
-	pane-energy.c pane-lock.c pane-users.c pane-wifi.c pane-bluetooth.c pane-datetime.c pane-update.c printers-module.c
+	pane-energy.c pane-lock.c pane-users.c pane-wifi.c pane-network.c pane-bluetooth.c pane-datetime.c pane-update.c printers-module.c
 APP_OBJ = $(APP_SRC:.c=.o)
 SHARED_OBJ = $(SHARED:.c=.o)
 
@@ -46,7 +46,7 @@ PRINTERS ?= $(shell $(PKG_CONFIG) --exists cups && echo g4-settings-printers.so)
 
 all: g4-settings g4-settingsd g4-zoom g4-settings-helper libg4-appearance.so $(PRINTERS)
 
-$(APP_OBJ) $(SHARED_OBJ) settingsd.o: %.o: %.c settings.h apply.h access.h kv.h g4temp.h volume.h appearance.h btagent.h Makefile
+$(APP_OBJ) $(SHARED_OBJ) settingsd.o: %.o: %.c settings.h apply.h access.h kv.h g4temp.h g4battery.h volume.h appearance.h btagent.h ipv4.h Makefile
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(DEFS) $(APP_CFLAGS) -c -o $@ $<
 
 g4-settings: $(APP_OBJ) $(SHARED_OBJ) $(KC_OBJ)
@@ -72,17 +72,18 @@ g4-settings-printers.so: pane-printers.c settings.h kv.h Makefile
 		$(shell $(PKG_CONFIG) --cflags --libs gtk+-3.0 gmodule-2.0 cups)
 
 # libc only: nothing more runs as root than must.
-g4-settings-helper: helper.c Makefile
+g4-settings-helper: helper.c ipv4.h Makefile
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS) -o $@ helper.c
 
 # A helper that acts inside TEST_ROOT, with stand-ins for the programs it runs: for
 # the tests, never for installing.
 TEST_ROOT ?= /tmp/g4-settings-test/root
-test-helper: helper.c Makefile
+test-helper: helper.c ipv4.h Makefile
 	$(CC) $(WARN) $(CFLAGS) -DROOT='"$(TEST_ROOT)"' -DFIRST_UID=500 -DG4_SETUP='"$(TEST_ROOT)/bin/g4-setup"' -DG4_RAGE128='"$(TEST_ROOT)/bin/g4-rage128"' \
 		-DUSERMOD='"$(TEST_ROOT)/bin/usermod"' -DRC_SERVICE='"$(TEST_ROOT)/bin/rc-service"' \
 		-DRC_UPDATE='"$(TEST_ROOT)/bin/rc-update"' -DLPADMIN='"$(TEST_ROOT)/bin/lpadmin"' \
 		-DCUPSENABLE='"$(TEST_ROOT)/bin/cupsenable"' -DCUPSDISABLE='"$(TEST_ROOT)/bin/cupsdisable"' \
+		-DDHCPCD='"$(TEST_ROOT)/bin/dhcpcd"' -DDHCPCD_PID='"$(TEST_ROOT)/run/dhcpcd-pid"' \
 		-o g4-settings-helper-test helper.c
 
 install: all

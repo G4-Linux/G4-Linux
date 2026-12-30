@@ -63,6 +63,7 @@ major-update/stop.sh           part   -    major-update-e2e.sh
 migrate-keeps.sh               quick  60   installer/g4-migrate
 modules-list.sh                quick  60   branding/system/g4-setup,installer/g4-install
 old-kernels.sh                 quick  60   branding/system/g4-setup
+name-lookups.py                quick  60   branding/system/resolv.conf.tail,branding/system/g4-setup
 owners-settings.sh             quick  60   branding/system/g4-setup,branding/system/known-defaults
 package-updates.sh             quick  60   overlay/g4linux
 release-index-test.py          hand   -    forge/release-index.py     # the packages of 2026.12.0 beside it
@@ -79,6 +80,7 @@ small-settings.sh              test   700  installer/g4-update,installer/g4-inde
 split-home-qemu.sh             hand   -    installer/g4-install       # a disc, an emulated Mac and three hours
 start-file-qemu.sh             hand   -    forge/start-file.sh        # a disc and an emulated Mac
 static-libraries.sh            quick  60   branding/system/g4-setup
+tmpfiles.sh                    quick  60   branding/system/g4linux.tmpfiles
 tls-settings-update.sh         test   300  branding/system/g4-setup,branding/system/gnutls.config
 update-e2e.sh                  hand   -    forge/release.sh           # the image and a release's packages; forge/release.sh runs it
 update-from-disc.sh            hand   -    forge/release.sh,installer/g4-update       # VERSION N: a release, a disc, and an hour
@@ -96,6 +98,11 @@ clib-start.sh                  look   -    forge
 disk-boot.sh                   look   -    forge/image.sh
 drive-doors-fan.sh             hand   -    kernel/patches/linux       # THERM_WINDTUNNEL.C: the driver's source, patched
 g4-thermal.sh                  quick  60   branding/system/g4-thermal
+adb-trackpad/probe-test.py     quick  60   scripts/tests/adb-trackpad/probe.py
+adb-trackpad/probe.py          hand   -    kernel/patches/linux       # a real Mac, as root: what its trackpad can do and sends, only read (--watch: a minute of fingers)
+adb-trackpad/run.sh            hand   -    kernel/patches/linux       # ADBHID.C [BEFORE.C [RECORDING...]]: the driver's source, patched (and as it was; and what probe.py --watch --raw wrote)
+adb-trackpad/trial-test.sh     quick  60   scripts/tests/adb-trackpad/trial.sh
+adb-trackpad/trial.sh          hand   -    kernel/patches/linux       # a real Mac, as root: two fingers scroll for a minute, then it's off again
 fan-driver/log.sh              hand   -    kernel/patches/linux       # a real Mac: its temperatures and its fan's speed, only read
 fan-driver/model.py            look   -    kernel/patches/linux       # BEFORE.C AFTER.C [LOG]: the fan driver's source twice, and what log.sh wrote
 fan-driver/replay.py           look   -    kernel/patches/linux       # BEFORE.C AFTER.C LOG [QUIET]
@@ -121,6 +128,7 @@ kernel-switch/kit-stops.sh     hand   -    kernel/patches/linux       # what ker
 kernel-switch/kit.sh           hand   -    kernel/patches/linux       # a real Mac
 kernel-switch/qemu.sh          hand   -    kernel/patches/linux       # what kernel-switch/build.sh made
 light-sensor.sh                test   300  branding/system/g4-setup
+pbbuttonsd-eject.sh            quick  60   overlay/app-laptop/pbbuttonsd
 live-boot-chain.sh             part   -    disk-boot.sh,grub-cd.sh,macos-disk.sh
 live-late-disc.sh              hand   -    live/initramfs             # an emulated Mac
 live-welcome.sh                hand   -    shell,branding/desktop/g4-session      # the preview (scripts/preview.sh)
@@ -201,6 +209,7 @@ compositor-layers.sh           test   300  shell/g4-compositor.c
 compositor-lock.sh             test   600  shell/g4-compositor.c,apps/lock
 compositor-login.sh            test   300  shell/g4-compositor.c
 compositor-moveto.sh           test   300  shell/g4-compositor.c
+compositor-pace.sh             test   300  shell/g4-compositor.c
 compositor-proof.sh            test   300  shell/g4-compositor.c
 compositor-rest.sh             test   300  shell/g4-compositor.c
 compositor-screen-limits.sh    test   300  shell/g4-compositor.c
@@ -226,6 +235,7 @@ film-screen.sh                 test   300  shell,apps/videos,apps/lock
 isolate.sh                     part   -    run-test.sh
 label-sizes.sh                 test   300  branding/desktop/theme
 launcher-pictures.sh           test   300  shell
+last-words.py                  quick  90   shell/lastwords.h,shell/g4-shell.c
 launchpad-dock.sh              test   300  shell
 lock-early.sh                  test   300  apps/lock
 lock-held.sh                   test   300  apps/lock
@@ -258,10 +268,12 @@ savers.sh                      test   600  apps/savers
 screen-sizes.sh                look   -    shell
 session-order.sh               quick  120  shell,branding/desktop/g4-session
 session-shell.sh               quick  60   shell,branding/desktop/g4-session
+shell-help-note.sh             test   300  shell/g4-shell.c,shell/notify.h
 shell-otherbus.sh              test   300  shell
 shell-still.sh                 test   300  shell
 shell-u27.sh                   look   -    shell
 sidebar-glass.sh               test   900  shell/g4-compositor.c,branding/desktop/theme
+battery-capacity.py            quick  60   shell,apps/activity,apps/lock,apps/settings/pane-energy.c
 sysinfo-processor.py           quick  60   shell/g4-sysinfo.c
 text-view.sh                   test   300  branding/desktop/theme
 theme-ready.sh                 hand   -    branding/desktop/theme     # TOOL=: the program that makes the theme ready
@@ -287,9 +299,11 @@ guide.sh                       test   600  apps/guide
 help-answers.sh                hand   -    help,scripts/g4-remote.mjs,site/api/help # site/node_modules (npm install in site)
 help-app.sh                    test   600  help
 help-ideas.sh                  hand   -    site/lib/ideas.js          # site/node_modules (npm install in site)
+help-pointer.sh                quick  120  help
 help-redirects.py              test   300  help
 help-remote.sh                 hand   -    site/api/help              # site/node_modules, root and the internet
 help-sessions.sh               hand   -    site/api/help              # site/node_modules (npm install in site)
+help-work.sh                   test   300  help
 keyboards-typed.py             test   600  apps/settings,apps/setup,branding/system/g4-setup
 keyboards.py                   quick  60   apps/settings,apps/setup,branding/system/g4-setup
 printers-ask-scan.sh           test   300  apps/settings
@@ -303,7 +317,10 @@ settings-displays.sh           test   900  apps/settings
 settings-gallery.sh            look   -    apps/settings
 settings-helper.sh             test   600  apps/settings
 settings-large-text.sh         test   600  apps/settings
+network-address.py             test   180  apps/settings/helper.c,apps/settings/ipv4.h,branding/system/dhcpcd.conf
+gtk-handlers-answer.py         quick  60   apps,shell,help,installer
 settings-panes.py              quick  60   apps/settings,shell/search.h
+settings-two-fingers.sh        test   600  apps/settings
 settings-wallpapers.sh         look   -    apps/settings,branding/art/wallpapers
 
 # --- Files, archives, disks, backups
@@ -316,6 +333,7 @@ backup-engine.sh               test   3600 apps/backups
 backups-app.sh                 look   -    apps/backups
 backups-erase.sh               test   600  apps/diskutil,apps/backups
 desktop-dialogue.sh            test   300  apps/files
+disk-rest.sh                  quick  60   branding/system/g4-disk-rest
 diskutil-app.sh                hand   -    apps/diskutil              # isolate.sh --disks, for loop devices of its own: diskutil-app.sh all
 diskutil-helper.sh             part   -    diskutil-app.sh
 diskutil-identity.sh           hand   -    apps/diskutil              # isolate.sh --disks, for loop devices of its own
@@ -339,6 +357,7 @@ print-to-file.sh               test   600  apps
 activity-many.sh               test   300  apps/activity
 apps-smoke.sh                  hand   -    apps                       # the live preview (scripts/preview.sh start), and an hour; the only one that opens each program as the G4's own
 benchmark-app.sh               look   -    apps/benchmark
+benchmark-road.sh              test   600  apps/benchmark,shell/g4road.h,shell/g4-sysinfo.c
 benchmark-send.sh              test   300  apps/benchmark,site/api/help/benchmarks.js
 books-menu-reread.sh           test   300  apps/books
 calculator-regions.sh          quick  60   apps/calculator
@@ -384,6 +403,8 @@ mail-app-password.sh           test   600  apps/mail
 mail-app.sh                    look   -    apps/mail
 mail-choosy-server.py          part   -    mail-choosy.sh
 mail-choosy.sh                 test   600  apps/mail
+mail-own-ports.py              part   -    mail-own-ports.sh
+mail-own-ports.sh              test   300  apps/mail
 mail-fake-browser.py           part   -    mail-app-password.sh
 mail-fake-provider.py          part   -    mail-app-password.sh
 mail-faults.py                 part   -    mail-faults.sh
@@ -399,6 +420,7 @@ modern-apps.sh                 look   -    apps
 modern-productivity-screens.sh look   -    apps
 modern-productivity.sh         look   -    apps
 music-cd.sh                    test   300  apps/music
+music-eject.sh                 quick  60   apps/music
 music-info-reread.sh           test   300  apps/music
 music-large-text.sh            test   300  apps/music
 music-library.sh               test   300  apps/music
@@ -494,11 +516,17 @@ browser-click-order.py         hand   -    browser,forge/portage/patches       #
 browser-compiler.py            test   600  browser
 browser-dark.py                test   600  browser,apps/settings
 browser-disc.sh                hand   -    browser                    # a disc and an emulated Mac
+browser-drag-past-quote.py     hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit four of its rounds say BAD, and rightly
 browser-drive.py               hand   -    browser                    # the live preview (scripts/preview.sh start)
 browser-give-way.py            test   300  browser
+browser-held-keys.py           hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its rounds on slow pages say BAD, and rightly
+browser-import.sh              quick  60   browser
 browser-keyboard.py            test   600  browser
 browser-lib.sh                 part   -    browser-sites.sh,browser_test.py
+browser-light-sites.py         quick  60   browser                    # --online: whether the light editions are still there
+browser-light-way.py           test   900  browser
 browser-links-ahead.py         quick  60   browser
+browser-no-answer.py           test   900  browser
 browser-pages-first.sh         test   300  browser
 browser-reader-look.sh         quick  60   browser
 browser-reader.sh              test   600  browser
@@ -508,6 +536,7 @@ browser-settings.py            test   900  browser
 browser-sites.sh               look   -    browser
 browser-smoke.sh               look   -    browser
 browser-standstill.py          test   900  browser
+browser-start-page.py          test   600  browser
 browser-tabs-sleep.py          test   1800 browser
 browser_test.py                part   -    browser-checks.py,browser-drive.py
 webkit-be.sh                   test   900  browser,forge/portage/patches

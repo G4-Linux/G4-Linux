@@ -38,6 +38,8 @@
 #include "volume.h"
 #include "brightness.h"
 #include "g4tr.h"
+#include "g4battery.h"
+#include "geforce.h"
 #include <glib/gstdio.h>
 #include <glib-unix.h>
 #include <unistd.h>
@@ -333,6 +335,8 @@ static void reserve(GtkWidget *w, long top, long bottom)
 
 /* ------------------------------------------------------------- Programs -- */
 
+#include "lastwords.h"
+
 static void run(const char *cmd)
 {
 	if (g_str_has_prefix(cmd, "g4-shell --open ") && !strpbrk(cmd + 16, " ;|&")) {
@@ -343,9 +347,7 @@ static void run(const char *cmd)
 		XChangeProperty(dpy, root, atom("_G4_OPEN"), XA_STRING, 8, PropModeReplace, (const unsigned char *)what, strlen(what));
 		return;
 	}
-	char *argv[] = {"/bin/sh", "-c", (char *)cmd, NULL};
-	g_spawn_async(g_get_home_dir(), argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
-		      NULL, NULL, NULL, NULL);
+	words_run(cmd);
 }
 
 static char *settings_file(const char *name) { return g_build_filename(g_get_user_config_dir(), "g4linux", name, NULL); }
@@ -2233,6 +2235,7 @@ static void gm_rest(void);
 static cairo_surface_t *bar_glass;
 static gboolean bar_dark;
 static double battery = -1, volume = -1;
+static gboolean battery_unknown;       /* there is one, but how full it is isn't known (g4battery.h) */
 static gboolean charging, muted;
 static int wifi = -1;         /* -1 no card, 0 not connected, 1-3 bars */
 #define WIFI_STRENGTH(cdbm) ((cdbm) > -6000 ? 3 : (cdbm) > -7200 ? 2 : 1)      /* (iwd counts in hundredths of a dBm) */
@@ -4552,35 +4555,9 @@ static void on_window_menu(GtkWidget *menu, gpointer u)
 
 /* ---- Battery, Wi-Fi, sound ---- */
 
-static double number_in(const char *dir, const char *file)
-{
-	g_autofree char *path = g_build_filename(dir, file, NULL), *s = NULL;
-	return g_file_get_contents(path, &s, NULL, NULL) ? g_ascii_strtod(s, NULL) : -1;
-}
-
 static void read_battery(void)
 {
-	battery = -1;
-	charging = FALSE;
-	GDir *d = g_dir_open("/sys/class/power_supply", 0, NULL);
-	const char *n;
-	while (d && (n = g_dir_read_name(d))) {
-		g_autofree char *dir = g_build_filename("/sys/class/power_supply", n, NULL);
-		double full = number_in(dir, "energy_full"), now = number_in(dir, "energy_avg"), pc = number_in(dir, "capacity");
-		if (now < 0)
-			now = number_in(dir, "energy_now");
-		if (full > 0 && now >= 0)
-			battery = CLAMP(100 * now / full, 0, 100);
-		else if (pc >= 0)
-			battery = pc;
-		else
-			continue;
-		g_autofree char *path = g_build_filename(dir, "status", NULL), *s = NULL;
-		charging = g_file_get_contents(path, &s, NULL, NULL) && g_str_has_prefix(s, "Charging");
-		break;
-	}
-	if (d)
-		g_dir_close(d);
+	battery_unknown = g4_battery_look(&battery, &charging);
 }
 
 static void read_wifi(void)
@@ -4881,10 +4858,10 @@ static void read_hardware(void)
 		if (!sound_waits)
 			read_sound();
 	}
-	gtk_widget_set_visible(battery_item, battery >= 0 && bar_battery);
+	gtk_widget_set_visible(battery_item, (battery >= 0 || battery_unknown) && bar_battery);
 	gtk_widget_set_visible(wifi_item, wifi >= 0);
 	gtk_widget_set_visible(sound_item, volume >= 0 || (sound_waits && g_file_test("/proc/asound/card0", G_FILE_TEST_EXISTS)));
-	gtk_widget_set_visible(battery_label, bar_percentage);
+	gtk_widget_set_visible(battery_label, bar_percentage && !battery_unknown);
 	if (battery >= 0 && bar_percentage) {
 		g_autofree char *t = g_strdup_printf("%.0f%%", battery);
 		gtk_label_set_text(GTK_LABEL(battery_label), t);
@@ -4925,6 +4902,11 @@ static gboolean draw_battery(GtkWidget *w, cairo_t *cr, gpointer u)
 	cairo_stroke(cr);
 	rounded(cr, 22.5, y + 4, 1.8, 4, .9);
 	cairo_fill(cr);
+	if (battery_unknown) {                  /* (a question mark in place of the charge) */
+		ink(w, cr, 1);
+		g4_battery_question(cr, 0, y);
+		return TRUE;
+	}
 	if (battery <= 10 && !charging)
 		cairo_set_source_rgb(cr, .93, .22, .2);
 	else
@@ -5008,14 +4990,74 @@ static gboolean on_sound_scroll(GtkWidget *w, GdkEventScroll *e, gpointer u)
 	set_sound(volume + (e->direction == GDK_SCROLL_UP ? .06 : -.06), FALSE);
 	return TRUE;
 }
+/* (notify.h) */
+static guint note_send(guint replaces, const char *app, const char *summary, const char *body, GdkPixbuf *image,
+		       const char *const *actions, int value, int timeout,
+		       void (*act)(const char *, gpointer), gpointer data, GDestroyNotify data_free);
+static gboolean note_dnd(void);
+static gboolean note_screen_locked(void);
+
+static gboolean help_in_front(void)
+{
+	Window w = active_window();
+	XClassHint c = {0};
+	gboolean yes = FALSE;
+	if (!w)
+		return FALSE;
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	if (XGetClassHint(dpy, w, &c))
+		yes = !g_strcmp0(c.res_name, "g4-help");
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+	if (c.res_name)
+		XFree(c.res_name);
+	if (c.res_class)
+		XFree(c.res_class);
+	return yes;
+}
+
+static void help_open(const char *key, gpointer u) { (void)key; (void)u; run("g4-help"); }
+
+/* The team wrote something: a notification with a soft sound, unless the Help window is in front already. */
+static void help_note(const char *dir)
+{
+	static gint64 seen = -1;        /* how long the notes were at the last look; -1: no session, or none looked at yet */
+	static guint shown;
+	static const char *const open_it[] = {"default", "Open", NULL};
+	g_autofree char *f = g_build_filename(dir, "notes", NULL), *text = NULL;
+	gint64 was = seen;
+	GStatBuf st;
+	if (!help_status) {
+		seen = -1;
+		return;
+	}
+	seen = g_stat(f, &st) == 0 ? st.st_size : 0;
+	if (was < 0 || seen <= was || seen > 4 << 20 || help_in_front() || !g_file_get_contents(f, &text, NULL, NULL) ||
+	    (gint64)strlen(text) <= was)
+		return;
+	g_auto(GStrv) lines = g_strsplit(text + was, "\n", -1);
+	const char *news = NULL;
+	for (char **l = lines; *l; l++)
+		if (strchr(*l, '\t') && !g_str_has_prefix(*l, "you\t"))
+			news = strchr(*l, '\t') + 1;
+	if (!news)
+		return;
+	g_autofree char *body = g_markup_escape_text(news, -1);
+	g_autoptr(GdkPixbuf) icon = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "help-browser", 40, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
+	shown = note_send(shown, "Help Improve G4 Linux", _("The G4 Linux team wrote to you"), body, icon, open_it, -1, 12000, help_open, NULL, NULL);
+	if (!note_dnd() && !note_screen_locked())
+		run("exec aplay -q " DATA "/sounds/message.wav");
+}
+
 /* A help session: the G4 Linux team working on this Mac (g4-help-agent). Its sign
  * stays in the menu bar while it runs, so its owner always knows. */
 static void read_help(void)
 {
+	const char *dir = g_getenv("G4_HELP_STATE") ? g_getenv("G4_HELP_STATE") : "/var/lib/g4-help";
+	g_autofree char *state_file = g_build_filename(dir, "state", NULL), *pid_file = g_build_filename(dir, "agent.pid", NULL);
 	g_autofree char *state = NULL, *pid = NULL;
 	char *status = NULL;
-	if (g_file_get_contents("/var/lib/g4-help/state", &state, NULL, NULL) &&
-	    g_file_get_contents("/var/lib/g4-help/agent.pid", &pid, NULL, NULL)) {
+	if (g_file_get_contents(state_file, &state, NULL, NULL) &&
+	    g_file_get_contents(pid_file, &pid, NULL, NULL)) {
 		long n = strtol(pid, NULL, 10);
 		if (n > 0 && (kill(n, 0) == 0 || errno == EPERM)) {
 			char *at = strstr(state, "status=");
@@ -5029,6 +5071,7 @@ static void read_help(void)
 	gtk_widget_set_visible(help_item, status != NULL);
 	if (was || status)
 		gtk_widget_queue_draw(help_area);
+	help_note(dir);
 }
 
 static gboolean draw_help(GtkWidget *w, cairo_t *cr, gpointer u)

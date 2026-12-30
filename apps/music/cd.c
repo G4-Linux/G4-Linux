@@ -25,7 +25,7 @@
 AudioCD *cd_now;
 
 static GtkWidget *view, *list, *cover, *title_l, *artist_l, *import_btn, *progress, *progress_l, *note;
-static gboolean had_disc;
+static gboolean had_disc, ejecting;
 static int lead, starts[100], ntracks, first_track;
 
 static const char *device(void)
@@ -192,6 +192,8 @@ static AudioCD *read_disc(int fd)
 static gboolean poll_drive(gpointer u)
 {
 	(void)u;
+	if (ejecting)                     /* (the drive answers nobody else until the tray is out) */
+		return G_SOURCE_CONTINUE;
 	int fd = open(device(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0)
 		return G_SOURCE_CONTINUE;
@@ -219,18 +221,67 @@ static gboolean poll_drive(gpointer u)
 	return G_SOURCE_CONTINUE;
 }
 
+/* ---- Ejecting ---- */
+
+typedef enum { EJECT_OUT, EJECT_BUSY, EJECT_KEPT } Ejected;
+
+/* udev locks the drive's door for every disc that's put in (cdrom_id --lock-media), and a locked drive takes an eject
+ * without an error and does nothing. So the door is unlocked first. While another program has the drive open the kernel
+ * says EBUSY to that: the player, for one, which may need a moment to let go of it. */
+static Ejected eject_disc(const char *drive)
+{
+	int fd = open(drive, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0)
+		return EJECT_KEPT;
+	int r;
+	for (int n = 0; (r = ioctl(fd, CDROM_LOCKDOOR, 0)) < 0 && errno == EBUSY && n < 20; n++)
+		g_usleep(100000);
+	gboolean busy = r < 0 && errno == EBUSY;
+	r = ioctl(fd, CDROMEJECT, 0);     /* (above 0: the drive's own word for no) */
+	busy |= r < 0 && errno == EBUSY;
+	int st = ioctl(fd, CDROM_DRIVE_STATUS, CDSL_CURRENT);
+	close(fd);
+	if (st == CDS_TRAY_OPEN || st == CDS_NO_DISC || (!r && st != CDS_DISC_OK))
+		return EJECT_OUT;
+	return busy ? EJECT_BUSY : EJECT_KEPT;
+}
+
+static void eject_thread(GTask *t, gpointer source, gpointer drive, GCancellable *c)
+{
+	(void)source; (void)c;
+	g_task_return_int(t, eject_disc(drive));
+}
+
+static void on_ejected(GObject *source, GAsyncResult *res, gpointer u)
+{
+	(void)source; (void)u;
+	Ejected e = g_task_propagate_int(G_TASK(res), NULL);
+	ejecting = FALSE;
+	ui_status(NULL);
+	poll_drive(NULL);
+	if (e != EJECT_OUT)
+		ui_show_error(_("The CD couldn't be ejected"),
+			      e == EJECT_BUSY ? _("Another program is still using it. Quit that program, then try again.")
+					      : _("The drive didn't let go of it. Try again in a moment."));
+}
+
+/* In a thread: an iMac G4's tray takes 4 seconds to come out, and the window goes on meanwhile. The CD leaves the sidebar
+ * at once, so that nothing asks the drive for its songs then; if the drive keeps it, poll_drive() finds it again. */
 void cd_eject(void)
 {
-	if (cd_importing())
+	if (cd_importing() || ejecting)
 		return;
 	if (player_track && g_str_has_prefix(player_track->path, "cdda:"))
 		player_stop();
-	int fd = open(device(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-	if (fd >= 0) {
-		ioctl(fd, CDROMEJECT, 0);
-		close(fd);
-	}
-	poll_drive(NULL);
+	ejecting = TRUE;
+	had_disc = FALSE;
+	cd_free(cd_now);
+	cd_now = NULL;
+	ui_cd_changed();
+	ui_status(_("Ejecting the CD…"));
+	g_autoptr(GTask) t = g_task_new(NULL, NULL, on_ejected, NULL);
+	g_task_set_task_data(t, g_strdup(device()), g_free);
+	g_task_run_in_thread(t, eject_thread);
 }
 
 /* ---- Importing ---- */

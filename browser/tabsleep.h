@@ -59,6 +59,8 @@ typedef struct {
 	gboolean ours, ours_next;   /* the Browser's own words are shown: that a page didn't come, or needed too much memory */
 	char *at;              /* its place, as JavaScript: "x, y" */
 	gboolean put_back;     /* woken: to its place, once it has loaded */
+	double silent, silent_until;   /* it doesn't answer: since when, or 0; and not to be said before (noanswer.h) */
+	double asked;                  /* when the Browser asked it last */
 	gint64 begun;          /* when it last began to load, seconds */
 	gint64 plain;          /* opened again without JavaScript's compiler after a crash: when (compiler.h) */
 } Rest;
@@ -184,7 +186,7 @@ static void tab_waits(WebKitWebView *v)
 	const char *uri = g_object_get_data(G_OBJECT(v), "first-page"), *host = uri ? strstr(uri, "://") : NULL;
 	rest_of(v)->waiting = TRUE;
 	if (label && uri)
-		gtk_label_set_text(GTK_LABEL(label), !strcmp(uri, START_PAGE) ? "New tab" : host && host[3] != '/' ? host + 3 : uri);
+		gtk_label_set_text(GTK_LABEL(label), own_page(uri) ? "New tab" : host && host[3] != '/' ? host + 3 : uri);
 	tab_dim(v, TRUE);
 	if (!tabs_next_soon)
 		tabs_next_soon = g_timeout_add(500, tabs_next, NULL);

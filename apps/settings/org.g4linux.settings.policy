@@ -3,7 +3,7 @@
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <!-- System Settings' changes that need root, each through its own action, by the
      helper's first argument (pkexec's exec.argv1): what's only yours (your picture and
-     wallpaper at the login window, the screen's brightness) needs no password from the
+     wallpaper at the login window, the screen's brightness, two fingers on the trackpad) needs no password from the
      person at the Mac; your name needs your own; what changes the whole Mac needs an
      administrator's. The helper (/usr/libexec/g4-settings-helper) checks
      every argument again, and changes only the picture, login window wallpaper, name and
@@ -215,6 +215,19 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">brightness</annotate>
   </action>
+  <!-- Whoever is at the Mac says what two fingers do on its trackpad: on or off, nothing else. -->
+  <action id="org.g4linux.settings.two-finger-scroll">
+    <description>Scroll with two fingers, or not</description>
+    <message>System Settings needs a password to change what two fingers do on the trackpad.</message>
+    <icon_name>input-keyboard</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">two-finger-scroll</annotate>
+  </action>
   <action id="org.g4linux.settings.wifi-password">
     <description>Show a Wi-Fi network's password</description>
     <message>Passwords needs an administrator's password to show a Wi-Fi network's password.</message>
@@ -226,6 +239,18 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">wifi-password</annotate>
+  </action>
+  <action id="org.g4linux.settings.network-address">
+    <description>Change how this Mac gets its network address</description>
+    <message>System Settings needs an administrator's password to change this Mac's network address.</message>
+    <icon_name>network-wired</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">network-address</annotate>
   </action>
   <!-- Printers (Printers & Scanners): an administrator at the Mac needs no password for these
        (branding/system/polkit.rules); anyone else is asked for an administrator's. -->

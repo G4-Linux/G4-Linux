@@ -28,6 +28,8 @@
 # Baseline JIT, still off, takes what goes on running often (0280) and waits for a page only when it's asked to (0244).
 # r445 is r444 with 0286: an animation without an end that's in view is drawn less often when its pictures take long, so it no longer keeps the processor busy.
 # And with 0287: a bar or button that stays where it is while a page scrolls no longer moves along and jumps back.
+# r446 is r445 with 0288 (a site's service worker is asked for with the site's own cookies), 0289 (scroll bars that can be seen) and 0290 (moving
+# pictures have a share of the time).
 # What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
 
 EAPI=8

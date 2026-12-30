@@ -29,7 +29,7 @@ $(LOCK_OBJ): %.o: %.c lock.h Makefile
 g4-lock: $(LOCK_OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(LOCK_OBJ) $(shell $(PKG_CONFIG) --libs $(LOCK_PKGS)) -lm
 
-g4-lock-ui: ui.c picture.h Makefile
+g4-lock-ui: ui.c picture.h g4battery.h Makefile
 	$(CC) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags $(UI_PKGS)) $(LDFLAGS) -o $@ ui.c $(shell $(PKG_CONFIG) --libs $(UI_PKGS)) -lm
 
 g4-lock-auth: auth.c Makefile

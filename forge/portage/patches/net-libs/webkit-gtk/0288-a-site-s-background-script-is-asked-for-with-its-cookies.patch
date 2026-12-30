@@ -1,0 +1,18 @@
+A site's background script is asked for with the site's own cookies (G4 Linux).
+After each page WebKit looks whether the site's service worker has changed. SWServer::createScriptRequest() says who the first
+party is, but not whether the request is same-site. With libsoup the message then has no "site for cookies", and every cookie
+that is SameSite=Lax or Strict, or says nothing of it, stays at home. A site that starts a session for whoever comes without
+one answers with a new session, which takes the place of the person's own, and refuses their next post.
+Tested on a PowerBook6,2 with a small forum on the Mac itself, four pages with a reaction and a post each, service workers on:
+without this 6 of 8 were refused, with it none.
+
+--- a/Source/WebCore/workers/service/server/SWServer.cpp
++++ b/Source/WebCore/workers/service/server/SWServer.cpp
+@@ -609,6 +609,7 @@
+     request.setDomainForCachePartition(jobData.domainForCachePartition);
+     request.setAllowCookies(true);
+     request.setFirstPartyForCookies(topOrigin->toURL());
++    request.setIsSameSite(topOrigin->isSameSiteAs(origin));
+ 
+     request.setHTTPHeaderField(HTTPHeaderName::Origin, origin->toString());
+     request.setHTTPReferrer(SecurityPolicy::referrerToOriginString(jobData.scriptURL));

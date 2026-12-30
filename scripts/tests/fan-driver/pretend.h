@@ -101,6 +101,7 @@ static void kthread_stop(struct task_struct *t) { (void)t; }
 static int i2c_add_driver(struct i2c_driver *d) { (void)d; return 0; }
 static void i2c_del_driver(struct i2c_driver *d) { (void)d; }
 static struct platform_device pdev;
+static int powerbook68; static int of_machine_is_compatible(const char *m) { return powerbook68 && !strcmp(m, "PowerBook6,8"); }
 static struct platform_device *of_platform_device_create(struct device_node *n, const char *b, struct device *p) { (void)n; (void)b; (void)p; return &pdev; }
 static void of_device_unregister(struct platform_device *d) { (void)d; }
 #include "driver.c"

@@ -2,7 +2,8 @@
 
 # The newest protocols: HTTP/3 over QUIC, Encrypted Client Hello and HTTPS records.
 net-misc/curl http3 quic httpsrr ech adns brotli zstd websockets
-net-libs/ngtcp2 openssl ssl -gnutls
+# (ngtcp2 with GnuTLS too, 67 kB more: Samba, for Files' Windows Sharing, asks for it.)
+net-libs/ngtcp2 openssl ssl gnutls
 
 # Graphics: nouveau needs no LLVM; the X server is only the X.Org one.
 media-libs/mesa -llvm -vaapi -vdpau -opencl -lm-sensors -sysprof -valgrind
@@ -154,3 +155,8 @@ games-fps/yamagi-quake2 softrender
 media-libs/openal -gui
 # Pidgin for chat alone: with its video calls it would want a newer GStreamer than the system's.
 net-im/pidgin gnutls -gstreamer -spell -v4l
+# Samba only for its client library, behind Files' Windows Sharing (g4linux/files-smb): no Active Directory,
+# printing or sign-in. (Its server always comes with it; nothing starts it.)
+net-fs/samba client gnutls -acl -addc -ads -ceph -cluster -cups -glusterfs -json -ldap -pam -python -quota -regedit -snapper -spotlight -syslog -system-mitkrb5 -test -unwind -winbind -zeroconf
+# NumPy, for Inkscape's extensions, does its sums itself: without LAPACK there's no Fortran to bring along.
+dev-python/numpy -lapack

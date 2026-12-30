@@ -511,11 +511,12 @@ static gboolean later_refresh(gpointer u)
 	return G_SOURCE_REMOVE;
 }
 
-static void on_entry_focus_in(GtkWidget *e, GdkEvent *ev, Item *it)
+static gboolean on_entry_focus_in(GtkWidget *e, GdkEvent *ev, Item *it)
 {
 	(void)e; (void)ev;
 	if (!w.filling)
 		gtk_list_box_select_row(GTK_LIST_BOX(w.items), GTK_LIST_BOX_ROW(it->row));
+	return FALSE;                   /* (the field has to hear of it, too) */
 }
 
 static gboolean on_entry_focus_out(GtkWidget *e, GdkEvent *ev, Item *it)

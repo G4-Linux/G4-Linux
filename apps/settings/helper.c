@@ -19,6 +19,8 @@
  *                              input -> /var/lib/g4linux/login-wallpapers/LOGIN.png
  *   login-wallpaper-remove     and taking it away
  *   brightness DEVICE LEVEL    /sys/class/backlight/DEVICE/brightness (where elogind can't)
+ *   two-finger-scroll on|off   the kernel's switch for two fingers that scroll on an ADB trackpad,
+ *                              /sys/module/adbhid/parameters/two_finger_scroll: until the Mac restarts
  *   keyboard LAYOUT            the login screen's and console's keyboard (g4-setup --keyboard)
  *   auto-update on|off         /etc/g4linux/update.conf's AUTO_UPDATE= (Software Update keeps the
  *                              Mac up to date by itself: /etc/cron.daily/g4-auto-update reads it)
@@ -33,6 +35,13 @@
  *   printer-remove NAME        and taking it away
  *   printer-pause NAME         a printer paused (cupsdisable), or
  *   printer-resume NAME        printing again (cupsenable)
+ *   network-address wired|wifi NAME ADDRESS PREFIX ROUTER DNS
+ *                              an address by hand for a network socket (its interface's name) or a Wi-Fi
+ *                              network (its name), in /etc/dhcpcd.conf: ROUTER may be "", DNS is up to three
+ *                              with commas. If that connection is up it's tried at once, and when it can't be
+ *                              had, or the router doesn't answer there, all is put back as it was
+ *   network-address wired|wifi NAME automatic "" "" ""
+ *                              from the router again (DHCP)
  *   paper-size SIZE            /etc/papersize (a4, letter, legal, a5, a3, b5, tabloid), and each printer's
  *                              default paper
  *
@@ -44,11 +53,15 @@
  * message on standard error, for System Settings to show. */
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
 #include <limits.h>
 #include <linux/rtc.h>
+#include <linux/wireless.h>
 #include <pwd.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -56,11 +69,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "ipv4.h"
 
 /* Where it acts: a test build (make test-helper) puts a directory of its own in front. */
 #ifndef ROOT
@@ -72,6 +87,7 @@
 #define PICTURES ROOT "/var/lib/g4linux/pictures"
 #define LOGIN_WALLPAPERS ROOT "/var/lib/g4linux/login-wallpapers"
 #define BACKLIGHT ROOT "/sys/class/backlight"
+#define ADBHID ROOT "/sys/module/adbhid/parameters"
 #define IWD_DIR ROOT "/var/lib/iwd"
 /* Ordinary accounts' uids, as /etc/login.defs has them (the forge VM's tests start lower). */
 #ifndef FIRST_UID
@@ -103,6 +119,14 @@
 #ifndef CUPSDISABLE
 #define CUPSDISABLE "/usr/sbin/cupsdisable"
 #endif
+#ifndef DHCPCD
+#define DHCPCD "/sbin/dhcpcd"
+#endif
+#ifndef DHCPCD_PID
+#define DHCPCD_PID "/run/dhcpcd/pid"
+#endif
+#define DHCPCD_CONF ROOT "/etc/dhcpcd.conf"
+#define NET ROOT "/sys/class/net"
 #define PAPERSIZE ROOT "/etc/papersize"
 #define PRINTERS_CONF ROOT "/etc/cups/printers.conf"
 
@@ -122,12 +146,14 @@ static __attribute__((noreturn)) void usage(void)
 	fputs("usage: pkexec g4-settings-helper timezone ZONE | network-time on|off | set-time SECONDS |\n"
 	      "         autologin on|off | real-name NAME | picture < PNG | picture-remove |\n"
 	      "         login-wallpaper < PNG | login-wallpaper-remove |\n"
-	      "         brightness DEVICE LEVEL | keyboard LAYOUT | auto-update on|off |\n"
+	      "         brightness DEVICE LEVEL | two-finger-scroll on|off | keyboard LAYOUT | auto-update on|off |\n"
 	      "         graphics-chip on|off | graphics-chip-answer keep|back |\n"
 	      "         wifi-password NAME |\n"
 	      "         date-time timezone ZONE | date-time network-time on|off | date-time set-time SECONDS |\n"
 	      "         printer-add NAME URI MODEL | printer-remove NAME |\n"
-	      "         printer-pause NAME | printer-resume NAME | paper-size SIZE\n", stderr);
+	      "         printer-pause NAME | printer-resume NAME | paper-size SIZE |\n"
+	      "         network-address wired|wifi NAME ADDRESS PREFIX ROUTER DNS |\n"
+	      "         network-address wired|wifi NAME automatic '' '' ''\n", stderr);
 	exit(2);
 }
 
@@ -676,6 +702,21 @@ static void brightness(const char *dev, const char *level)
 	close(fd);
 }
 
+/* ---- two-finger-scroll ---- */
+
+static void two_finger_scroll(bool on)
+{
+	FILE *f = fopen(ADBHID "/two_finger_pads", "re");
+	int pads = 0;
+	if (!f || fscanf(f, "%d", &pads) != 1 || pads < 1)
+		fail("this Mac's trackpad can't tell two fingers from one");
+	fclose(f);
+	int fd = open(ADBHID "/two_finger_scroll", O_WRONLY | O_CLOEXEC);
+	if (fd < 0 || write(fd, on ? "1" : "0", 1) != 1)
+		fail("can't change what two fingers do: %s", strerror(errno));
+	close(fd);
+}
+
 /* ---- keyboard ---- */
 
 static void keyboard(const char *layout)
@@ -872,6 +913,280 @@ static void paper_size(const char *size)
 	free(conf);
 }
 
+/* ---- network-address ---- */
+
+/* An interface's file in /sys/class/net, as a number (-1: it isn't there, or can't be read, as a socket's
+ * "carrier" while it's off). */
+static int net_number(const char *name, const char *file)
+{
+	char path[PATH_MAX], buf[16] = "";
+	snprintf(path, sizeof path, NET "/%s/%s", name, file);
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	ssize_t n = fd < 0 ? -1 : read(fd, buf, sizeof buf - 1);
+	if (fd >= 0)
+		close(fd);
+	return n > 0 ? atoi(buf) : -1;
+}
+
+static bool is_wireless(const char *name)
+{
+	char path[PATH_MAX];
+	snprintf(path, sizeof path, NET "/%s/phy80211", name);
+	if (exists(path))
+		return true;
+	snprintf(path, sizeof path, NET "/%s/wireless", name);
+	return exists(path);
+}
+
+/* The network a Wi-Fi card has joined ("": none). */
+static void joined(const char *name, char ssid[IW_ESSID_MAX_SIZE + 1])
+{
+	memset(ssid, 0, IW_ESSID_MAX_SIZE + 1);
+	if (*ROOT) {
+		/* A test build: as the test says. */
+		char path[PATH_MAX];
+		snprintf(path, sizeof path, NET "/%s/test-ssid", name);
+		char *text = read_file(path, IW_ESSID_MAX_SIZE, NULL);
+		if (text)
+			memcpy(ssid, text, strlen(text));
+		free(text);
+		return;
+	}
+	struct iwreq r = {0};
+	memcpy(r.ifr_name, name, strnlen(name, IFNAMSIZ - 1));
+	r.u.essid.pointer = ssid;
+	r.u.essid.length = IW_ESSID_MAX_SIZE;
+	int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (s < 0 || ioctl(s, SIOCGIWESSID, &r))
+		ssid[0] = '\0';
+	if (s >= 0)
+		close(s);
+}
+
+/* The Wi-Fi card that's in that network now, if one is. */
+static bool card_in(const char *ssid, char name[IFNAMSIZ])
+{
+	bool found = false;
+	DIR *d = opendir(NET);
+	for (struct dirent *e; d && !found && (e = readdir(d));) {
+		char now[IW_ESSID_MAX_SIZE + 1];
+		if (e->d_name[0] == '.' || strlen(e->d_name) >= IFNAMSIZ || !is_wireless(e->d_name))
+			continue;
+		joined(e->d_name, now);
+		if ((found = !strcmp(now, ssid)))
+			strcpy(name, e->d_name);
+	}
+	if (d)
+		closedir(d);
+	return found;
+}
+
+static void nap(int ms) { nanosleep(&(struct timespec){ms / 1000, ms % 1000 * 1000000L}, NULL); }
+
+static bool has_address(const char *name, uint32_t a)
+{
+	struct ifaddrs *all, *i;
+	bool yes = false;
+	if (getifaddrs(&all))
+		return false;
+	for (i = all; i; i = i->ifa_next)
+		yes |= !strcmp(i->ifa_name, name) && i->ifa_addr && i->ifa_addr->sa_family == AF_INET &&
+		       ((struct sockaddr_in *)(void *)i->ifa_addr)->sin_addr.s_addr == htonl(a);
+	freeifaddrs(all);
+	return yes;
+}
+
+/* Does anything on that interface's own network answer to an address? A word sent there makes the kernel ask who has
+ * it (ARP), and what it learns is in /proc/net/arp. */
+static bool answers(const char *name, uint32_t a, int ms)
+{
+	struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(9), .sin_addr.s_addr = htonl(a)};
+	char ip[INET_ADDRSTRLEN];
+	inet_ntop(AF_INET, &to.sin_addr, ip, sizeof ip);
+	int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (s < 0 || setsockopt(s, SOL_SOCKET, SO_BINDTODEVICE, name, (socklen_t)strlen(name) + 1)) {
+		if (s >= 0)
+			close(s);
+		return false;
+	}
+	bool yes = false;
+	for (int t = 0; !yes && t <= ms; t += 200) {
+		if (t % 1000 == 0)
+			sendto(s, "", 1, MSG_DONTWAIT, (struct sockaddr *)&to, sizeof to);
+		nap(200);
+		FILE *f = fopen("/proc/net/arp", "re");
+		char line[256], who[64], dev[64];
+		unsigned flags;
+		while (f && fgets(line, sizeof line, f))
+			yes |= sscanf(line, "%63s 0x%*x 0x%x %*s %*s %63s", who, &flags, dev) == 3 && (flags & 2) && !strcmp(who, ip) &&
+			       !strcmp(dev, name);
+		if (f)
+			fclose(f);
+	}
+	close(s);
+	return yes;
+}
+
+/* dhcpcd reads its file again, for one interface. (Asked only while it's running: it would start otherwise.) */
+static bool dhcpcd_again(const char *name)
+{
+	char *pid = read_file(DHCPCD_PID, 32, NULL);
+	bool running = pid && atoi(pid) > 1 && !kill((pid_t)atoi(pid), 0);
+	free(pid);
+	const char *argv[] = {DHCPCD, "-q", "-n", name, NULL};
+	return running && run(argv) == 0;
+}
+
+/* dhcpcd.conf with this connection's block taken out, and `block` (may be "") put in. Everything else in it stays; our part
+ * goes last, so that no line of the owner's comes to be in the block of one connection. */
+static char *with_block(const char *conf, const char *head, const char *block)
+{
+	size_t room = strlen(conf) + strlen(block) + 512, n = 0, k = 0;
+	char *rest = calloc(1, room), *ours = calloc(1, room), *out = calloc(1, 2 * room);
+	if (!rest || !ours || !out)
+		fail("out of memory");
+	bool in = false, skip = false;
+	for (const char *l = conf, *next; *l; l = next) {
+		size_t len = strcspn(l, "\n");
+		next = l + len + (l[len] == '\n');
+		if (len == strlen(ADDRESSES_BEGIN) && !strncmp(l, ADDRESSES_BEGIN, len)) {
+			in = true;
+			skip = true;            /* (the words under it, up to the first block: written again below) */
+			if (n > 1 && rest[n - 1] == '\n' && rest[n - 2] == '\n')
+				rest[--n] = '\0';        /* (and the empty line we put above it) */
+			continue;
+		}
+		if (in && len == strlen(ADDRESSES_END) && !strncmp(l, ADDRESSES_END, len)) {
+			in = false;
+			continue;
+		}
+		if (!in) {
+			memcpy(rest + n, l, len);
+			n += len;
+			rest[n++] = '\n';
+			continue;
+		}
+		if (!strncmp(l, "interface ", 10) || !strncmp(l, "ssid ", 5))
+			skip = len == strlen(head) && !strncmp(l, head, len);
+		if (!skip) {
+			memcpy(ours + k, l, len);
+			k += len;
+			ours[k++] = '\n';
+		}
+	}
+	strcat(ours, block);
+	if (!*ours)
+		strcpy(out, rest);
+	else
+		snprintf(out, 2 * room, "%s\n%s\n# (System Settings writes this part. Lines of your own go above it: below, they'd count for one connection only.)\n%s%s\n",
+			 rest, ADDRESSES_BEGIN, ours, ADDRESSES_END);
+	free(rest);
+	free(ours);
+	return out;
+}
+
+static void network_address(const char *kind, const char *name, const char *address, const char *prefix_text, const char *router_text,
+			    const char *dns)
+{
+	bool wifi = !strcmp(kind, "wifi"), automatic = !strcmp(address, "automatic");
+	size_t len = strlen(name);
+	char card[IFNAMSIZ] = "", head[64];
+	if (!wifi && strcmp(kind, "wired"))
+		usage();
+	if (wifi) {
+		/* As dhcpcd reads its file, a # begins a remark and a \\ hides the next letter, and blanks at the end aren't read. */
+		if (!len || len > IW_ESSID_MAX_SIZE)
+			fail("not a Wi-Fi network's name");
+		for (const char *c = name; *c; c++)
+			if ((unsigned char)*c < ' ' || *c == 127 || *c == '#' || *c == '\\')
+				fail("an address can't be kept for a network with # or \\ in its name");
+		if (name[0] == ' ' || name[len - 1] == ' ')
+			fail("an address can't be kept for a network whose name begins or ends with a space");
+		snprintf(head, sizeof head, "ssid %s", name);
+		if (!card_in(name, card))
+			card[0] = '\0';
+	} else {
+		if (!len || len >= IFNAMSIZ || !isalnum((unsigned char)name[0]))
+			fail("not a network connection: %s", name);
+		for (const char *c = name; *c; c++)
+			if (!isalnum((unsigned char)*c) && *c != '_' && *c != '-' && *c != '.')
+				fail("not a network connection: %s", name);
+		if (net_number(name, "type") != 1 || is_wireless(name))
+			fail("this Mac has no network socket called %s", name);
+		snprintf(head, sizeof head, "interface %s", name);
+		if (net_number(name, "carrier") == 1)
+			strcpy(card, name);
+	}
+
+	char block[512] = "";
+	uint32_t a = 0, router = 0;
+	if (automatic) {
+		if (*prefix_text || *router_text || *dns)
+			usage();
+	} else {
+		int prefix = ip4_prefix(prefix_text), n;
+		if (!ip4_read(address, &a) || (*router_text && (!ip4_read(router_text, &router) || !router)))
+			fail("an address is four numbers with dots, such as 192.168.1.20");
+		const char *wrong = ip4_wrong(a, prefix, router);
+		if (wrong)
+			fail("%s", wrong);
+		/* Written from what was understood, not from the words that came. */
+		char ip[INET_ADDRSTRLEN];
+		n = snprintf(block, sizeof block, "%s\nstatic ip_address=%s/%d\n", head, inet_ntop(AF_INET, &(struct in_addr){htonl(a)}, ip, sizeof ip), prefix);
+		if (router)
+			n += snprintf(block + n, sizeof block - (size_t)n, "static routers=%s\n", inet_ntop(AF_INET, &(struct in_addr){htonl(router)}, ip, sizeof ip));
+		if (*dns) {
+			char copy[64], *save = NULL;
+			int count = 0;
+			if (strlen(dns) >= sizeof copy)
+				fail("up to three DNS servers, please");
+			strcpy(copy, dns);
+			for (char *one = strtok_r(copy, ",", &save); one; one = strtok_r(NULL, ",", &save)) {
+				uint32_t d;
+				if (!ip4_read(one, &d) || !(d >> 24) || d >> 24 >= 224)
+					fail("not a DNS server's address: %s", one);
+				if (++count > 3)
+					fail("up to three DNS servers, please");
+				n += snprintf(block + n, sizeof block - (size_t)n, "%s%s", count == 1 ? "static domain_name_servers=" : " ",
+					      inet_ntop(AF_INET, &(struct in_addr){htonl(d)}, ip, sizeof ip));
+			}
+			if (!count)
+				fail("not a DNS server's address: %s", dns);
+			snprintf(block + n, sizeof block - (size_t)n, "\n");
+		}
+	}
+
+	check_dir(ROOT "/etc");
+	char *before = read_file(DHCPCD_CONF, 256 * 1024, NULL);
+	if (!before)
+		fail("dhcpcd, which sets this Mac's addresses, has no settings here (/etc/dhcpcd.conf)");
+	/* Somebody else's already? (Asked from the address this Mac has now; where that's in another network nobody
+	 * answers, and it goes on.) */
+	if (!automatic && *card && !has_address(card, a) && answers(card, a, 1000))
+		fail("another computer or device on this network has the address %s already. Nothing was changed.", address);
+	char *after = with_block(before, head, block);
+	write_file(DHCPCD_CONF, after, strlen(after), 0644);
+	if (!*card)
+		return;                         /* (not connected: it counts from the next time) */
+	bool asked = dhcpcd_again(card);
+	if (automatic || !asked) {
+		/* (dhcpcd isn't running: what's in its file counts when it does) */
+		free(before);
+		free(after);
+		return;
+	}
+	bool set = false;
+	for (int t = 0; t < 10000 && !(set = has_address(card, a)); t += 200)
+		nap(200);
+	if (set && (!router || answers(card, router, 5000)))
+		return;
+	write_file(DHCPCD_CONF, before, strlen(before), 0644);
+	dhcpcd_again(card);
+	if (!set)
+		fail("the address %s couldn't be set. The network is as it was before.", address);
+	fail("the router, %s, doesn't answer this Mac at %s. The network is as it was before.", router_text, address);
+}
+
 int main(int argc, char **argv)
 {
 	/* Who asked (pkexec's word), then nothing more from whoever started it: not its
@@ -888,9 +1203,10 @@ int main(int argc, char **argv)
 	/* Each task's arguments, exactly. */
 	struct { const char *op; int args; } ops[] = {
 		{"timezone", 1}, {"network-time", 1}, {"set-time", 1}, {"autologin", 1}, {"real-name", 1},
-		{"picture", 0}, {"picture-remove", 0}, {"brightness", 2}, {"keyboard", 1}, {"auto-update", 1}, {"graphics-chip", 1}, {"graphics-chip-answer", 1},
+		{"picture", 0}, {"picture-remove", 0}, {"brightness", 2}, {"keyboard", 1}, {"auto-update", 1}, {"two-finger-scroll", 1}, {"graphics-chip", 1}, {"graphics-chip-answer", 1},
 		{"login-wallpaper", 0}, {"login-wallpaper-remove", 0}, {"wifi-password", 1}, {"date-time", 2},
 		{"printer-add", 3}, {"printer-remove", 1}, {"printer-pause", 1}, {"printer-resume", 1}, {"paper-size", 1},
+		{"network-address", 6},
 	};
 	int want = -1;
 	for (size_t i = 0; i < sizeof ops / sizeof *ops; i++)
@@ -900,7 +1216,8 @@ int main(int argc, char **argv)
 		usage();
 	const char *a = argc > 2 ? argv[2] : "";
 	bool on = !strcmp(a, "on");
-	if ((!strcmp(op, "network-time") || !strcmp(op, "autologin") || !strcmp(op, "auto-update") || !strcmp(op, "graphics-chip")) && !on && strcmp(a, "off"))
+	if ((!strcmp(op, "network-time") || !strcmp(op, "autologin") || !strcmp(op, "auto-update") || !strcmp(op, "graphics-chip") ||
+	     !strcmp(op, "two-finger-scroll")) && !on && strcmp(a, "off"))
 		usage();
 	if (!strcmp(op, "graphics-chip") || !strcmp(op, "graphics-chip-answer")) {
 		bool choose = !op[13];
@@ -941,6 +1258,8 @@ int main(int argc, char **argv)
 		login_wallpaper_remove();
 	else if (!strcmp(op, "brightness"))
 		brightness(a, argv[3]);
+	else if (!strcmp(op, "two-finger-scroll"))
+		two_finger_scroll(on);
 	else if (!strcmp(op, "keyboard"))
 		keyboard(a);
 	else if (!strcmp(op, "auto-update"))
@@ -955,5 +1274,7 @@ int main(int argc, char **argv)
 		printer_pause(a, !strcmp(op, "printer-pause"));
 	else if (!strcmp(op, "paper-size"))
 		paper_size(a);
+	else if (!strcmp(op, "network-address"))
+		network_address(a, argv[3], argv[4], argv[5], argv[6], argv[7]);
 	return 0;
 }

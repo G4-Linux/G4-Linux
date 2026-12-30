@@ -15,6 +15,7 @@
  *             tracking-speed=0       -100 (slow) to 100 (fast): libinput's Accel Speed
  *             natural-scrolling=no   content moves with the fingers
  *             control-click=yes      Control and a click are a right click (G4 Linux's input driver)
+ *             two-finger-scroll=no   two fingers scroll, on an ADB trackpad that can tell them from one
  *
  *   displays  [Night Tint] mode=off|on|scheduled, warmth=0-100, from=21:00, to=07:00
  *             [Screens LVDS-1 VGA-1]  one group for each set of screens connected:
@@ -37,7 +38,7 @@
 
 /* Which settings the file has: only those are applied at login, so someone who never
  * changed them keeps what X and the system's xorg.conf.d give. */
-enum { PREF_LAYOUT = 1, PREF_REPEAT = 2, PREF_TAP = 4, PREF_SPEED = 8, PREF_NATURAL = 16, PREF_CONTROL_CLICK = 32 };
+enum { PREF_LAYOUT = 1, PREF_REPEAT = 2, PREF_TAP = 4, PREF_SPEED = 8, PREF_NATURAL = 16, PREF_CONTROL_CLICK = 32, PREF_TWO_FINGERS = 64 };
 
 typedef struct {
 	unsigned set;           /* PREF_... */
@@ -49,6 +50,7 @@ typedef struct {
 	int tracking_speed;     /* -100 to 100 */
 	gboolean natural_scrolling;
 	gboolean control_click;
+	gboolean two_finger_scroll;
 } InputPrefs;
 
 typedef struct {
@@ -83,6 +85,12 @@ typedef struct {
 	gboolean adb_no_taps_typing; /* ...and pbbuttonsd ignores its taps while keys are typed */
 } PointerReport;
 void apply_pointers(Display *dpy, const InputPrefs *p, PointerReport *report);
+
+/* Two fingers that scroll on an ADB trackpad (kernel/patches/linux/0106): 1 on, 0 off, or -1 where no
+ * trackpad can tell two fingers from one, or it's a 2005 one, whose fingers libinput counts. */
+int two_fingers_now(void);
+/* As the account that logs in has it, which is off unless it was turned on: another account may have left it on. */
+void apply_two_fingers(const InputPrefs *p);
 
 /* ---- Sound: the alert bell, and the output ---- */
 

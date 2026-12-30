@@ -45,6 +45,7 @@
 #include <unistd.h>
 
 #include "picture.h"
+#include "g4battery.h"
 
 #define FACE 84
 #define BOX_W 200
@@ -68,6 +69,7 @@ static cairo_surface_t *face;
 static bool dark;                       /* the person's appearance: Dark */
 static bool fonts_ok;                   /* Pango may be used: once "ready" is said (or a picture kept had to be made) */
 static double battery = -1;
+static bool battery_unknown;        /* there is one, but how full it is isn't known (g4battery.h) */
 static bool charging;
 static int wifi = -1;                   /* -1: no Wi-Fi; 0: not joined; 3: joined */
 
@@ -215,12 +217,6 @@ static void read_appearance(void)
 		XFree(data);
 }
 
-static double number_in(const char *dir, const char *file)
-{
-	g_autofree char *path = g_build_filename(dir, file, NULL), *s = NULL;
-	return g_file_get_contents(path, &s, NULL, NULL) ? g_ascii_strtod(s, NULL) : -1;
-}
-
 /* As the menu bar finds them: the battery's charge, and whether Wi-Fi has joined a
  * network (its link up). (G4_LOCK_SAMPLE: some to show, for pictures in tests.) */
 static void read_hardware(void)
@@ -231,22 +227,9 @@ static void read_hardware(void)
 		wifi = 3;
 		return;
 	}
-	battery = -1;
-	charging = false;
-	g_autoptr(GDir) d = g_dir_open("/sys/class/power_supply", 0, NULL);
-	for (const char *n; d && (n = g_dir_read_name(d));) {
-		g_autofree char *dir = g_build_filename("/sys/class/power_supply", n, NULL);
-		double full = number_in(dir, "energy_full"), now_e = number_in(dir, "energy_now"), pc = number_in(dir, "capacity");
-		if (full > 0 && now_e >= 0)
-			battery = CLAMP(100 * now_e / full, 0, 100);
-		else if (pc >= 0)
-			battery = pc;
-		else
-			continue;
-		g_autofree char *path = g_build_filename(dir, "status", NULL), *st = NULL;
-		charging = g_file_get_contents(path, &st, NULL, NULL) && g_str_has_prefix(st, "Charging");
-		break;
-	}
+	gboolean c;
+	battery_unknown = g4_battery_look(&battery, &c);
+	charging = c;
 	wifi = -1;
 	g_autoptr(GDir) nd = g_dir_open("/sys/class/net", 0, NULL);
 	for (const char *n; nd && (n = g_dir_read_name(nd));) {
@@ -448,7 +431,7 @@ static void draw_status(cairo_t *cr)
 		}
 		x -= 30;
 	}
-	if (battery >= 0) {
+	if (battery >= 0 || battery_unknown) {
 		double by = my + 10;
 		cairo_new_path(cr);
 		cairo_set_source_rgba(cr, 1, 1, 1, .55);
@@ -457,6 +440,11 @@ static void draw_status(cairo_t *cr)
 		cairo_stroke(cr);
 		cairo_arc(cr, x - 24 + 23, by + 5.5, 1.8, -G_PI / 2, G_PI / 2);
 		cairo_fill(cr);
+		if (battery_unknown) {
+			cairo_set_source_rgba(cr, 1, 1, 1, .95);
+			g4_battery_question(cr, x - 24, by);
+			return;
+		}
 		if (charging)
 			cairo_set_source_rgb(cr, .18, .72, .32);
 		else

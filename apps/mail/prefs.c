@@ -1255,8 +1255,7 @@ static gpointer setup_thread(gpointer u)
 	if (!a->imap_host || !*a->imap_host)
 		ok = autoconfig_find(a, log, &s->err);
 	if (ok) {
-		const char *user = a->imap_user && *a->imap_user ? a->imap_user : a->email;
-		Imap *im = imap_connect(a->imap_host, a->imap_port, a->imap_sec == SEC_TLS, user, s->pass, s->bearer, &s->err);
+		Imap *im = account_try_imap(a, s->pass, s->bearer, &s->err);
 		if (!im) {
 			ok = FALSE;
 			if (s->err->code == MAIL_ERR_CERT)
@@ -1268,8 +1267,7 @@ static gpointer setup_thread(gpointer u)
 		}
 	}
 	if (ok) {
-		const char *user = a->smtp_user && *a->smtp_user ? a->smtp_user : a->email;
-		ok = smtp_check(a->smtp_host, a->smtp_port, a->smtp_sec == SEC_TLS, user, s->pass, s->bearer, &s->err);
+		ok = account_try_smtp(a, s->pass, s->bearer, &s->err);
 		if (!ok && s->err->code == MAIL_ERR_CERT)
 			s->cert = conn_take_cert_problem();
 		if (!ok)
@@ -1532,8 +1530,13 @@ static gboolean setup_done_cb(gpointer u)
 	/* show what was tried, to change by hand (not when it's only the app password a
 	 * provider Mail knows refused: its settings are right) */
 	gboolean known = s->a && provider_for_account(s->a) && s->err && s->err->code == MAIL_ERR_AUTH;
-	if (!s->manual_shown && !known && !s->bearer)
+	if (!s->manual_shown && !known && !s->bearer) {
 		show_manual(s, s->a);
+	} else if (s->manual_shown && s->a) {
+		/* (one that turned out to want STARTTLS says so) */
+		gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->isec), s->a->imap_sec == SEC_STARTTLS ? "starttls" : "tls");
+		gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->osec), s->a->smtp_sec == SEC_STARTTLS ? "starttls" : "tls");
+	}
 	account_free(s->a);
 	s->a = NULL;
 	g_clear_error(&s->err);
@@ -1567,6 +1570,29 @@ static void setup_signed_in(const char *refresh, const char *access, int expires
 	account_use_provider(s->a, setup_provider(s));
 	set_busy(s, TRUE, _("Signed in. Checking your mail…"));
 	s->thread = g_thread_new("mail-setup", setup_thread, s);
+}
+
+/* The servers typed by hand: what's missing, and the pointer into its field. (Neither of them: they're looked up.) */
+static const char *servers_missing(Setup *s)
+{
+	GtkWidget *host[] = {s->ihost, s->ohost}, *port[] = {s->iport, s->oport};
+	gboolean given[2];
+	for (int i = 0; i < 2; i++) {
+		char *t = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(host[i]))));
+		given[i] = *t != 0;
+		g_free(t);
+	}
+	if (!given[0] && !given[1])
+		return NULL;
+	for (int i = 0; i < 2; i++) {
+		int p = atoi(gtk_entry_get_text(GTK_ENTRY(port[i])));
+		if (given[i] && p > 0 && p < 65536)
+			continue;
+		gtk_widget_grab_focus(given[i] ? port[i] : host[i]);
+		return given[i] ? _("Enter the port, a number.")
+				: i ? _("Enter the outgoing (SMTP) server as well.") : _("Enter the incoming (IMAP) server as well.");
+	}
+	return NULL;
 }
 
 static void start_signin(Setup *s)
@@ -1605,6 +1631,11 @@ static void start_signin(Setup *s)
 		}
 		wipe_free(s->pass);
 		s->pass = g_strdup(pass);
+	}
+	const char *missing = s->manual_shown ? servers_missing(s) : NULL;
+	if (missing) {
+		gtk_label_set_text(GTK_LABEL(s->status), missing);
+		return;
 	}
 	account_free(s->a);
 	s->a = setup_account(s);

@@ -23,6 +23,53 @@ By hand, with every update:
 
 Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. Everything up to update 22 has since been installed on that PowerBook.
 
+## Update 23
+
+- Fixed: **Browser:** Selecting text upwards past a quote in a forum's answer field stopped the page for up to 64 seconds. Now it takes 0.2.
+- Fixed: **iMac G4 of 2002:** Its own graphics chip draws the desktop. The screen used to go dark, and only Safe graphics worked.
+- Fixed: **iMac G4 of 2003:** The screen's light keeps its strength with the chip's own driver.
+- Fixed: **iMac G4:** An empty plug for a second screen isn't taken for a screen.
+- Faster: **Desktop:** On the GeForce FX, windows move at 58 pictures a second, not 30, and open, close and slip into the Dock as smoothly.
+- Faster: **Films:** Beside a film in full screen the desktop's effects take 1 % of the processor, not 40. In 480p, picture and sound stay together.
+- Fixed: **GeForce FX:** A film or window beside a 3D program no longer lacks parts of its picture: 16 of 100 in our test before, none now.
+- Fixed: **mpv:** The comma key goes one picture back again. It ended mpv.
+- Fixed: **Desktop:** After a film or game in full screen, no old picture is left beside it.
+- Fixed: **Browser:** A page stops scrolling when the key is let go. A slow one went on for seconds.
+- Fixed: **iMac G4 of 2002:** The light goes off with the screen, and its brightness can be set.
+- New: **Older trackpads:** Two fingers scroll on PowerBooks and iBooks from before 2005. It's a switch in System Settings, off at first.
+- Faster: **Browser:** Moving pictures in a page have a share of the time. A page with four of them takes 18 % of the processor, not 66.
+- Fixed: **Browser:** Forums no longer take you for a stranger after each page, and accept posts and reactions again.
+- Fixed: **Browser:** The scroll bars can be seen well, in light and in dark pages.
+- New: **Browser:** A page that hangs can be stopped with one click, while the rest goes on.
+- New: **Browser:** The first window opens with a page of one's own.
+- New: **Browser:** Bookmarks are on the start page.
+- New: **Browser:** A bookmarks bar, off at first.
+- New: **Browser:** A site's articles can always open in Reader, without loading the page around them.
+- New: **Browser:** It offers the light edition that a few news sites have. A CNN article is 623 KB there, not 5,307.
+- New: **Browser:** Bookmarks from Firefox, Chrome, Brave and Safari can be imported.
+- Faster: **Hard disks:** On the power adapter they no longer park their heads all the time, on a 17-inch PowerBook twice a minute. Now not once in 25.
+- Faster: **Network:** A question for a website's address that gets lost is asked again after one second, not five.
+- New: **Network:** A fixed address can be set in System Settings.
+- Fixed: **12-inch PowerBook G4 at 1.5 GHz:** The fan turns slowly and evenly. It used to stop and start.
+- Faster: **GeForce2 MX to GeForce4 MX:** Launchpad opens in a fifth of a second. It could take seven.
+- Fixed: **GeForce2 MX to GeForce4 MX:** Doom no longer ends as it opens.
+- Fixed: **Mail:** The arrow keys, Home and End move through the messages again.
+- Fixed: **Mail:** Setting up one's own mail server, it says which field is empty.
+- New: **Mail:** It finds out whether a server's port wants TLS or STARTTLS.
+- New: **Mail:** It knows the servers of Fasthosts and Livemail.
+- New: **Help:** Text in the team's messages can be copied.
+- Fixed: **Help:** The pointer stays in sight while an answer is written.
+- New: **Help:** A sound and a notification say that a message has come.
+- Fixed: **Battery:** A worn battery's nonsense no longer brings warnings that it's empty.
+- Fixed: **Energy:** The battery's power is shown again.
+- New: **Login window and lock screen:** They show the battery.
+- Fixed: **Music:** A CD comes out even when the drive holds on to it.
+- Fixed: **Eject key:** The same for the key.
+- Fixed: **System Information:** It says so when there is no temperature sensor.
+- New: **Benchmark:** A page shows the road to the graphics chip, every clock on it, and measures how much it carries.
+- New: **App Store:** Inkscape, Scribus, FileZilla, Liferea, Sudoku and the Marathon trilogy, for owners to try first.
+- New: **Files:** The shared folders of a Windows PC, with Windows Sharing from the App Store.
+
 ## Update 22
 
 - Faster: **12-inch PowerBook G4 at 1 GHz:** Pictures reach the graphics chip over AGP: a page's picture takes 13 thousandths of a second, not 30 to 32.

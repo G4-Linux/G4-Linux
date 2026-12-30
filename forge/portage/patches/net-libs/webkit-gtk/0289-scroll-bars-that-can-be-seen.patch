@@ -1,0 +1,31 @@
+Scroll bars that can be seen (G4 Linux).
+The handle was black or white at a fifth of full strength: 1.6 to 1 against a white page, 1.9 to 1 against a dark one, which on
+an old panel is next to nothing. Now 3.4 to 1 and 3.8 to 1, and more under the pointer and while it is held. Calculated from the
+colours; people need about 3 to 1 for the parts of a window (WCAG 2.2, 1.4.11).
+
+--- a/Source/WebCore/platform/adwaita/AdwaitaScrollbarPainter.h
++++ b/Source/WebCore/platform/adwaita/AdwaitaScrollbarPainter.h
+@@ -49,17 +49,17 @@
+ static constexpr auto scrollbarBorderColorLight = Color::black.colorWithAlphaByte(38);
+ static constexpr auto overlayThumbBorderColorLight = Color::white.colorWithAlphaByte(102);
+ static constexpr auto overlayTroughColorLight = Color::black.colorWithAlphaByte(25);
+-static constexpr auto thumbHoveredColorLight = Color::black.colorWithAlphaByte(102);
+-static constexpr auto thumbPressedColorLight = Color::black.colorWithAlphaByte(153);
+-static constexpr auto thumbColorLight = Color::black.colorWithAlphaByte(51);
++static constexpr auto thumbHoveredColorLight = Color::black.colorWithAlphaByte(140);
++static constexpr auto thumbPressedColorLight = Color::black.colorWithAlphaByte(166);
++static constexpr auto thumbColorLight = Color::black.colorWithAlphaByte(115);
+ 
+ static constexpr auto scrollbarBackgroundColorDark = SRGBA<uint8_t> { 30, 30, 30 };
+ static constexpr auto scrollbarBorderColorDark = Color::white.colorWithAlphaByte(38);
+ static constexpr auto overlayThumbBorderColorDark = Color::black.colorWithAlphaByte(51);
+ static constexpr auto overlayTroughColorDark = Color::white.colorWithAlphaByte(25);
+-static constexpr auto thumbHoveredColorDark = Color::white.colorWithAlphaByte(102);
+-static constexpr auto thumbPressedColorDark = Color::white.colorWithAlphaByte(153);
+-static constexpr auto thumbColorDark = Color::white.colorWithAlphaByte(51);
++static constexpr auto thumbHoveredColorDark = Color::white.colorWithAlphaByte(140);
++static constexpr auto thumbPressedColorDark = Color::white.colorWithAlphaByte(178);
++static constexpr auto thumbColorDark = Color::white.colorWithAlphaByte(102);
+ 
+ struct State {
+     bool enabled { false };

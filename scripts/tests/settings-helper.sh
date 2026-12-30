@@ -148,11 +148,31 @@ for a in "nv_backlight 17" "nv_backlight -1" "nv_backlight 1e1" "../../../etc 1"
 	run brightness $a; [ $st != 0 ] && pass "brightness refuses '$a'" || fail "brightness took '$a'"
 done
 
+echo "== two-finger-scroll (the kernel's two files, pretend)"
+P=$R/sys/module/adbhid/parameters; two() { sudo cat $P/two_finger_scroll 2>/dev/null; }
+run two-finger-scroll on; [ $st != 0 ] && pass "two-finger-scroll with no such file: refused ($msg)" || fail "two-finger-scroll without the file: taken"
+sudo mkdir -p $P; echo 0 | sudo tee $P/two_finger_pads > /dev/null; echo N | sudo tee $P/two_finger_scroll > /dev/null
+run two-finger-scroll on; [ $st != 0 ] && [ "$(two)" = N ] && pass "... with a trackpad that can't: refused, nothing written ($msg)" || fail "two-finger-scroll, no pad: st=$st $(two)"
+echo 1 | sudo tee $P/two_finger_pads > /dev/null
+run two-finger-scroll on; [ $st = 0 ] && [ "$(two)" = 1 ] && pass "two-finger-scroll on: 1" || fail "two-finger-scroll on: st=$st $msg $(two)"
+[ "$(asked)" = org.g4linux.settings.two-finger-scroll ] && pass "action org.g4linux.settings.two-finger-scroll" || fail "action: $(asked)"
+run two-finger-scroll off; [ $st = 0 ] && [ "$(two)" = 0 ] && pass "two-finger-scroll off: 0" || fail "two-finger-scroll off: st=$st $msg $(two)"
+for a in "" 1 yes "on off" "on;id" "../x"; do run two-finger-scroll $a; [ $st != 0 ] && [ "$(two)" = 0 ] && pass "two-finger-scroll refuses '$a'" || fail "two-finger-scroll took '$a'"; done
+
 echo "== keyboard"
 run keyboard gb-mac
 [ $st = 0 ] && [ "$(ran)" = "g4-setup --keyboard gb-mac" ] && pass "keyboard gb-mac: g4-setup --keyboard gb-mac" || fail "keyboard: st=$st $msg"
 [ "$(asked)" = org.g4linux.settings.keyboard ] && pass "action org.g4linux.settings.keyboard" || fail "action: $(asked)"
 for k in 'nz-mac;id' dvorak '../x' '--root'; do run keyboard "$k"; [ $st != 0 ] && pass "keyboard refuses '$k'" || fail "keyboard took '$k'"; done
+
+echo "== network-address (whether an address works, and going back: network-address.py)"
+D=$R/etc/dhcpcd.conf; before=$(cat $D)
+run network-address wired eth0 192.168.1.20 24 192.168.1.1 192.168.1.1
+[ $st = 0 ] && grep -q '^static ip_address=192.168.1.20/24$' $D && [ "$(head -3 $D)" = "$before" ] && [ "$(stat -c '%U %a' $D)" = "root 644" ] &&
+	pass "network-address: in dhcpcd.conf, after the owner's lines" || fail "network-address: st=$st $msg $(cat $D)"
+[ "$(asked)" = org.g4linux.settings.network-address ] && pass "action org.g4linux.settings.network-address" || fail "action: $(asked)"
+run network-address wired eth0 192.168.1.20 24 192.168.2.1 ""; [ $st != 0 ] && pass "network-address refuses a router elsewhere ($msg)" || fail "network-address took a router elsewhere"
+run network-address wired eth0 automatic "" "" ""; [ $st = 0 ] && [ "$(cat $D)" = "$before" ] && pass "network-address automatic: as before" || fail "network-address automatic: st=$st $msg $(cat $D)"
 
 echo "== anything else"
 run bogus; [ $st = 127 ] && [ "$(asked)" = org.freedesktop.policykit.exec ] &&

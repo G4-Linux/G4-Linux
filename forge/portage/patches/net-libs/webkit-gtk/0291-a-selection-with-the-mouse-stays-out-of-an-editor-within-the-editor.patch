@@ -1,0 +1,56 @@
+A selection made with the mouse stays out of an editor within the editor (G4 Linux).
+An editable element can hold another one, with something that isn't editable around it: a quote in a
+post is made like that. A selection is to stay in the editable element where it began, but that was
+looked up at its start, and when it's made upward, that's where the mouse is; and an editable element
+inside the first one was not looked for at all. So a selection from below went up into the quote, and
+the keyboard's focus went there too. Editors listen for that: they put back the selection there was
+before, the focus went back to the post, they mended the selection, the focus went to the quote, and
+so on, each time inside the one before, until the script's stack was full. On a PowerBook G4 the
+page stood still for up to 64 s. Going on upward past the quote wasn't possible either.
+Now what isn't editable inside an editable element counts as one thing: the selection ends before or
+after it, and goes past it with the mouse. So it is in Chrome. WebKitGTK 2.54.5 and WebKit's main
+branch of 30 December 2026 still do it the old way. No switch.
+Test: scripts/tests/browser-drag-past-quote.py
+
+--- a/Source/WebCore/page/EventHandler.cpp
++++ b/Source/WebCore/page/EventHandler.cpp
+@@ -1003,10 +1003,28 @@ bool EventHandler::handleMousePressEvent(const MouseEventWithHitTestResults& eve
+     return swallowEvent;
+ }
+ 
++// A part of an editable element that isn't editable itself counts as one thing for a selection that began outside of it,
++// even if there's an editable element inside (a quote in a post, for instance): the selection ends before or after it.
++static VisiblePosition positionOutsideNonEditablePart(const VisiblePosition& position, const Position& base, const Element& editableElement)
++{
++    RefPtr<Node> part;
++    RefPtr<Node> node = position.deepEquivalent().containerNode();
++    for (; node && node != &editableElement; node = node->parentNode()) {
++        if (!node->hasEditableStyle())
++            part = node;
++    }
++    if (!node || !part)
++        return position;
++    auto before = positionInParentBeforeNode(part.get());
++    return before < base ? positionInParentAfterNode(part.get()) : before;
++}
++
+ VisiblePosition EventHandler::selectionExtentRespectingEditingBoundary(const VisibleSelection& selection, const LayoutPoint& localPoint, Node* targetNode)
+ {
+     FloatPoint selectionEndPoint = localPoint;
+-    RefPtr editableElement = selection.rootEditableElement();
++    // Where the selection began, and not VisibleSelection::rootEditableElement(), which is where it starts: when it's
++    // made upward, that's where the mouse is.
++    RefPtr editableElement = editableRootForPosition(selection.base());
+ 
+     if (!targetNode || !targetNode->renderer())
+         return VisiblePosition();
+@@ -1021,7 +1039,8 @@ VisiblePosition EventHandler::selectionExtentRespectingEditingBoundary(const Vis
+         adjustedTarget = editableElement;
+     }
+ 
+-    return adjustedTarget->renderer()->visiblePositionForPoint(LayoutPoint(selectionEndPoint), HitTestSource::User);
++    auto position = adjustedTarget->renderer()->visiblePositionForPoint(LayoutPoint(selectionEndPoint), HitTestSource::User);
++    return editableElement ? positionOutsideNonEditablePart(position, selection.base(), *editableElement) : position;
+ }
+ 
+ #if ENABLE(DRAG_SUPPORT)

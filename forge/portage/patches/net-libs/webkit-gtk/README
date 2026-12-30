@@ -380,6 +380,23 @@ Tools: overlay/.shchk/jsperf (not published).
              WEBKIT_ENDLESS_ANIMATIONS_IN_FULL=1
 0287         ours: when a page scrolls, 0024's moving leaves out what the page draws again anyway: a bar at the top or a button in
              the corner stands still; it used to move along and jump back some milliseconds later, at each step
+0288         ours: after each page WebKit asks whether a site's service worker has changed; that request says now that it is the
+             site's own, so libsoup sends the site's cookies along. Without them a forum took people for strangers and refused
+             their posts.
+0289         ours: the scroll bar's handle has 3.4 to 1 against a white page and 3.8 to 1 against a dark one, not 1.6 and 1.9.
+0290         ours: moving pictures (animated WebP, GIF, PNG) that repeat for ever have a third of the time in their first two
+             rounds and a tenth afterwards, all together. Four of them on a page took 66 % of a PowerBook, now 18 %. Off with
+             WEBKIT_MOVING_PICTURES_IN_FULL=1
+0291         ours: a selection made with the mouse stays out of an editor within the editor, as a quote in a post is made: it ends
+             before or after it, or goes past it. Upward it went in, and the keyboard's focus with it; an editor that puts the old
+             selection back when the focus moves then went round without end, and the page stood still. Only the drag with the mouse
+             (EventHandler::selectionExtentRespectingEditingBoundary). No switch. scripts/tests/browser-drag-past-quote.py. WebKitGTK
+             2.54.5 and WebKit's main branch (30 December 2026) still have the fault; Chrome does it as we do now.
+0292         ours: a page stops when an arrow or page key is let go. One that takes longer to draw than the key to repeat got one
+             repeat a picture and all the others afterwards: with 150 ms a picture, 36 more steps after two seconds. Now the
+             repeats that came while it was drawn go to it together when the picture has arrived, and those that still wait when
+             the key is let go are dropped; letters never are. Only in the window's process (WebPageProxy). No switch.
+             scripts/tests/browser-held-keys.py. WebKitGTK 2.54.5 and WebKit's main branch (31 December 2026) still have the fault.
 
 Styles, tested
 --------------

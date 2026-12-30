@@ -75,6 +75,8 @@ src_install() {
 	# The shutter, for screenshots (made by make-shutter.py: nothing recorded).
 	insinto /usr/share/g4linux/sounds
 	doins shutter.wav
+	# The team wrote, in a help session (made by make-message.py: nothing recorded).
+	doins message.wav
 	# Programs that packages add to the Programs menu (menu.conf's form).
 	keepdir /usr/share/g4linux/menu.d
 	# The App Store installs and removes with `g4`, as root, with the owner's password.

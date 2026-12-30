@@ -1,0 +1,23 @@
+nouveau (GeForce 256 to GeForce4, Mesa Amber 21.3.9): nothing to flush once the push buffer is gone
+
+nouveau_context_deinit deletes the push buffer, then calls _mesa_free_context_data. If no
+context is current, that makes this one current for a moment, and on letting go of it
+_mesa_make_current asks the driver to flush it: nouveau_flush then read the channel of a push
+buffer that was no longer there. The program ended with a segmentation fault at address 4.
+
+It takes only a context that's destroyed while none is current, for instance one that turns
+out to have a lower OpenGL version than the program asked for.
+
+--- a/src/mesa/drivers/dri/nouveau/nouveau_driver.c
++++ b/src/mesa/drivers/dri/nouveau/nouveau_driver.c
+@@ -69,6 +69,10 @@
+ 	struct nouveau_context *nctx = to_nouveau_context(ctx);
+ 	struct nouveau_pushbuf *push = context_push(ctx);
+ 
++	/* Gone already, or never made: the context is being taken down. */
++	if (!push)
++		return;
++
+ 	PUSH_KICK(push);
+ 
+ 	if (ctx->DrawBuffer && _mesa_is_winsys_fbo(ctx->DrawBuffer) &&

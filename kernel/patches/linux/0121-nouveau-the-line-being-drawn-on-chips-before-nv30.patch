@@ -1,0 +1,30 @@
+nouveau: the line being drawn on chips before NV30
+
+nouveau reads the line the screen is at from 0x600868. On a GeForce4 MX (NV17 and NV18) that stands still, whatever the
+screen does: the times of the pictures worked out from it are wrong, and drm's count of them goes back and forth.
+Programs that wait for the next picture then wait for much too long.
+
+The line alone is in the low 11 bits of 0x600808, on NV17 and NV18 as on NV34. So chips before NV30 are read there.
+Without the place in the line the time is off by one line at most, about 20 microseconds.
+
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/disp/nv04.c	2026-12-30 22:18:05.811773441 +1300
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/disp/nv04.c	2026-12-30 22:18:05.827948161 +1300
+@@ -44,7 +44,17 @@
+ nv04_head_rgpos(struct nvkm_head *head, u16 *hline, u16 *vline)
+ {
+ 	struct nvkm_device *device = head->disp->engine.subdev.device;
+-	u32 data = nvkm_rd32(device, 0x600868 + (head->id * 0x2000));
++	u32 data;
++
++	/* Before NV30 0x600868 stands still. The line alone is in 0x600808. */
++	if (device->card_type < NV_30) {
++		data = nvkm_rd32(device, 0x600808 + (head->id * 0x2000));
++		*hline = 0;
++		*vline = data & 0x000007ff;
++		return;
++	}
++
++	data = nvkm_rd32(device, 0x600868 + (head->id * 0x2000));
+ 	*hline = (data & 0xffff0000) >> 16;
+ 	*vline = (data & 0x0000ffff);
+ }

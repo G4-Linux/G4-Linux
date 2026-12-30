@@ -42,7 +42,7 @@
 #define REPORT "/usr/bin/g4-report"
 #define IDEA "/usr/libexec/g4linux/g4-idea"
 
-static GtkWidget *win, *dot, *status_title, *status_detail, *running_label, *views, *switcher, *notes_page,
+static GtkWidget *win, *dot, *status_title, *status_detail, *running_line, *views, *switcher, *notes_page,
 	*notes_box, *log_page, *log_view, *start_button, *stop_button, *report_button, *report_result,
 	*pages, *idea_text, *idea_send, *idea_spin, *idea_result, *ideas_box, *reply_box, *reply_says, *reply_text, *reply_send;
 static char *machine_name, *machine_detail, *machine_icon;
@@ -195,13 +195,65 @@ G_GNUC_PRINTF(2, 3) static void markup(GtkWidget *label, const char *fmt, ...)
 		gtk_label_set_markup(GTK_LABEL(label), m);
 }
 
+/* What runs now, a line of its own. It's drawn, and isn't a label: a label whose words change has the whole window
+ * measured and laid out again, and these change twice for every command. */
+static char *running_now;
+
+static PangoLayout *running_layout(GtkWidget *w, const char *what)
+{
+	PangoLayout *l = gtk_widget_create_pango_layout(w, NULL);
+	g_autofree char *m = g_markup_printf_escaped("<small>Running now:  <tt>%s</tt></small>", what);
+	pango_layout_set_markup(l, m, -1);
+	pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+	return l;
+}
+
+static gboolean on_running_draw(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)u;
+	if (running_now) {
+		g_autoptr(PangoLayout) l = running_layout(w, running_now);
+		pango_layout_set_width(l, gtk_widget_get_allocated_width(w) * PANGO_SCALE);
+		gtk_render_layout(gtk_widget_get_style_context(w), cr, 0, 0, l);
+	}
+	return FALSE;
+}
+
+/* As high as a line of it, in the letters it has. */
+static void on_running_style(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	int h, was;
+	g_autoptr(PangoLayout) l = running_layout(w, "x");
+	pango_layout_get_pixel_size(l, NULL, &h);
+	gtk_widget_get_size_request(w, NULL, &was);
+	if (h != was)
+		gtk_widget_set_size_request(w, -1, h);
+}
+
+static void running(const char *what)
+{
+	if (!g_strcmp0(running_now, *what ? what : NULL))
+		return;
+	g_free(running_now);
+	running_now = *what ? g_strdup(what) : NULL;
+	gtk_widget_queue_draw(running_line);
+}
+
 static void text(GtkWidget *label, const char *t)
 {
 	if (g_strcmp0(gtk_label_get_label(GTK_LABEL(label)), t) || gtk_label_get_use_markup(GTK_LABEL(label)))
 		gtk_label_set_text(GTK_LABEL(label), t);
 }
 
-/* What the team found and fixed, and what its owner wrote back, newest last. */
+static void copy_note(GtkButton *b, gpointer what)
+{
+	(void)b;
+	gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), what, -1);
+}
+
+/* What the team found and fixed, and what its owner wrote back, newest last. The words can be selected and copied: an
+ * address or a command is easily mistyped. */
 static void show_notes(gboolean *arrived)
 {
 	g_autofree char *text = NULL, *f = state_file("notes");
@@ -217,13 +269,16 @@ static void show_notes(gboolean *arrived)
 	if (all == lines_shown)
 		return;
 	*arrived = notes_shown >= 0 && n > notes_shown;
+	int old = lines_shown > 0 && all > lines_shown ? lines_shown : 0;     /* (these stay: something may be selected) */
 	notes_shown = n, lines_shown = all;
-	GList *kids = gtk_container_get_children(GTK_CONTAINER(notes_box));
-	for (GList *k = kids; k; k = k->next)
-		gtk_widget_destroy(k->data);
-	g_list_free(kids);
+	if (!old) {
+		GList *kids = gtk_container_get_children(GTK_CONTAINER(notes_box));
+		for (GList *k = kids; k; k = k->next)
+			gtk_widget_destroy(k->data);
+		g_list_free(kids);
+	}
 	for (char **l = lines; *l; l++) {
-		if (!**l)
+		if (!**l || old-- > 0)
 			continue;
 		char *tab = strchr(*l, '\t');
 		const char *kind = tab ? (*tab = 0, *l) : "info", *what = tab ? tab + 1 : *l;
@@ -239,8 +294,18 @@ static void show_notes(gboolean *arrived)
 		gtk_label_set_xalign(GTK_LABEL(row), 0);
 		gtk_label_set_line_wrap(GTK_LABEL(row), TRUE);
 		gtk_label_set_line_wrap_mode(GTK_LABEL(row), PANGO_WRAP_WORD_CHAR);     /* (a long address would widen the window) */
-		gtk_label_set_max_width_chars(GTK_LABEL(row), 62);
-		gtk_box_pack_start(GTK_BOX(notes_box), row, FALSE, FALSE, 0);
+		gtk_label_set_max_width_chars(GTK_LABEL(row), 58);
+		gtk_label_set_selectable(GTK_LABEL(row), TRUE);
+		GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+		GtkWidget *copy = gtk_button_new_from_icon_name("edit-copy-symbolic", GTK_ICON_SIZE_MENU);
+		gtk_button_set_relief(GTK_BUTTON(copy), GTK_RELIEF_NONE);
+		gtk_widget_set_valign(copy, GTK_ALIGN_START);
+		gtk_widget_set_tooltip_text(copy, "Copy");
+		atk_object_set_name(gtk_widget_get_accessible(copy), "Copy");
+		g_signal_connect_data(copy, "clicked", G_CALLBACK(copy_note), g_strdup(what), (GClosureNotify)(void (*)(void))g_free, 0);
+		gtk_box_pack_start(GTK_BOX(line), row, TRUE, TRUE, 0);
+		gtk_box_pack_end(GTK_BOX(line), copy, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(notes_box), line, FALSE, FALSE, 0);
 	}
 	gtk_widget_show_all(notes_box);
 	g_autofree char *title = g_strdup_printf("Found and Fixed (%d)", n);
@@ -286,9 +351,24 @@ static void reply_say(void)
 			 : asked ? "The G4 Linux team has written to you. You can answer here:" : "You can write to the G4 Linux team here:");
 }
 
+/* A text field of GTK's hides the pointer at a key, and it's shown again only once the program has seen it move. Until
+ * then it's missing, over the whole window if the program is busy just then. Here it stays in sight: the field's own
+ * window has its pointer for text again as soon as something was typed. */
+static void keep_pointer(void)
+{
+	GdkWindow *in = gtk_widget_get_window(reply_text);
+	if (!in)
+		return;
+	g_autoptr(GList) own = gdk_window_get_children_with_user_data(in, reply_text);
+	g_autoptr(GdkCursor) c = gdk_cursor_new_from_name(gtk_widget_get_display(reply_text), "text");
+	for (GList *l = own; l; l = l->next)
+		gdk_window_set_cursor(l->data, c);
+}
+
 static void on_reply_typed(GtkEditable *e, gpointer u)
 {
 	(void)e; (void)u;
+	keep_pointer();
 	gtk_widget_set_sensitive(reply_send, has_words(gtk_entry_get_text(GTK_ENTRY(reply_text))));
 	reply_say();
 }
@@ -315,9 +395,9 @@ static void on_reply(GtkWidget *w, gpointer u)
 }
 
 /* Every command the team ran, as it ran. The log only grows while a session lasts, so
- * only what is new is read and added at the end: reading it all and laying it all out
- * again for each command cost a G4 most of a second each time, 20-30% of its processor
- * while the team worked. The view keeps the last LOG_KEEP lines or a quarter more (the
+ * only what is new is read, and it's added at the end once Everything Run is in front:
+ * reading it all and laying it all out again for each command cost a G4 most of a second
+ * each time, 20-30% of its processor while the team worked. The view keeps the last LOG_KEEP lines or a quarter more (the
  * count in its title is of them all), and follows the end only if it was showing the end. */
 #define LOG_KEEP 400
 static struct {
@@ -327,6 +407,9 @@ static struct {
 	int count;
 	gboolean refused, any;
 	gboolean follow;        /* following the end, unless its owner has scrolled away from it */
+	GString *waiting;       /* read, and not in the view yet: put there once Everything Run is in front */
+	int lines;              /* ...how many lines that is */
+	gboolean instead;       /* ...so many that nothing of what the view has is kept */
 } lg = {.follow = TRUE};
 
 /* To the end of Everything Run, once what was added is laid out: the scroll bar moved
@@ -369,7 +452,65 @@ static gboolean on_log_scrolled(GtkWidget *w, GdkEvent *e, gpointer u)
 	return FALSE;
 }
 
-/* Everything Run brought to the front: at its end, if it was following it. */
+/* What was read is put into Everything Run while it's in front, and otherwise as it comes there: what nobody looks at
+ * needn't be laid out. */
+static void log_fill(void)
+{
+	if (!lg.waiting || !lg.waiting->len || !gtk_widget_get_mapped(log_view))
+		return;
+	GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(log_view));
+	if (lg.instead)
+		gtk_text_buffer_set_text(b, "", 0);
+	GtkTextIter end;
+	gtk_text_buffer_get_end_iter(b, &end);
+	gtk_text_buffer_insert(b, &end, lg.waiting->str, lg.waiting->len);
+	g_string_truncate(lg.waiting, 0);
+	lg.lines = 0, lg.instead = FALSE;
+	int lines = gtk_text_buffer_get_line_count(b);
+	if (lines > LOG_KEEP + LOG_KEEP / 4) {      /* (now and then, not every line) */
+		GtkTextIter a, z;
+		gtk_text_buffer_get_start_iter(b, &a);
+		gtk_text_buffer_get_iter_at_line(b, &z, lines - LOG_KEEP);
+		gtk_text_buffer_delete(b, &a, &z);
+	}
+	if (lg.follow)
+		log_to_end();
+}
+
+/* The lines of OUT wait for that, the last LOG_KEEP of them or a quarter more. */
+static void log_wait(const GString *out)
+{
+	if (!lg.waiting)
+		lg.waiting = g_string_new(NULL);
+	g_string_append_len(lg.waiting, out->str, out->len);
+	for (gsize i = 0; i < out->len; i++)
+		lg.lines += out->str[i] == '\n';
+	if (lg.lines > LOG_KEEP + LOG_KEEP / 4) {
+		const char *at = lg.waiting->str;
+		for (; lg.lines >= LOG_KEEP; lg.lines--)
+			at = strchr(at, '\n') + 1;
+		g_string_erase(lg.waiting, 0, at - lg.waiting->str);
+		lg.instead = TRUE;
+	}
+}
+
+/* Everything Run comes to the front, and what waited is put in. It may be a lot: the view goes to the end by itself then,
+ * and works out where the lines before are afterwards. */
+static void on_log_mapped(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	log_fill();
+	if (lg.follow) {
+		GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(w));
+		GtkTextIter end;
+		gtk_text_buffer_get_end_iter(b, &end);
+		GtkTextMark *m = gtk_text_buffer_get_mark(b, "end");
+		if (!m)         /* (it stays behind whatever is added) */
+			m = gtk_text_buffer_create_mark(b, "end", &end, FALSE);
+		gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(w), m, 0, FALSE, 0, 0);
+	}
+}
+
 static void on_view_shown(GObject *o, GParamSpec *p, gpointer u)
 {
 	(void)o; (void)p; (void)u;
@@ -443,6 +584,9 @@ static void show_log(void)
 		/* No log, or a new one: start again. */
 		if (lg.read || lg.any)
 			gtk_text_buffer_set_text(b, "", 0);
+		if (lg.waiting)
+			g_string_truncate(lg.waiting, 0);
+		lg.lines = 0, lg.instead = FALSE;
 		lg.ino = have ? (guint64)st.st_ino : 0;
 		lg.read = 0, lg.count = 0, lg.refused = lg.any = FALSE, lg.follow = TRUE;
 		g_string_truncate(lg.partial, 0);
@@ -470,19 +614,9 @@ static void show_log(void)
 		}
 		g_string_erase(lg.partial, 0, start - lg.partial->str);
 		if (out->len) {
-			GtkTextIter end;
-			gtk_text_buffer_get_end_iter(b, &end);
-			gtk_text_buffer_insert(b, &end, out->str, out->len);
 			lg.any = TRUE;
-			int lines = gtk_text_buffer_get_line_count(b);
-			if (lines > LOG_KEEP + LOG_KEEP / 4) {      /* (now and then, not every line) */
-				GtkTextIter a, z;
-				gtk_text_buffer_get_start_iter(b, &a);
-				gtk_text_buffer_get_iter_at_line(b, &z, lines - LOG_KEEP);
-				gtk_text_buffer_delete(b, &a, &z);
-			}
-			if (lg.follow)
-				log_to_end();
+			log_wait(out);
+			log_fill();
 		}
 		g_string_free(out, TRUE);
 	}
@@ -592,18 +726,13 @@ static gboolean refresh(gpointer u)
 				   "Every command they run shows here, and Stop ends it at once. You choose how long it may "
 				   "last, from four hours to two days, and it carries on if the Mac restarts.");
 	}
-	/* What runs now: its line kept while the session lasts, empty between commands, so
-	 * that the window isn't laid out again twice for every command. */
-	const char *running = get(s, "running");
-	if (*running) {
-		/* (No more of it than the line has room for: the rest would be cut off anyway,
-		 * after being laid out.) */
-		g_autofree char *start = g_utf8_strlen(running, -1) > 110 ? g_utf8_substring(running, 0, 110) : NULL;
-		markup(running_label, "<small>Running now:  <tt>%s%s</tt></small>", start ? start : running, start ? "…" : "");
-	}
-	else
-		markup(running_label, "<small> </small>");
-	gtk_widget_set_visible(running_label, active);
+	/* What runs now: its line kept while the session lasts, empty between commands. (No more of it than the line has room
+	 * for: the rest would be cut off anyway, after being laid out.) */
+	const char *command = get(s, "running");
+	g_autofree char *start = g_utf8_strlen(command, -1) > 110 ? g_utf8_substring(command, 0, 110) : NULL;
+	g_autofree char *cut = start ? g_strconcat(start, "…", NULL) : NULL;
+	running(cut ? cut : command);
+	gtk_widget_set_visible(running_line, active);
 	gtk_widget_set_visible(start_button, !active);
 	gtk_widget_set_visible(stop_button, active);
 	gtk_widget_set_sensitive(start_button, !busy);
@@ -1404,6 +1533,8 @@ static const G4Menu menu[] = {
 
 static void activate(GtkApplication *app, gpointer u)
 {
+	/* (The notes can be selected. A click into the window mustn't select a whole one.) */
+	g_object_set(gtk_settings_get_default(), "gtk-label-select-on-focus", FALSE, NULL);
 	(void)u;
 	if (win) {
 		gtk_window_present(GTK_WINDOW(win));
@@ -1479,14 +1610,11 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_box_pack_start(GTK_BOX(s), srow, FALSE, FALSE, 0);
 	status_detail = wrapped("");
 	gtk_box_pack_start(GTK_BOX(s), status_detail, FALSE, FALSE, 0);
-	running_label = gtk_label_new(NULL);
-	gtk_label_set_xalign(GTK_LABEL(running_label), 0);
-	gtk_label_set_ellipsize(GTK_LABEL(running_label), PANGO_ELLIPSIZE_END);
-	/* Asking for no width of its own: it has the section's, whatever runs. (Asking for the
-	 * command's width, it widened the window with each command and narrowed it after, and
-	 * Everything Run, a window's width of wrapped lines, was laid out again each time.) */
-	gtk_label_set_max_width_chars(GTK_LABEL(running_label), 1);
-	gtk_box_pack_start(GTK_BOX(s), running_label, FALSE, FALSE, 0);
+	running_line = gtk_drawing_area_new();
+	g_signal_connect(running_line, "draw", G_CALLBACK(on_running_draw), NULL);
+	g_signal_connect(running_line, "style-updated", G_CALLBACK(on_running_style), NULL);
+	on_running_style(running_line, NULL);
+	gtk_box_pack_start(GTK_BOX(s), running_line, FALSE, FALSE, 0);
 
 	/* What the team found and fixed, and everything they ran: two tabs, in a fixed
 	 * space that fits the 12-inch's 768 lines. */
@@ -1516,6 +1644,7 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_stack_add_titled(GTK_STACK(views), log_page, "log", "Everything Run");
 	g_signal_connect(views, "notify::visible-child-name", G_CALLBACK(on_tab), app);
 	g_signal_connect(views, "notify::visible-child", G_CALLBACK(on_view_shown), NULL);
+	g_signal_connect(log_view, "map", G_CALLBACK(on_log_mapped), NULL);
 	g_signal_connect(log_page, "scroll-event", G_CALLBACK(on_log_scrolled), NULL);
 	g_signal_connect(gtk_scrolled_window_get_vscrollbar(GTK_SCROLLED_WINDOW(log_page)), "button-release-event",
 			 G_CALLBACK(on_log_scrolled), NULL);

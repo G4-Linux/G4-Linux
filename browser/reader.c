@@ -1592,6 +1592,7 @@ static const char STYLE[] =
 	"hr{border:0;border-top:1px solid var(--rule);margin:2em 0}"
 	".standfirst{font-size:1.1em;color:var(--muted)}.facts{font-size:.9em;color:var(--muted)}"
 	"ul.ingredients li{margin:.25em 0}ol.method li{margin:.6em 0}li.section{list-style:none;font-weight:600;margin-top:1.2em}"
+	".always{margin:-1em 0 2em;color:var(--muted);font-size:.76em}"
 	".partial{margin-top:2em;padding:.8em 1em;background:var(--tint);border-radius:6px;color:var(--muted);font-size:.9em}"
 	"footer{margin-top:3em;padding-top:1em;border-top:1px solid var(--rule);color:var(--muted);font-size:.8em}";
 
@@ -1611,7 +1612,7 @@ static char *nice_date(const char *iso)
 	return g_date_time_format(here, "%-d %B %Y");
 }
 
-char *reader_page(const ReaderArticle *a, const char *uri, gboolean dark)
+char *reader_page(const ReaderArticle *a, const char *uri, gboolean dark, const char *always, const char *never_again)
 {
 	GString *o = g_string_new(NULL);
 	g_string_append_printf(o, "<!DOCTYPE html><html class=\"%s\"><head><meta charset=\"utf-8\">"
@@ -1620,6 +1621,15 @@ char *reader_page(const ReaderArticle *a, const char *uri, gboolean dark)
 		"<meta name=\"referrer\" content=\"no-referrer\"><title>", dark ? "dark" : "light", dark ? "dark" : "light");
 	esc(o, a && a->title ? a->title : "Reader");
 	g_string_append_printf(o, "</title><style>%s</style></head><body><main>", STYLE);
+	if (always) {
+		g_string_append(o, "<p class=\"always\">Articles from ");
+		esc(o, always);
+		g_string_append(o, " open in Reader. <a href=\"");
+		esc(o, uri);
+		g_string_append(o, "\">Show this page</a> · <a href=\"");
+		esc(o, never_again);
+		g_string_append(o, "\">Always show its pages</a></p>");
+	}
 	if (a && a->site) {
 		g_string_append(o, "<p class=\"site\">");
 		esc(o, a->site);

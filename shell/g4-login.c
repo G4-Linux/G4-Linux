@@ -56,6 +56,7 @@ static int SW, SH;
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "glass.h"
+#include "g4battery.h"
 #pragma GCC diagnostic pop
 #include "cansleep.h"
 
@@ -206,14 +207,9 @@ static gboolean refused(gpointer u)
 /* ---- The battery and Wi-Fi (as the menu bar finds them; no privileges needed) ---- */
 
 static double battery = -1;
+static gboolean battery_unknown;        /* there is one, but how full it is isn't known (g4battery.h) */
 static gboolean charging;
 static int wifi = -1;                  /* -1: no Wi-Fi; 0: not joined; 3: joined */
-
-static double number_in(const char *dir, const char *name)
-{
-	g_autofree char *path = g_build_filename(dir, name, NULL), *s = NULL;
-	return g_file_get_contents(path, &s, NULL, NULL) ? g_ascii_strtod(s, NULL) : -1;
-}
 
 static void read_hardware(void)
 {
@@ -223,23 +219,7 @@ static void read_hardware(void)
 		wifi = 3;
 		return;
 	}
-	battery = -1;
-	charging = FALSE;
-	g_autoptr(GDir) d = g_dir_open("/sys/class/power_supply", 0, NULL);
-	for (const char *n; d && (n = g_dir_read_name(d));) {
-		g_autofree char *dir = g_build_filename("/sys/class/power_supply", n, NULL);
-		double full = number_in(dir, "energy_full"), now = number_in(dir, "energy_now"), pc = number_in(dir, "capacity");
-		if (full > 0 && now >= 0)
-			battery = CLAMP(100 * now / full, 0, 100);
-		else if (pc >= 0)
-			battery = pc;
-		else
-			continue;
-		g_autofree char *path = g_build_filename(dir, "status", NULL), *s = NULL;
-		charging = g_file_get_contents(path, &s, NULL, NULL) && g_str_has_prefix(s, "Charging");
-		break;
-	}
-	/* A Wi-Fi card (one the kernel's Wi-Fi layer drives); joined if its link is up. */
+	battery_unknown = g4_battery_look(&battery, &charging);
 	wifi = -1;
 	g_autoptr(GDir) nd = g_dir_open("/sys/class/net", 0, NULL);
 	for (const char *n; nd && (n = g_dir_read_name(nd));) {
@@ -483,7 +463,7 @@ static void draw_status(cairo_t *cr)
 		}
 		x -= 30;
 	}
-	if (battery >= 0) {
+	if (battery >= 0 || battery_unknown) {
 		double by = 10;
 		cairo_new_path(cr);
 		cairo_set_source_rgba(cr, 1, 1, 1, .55);
@@ -492,6 +472,11 @@ static void draw_status(cairo_t *cr)
 		cairo_stroke(cr);
 		cairo_arc(cr, x - 24 + 23, by + 5.5, 1.8, -G_PI / 2, G_PI / 2);
 		cairo_fill(cr);
+		if (battery_unknown) {
+			cairo_set_source_rgba(cr, 1, 1, 1, .95);
+			g4_battery_question(cr, x - 24, by);
+			return;
+		}
 		if (charging)
 			cairo_set_source_rgb(cr, .18, .72, .32);
 		else

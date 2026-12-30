@@ -62,7 +62,8 @@ sleep 3
 kill -0 $C 2>/dev/null || { echo "the compositor stopped:"; tail -3 $T/comp.log; exit 2; }
 # (Reading the screen a frame's pacing and more after the window: G4_PACE + 200 ms.)
 wait=150; effects=0
-for a in "$@"; do case $a in G4_PACE=*) wait=$(( ${a#G4_PACE=} + 200 ));; EFFECTS=1) effects=1;; esac; done
+# (With a refresh to wait for, 150 more: another window's large drawing waits until an effect has played, and then for its turn.)
+for a in "$@"; do case $a in G4_PACE=*) wait=$(( ${a#G4_PACE=} + 200 ));; G4_FAKE_REFRESH=*) wait=300;; EFFECTS=1) effects=1;; esac; done
 # EFFECTS=1: a small window opening and closing all the while (its effects playing, when
 # others' drawing waits: it must still come).
 if [ $effects = 1 ]; then

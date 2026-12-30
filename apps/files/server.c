@@ -101,10 +101,17 @@ char *server_address(const char *typed, const char **why)
 	return g_strdup_printf("%s://%s%s", scheme, host, *path ? path : "/");
 }
 
-static gboolean smb_ready(void)
+/* GVfs can make this kind of connection? GIO only knows what it could do when Files was opened. Windows
+ * Sharing, from the App Store, may have come since: gvfsd is told when it's installed (its ebuild does
+ * that), and its file is there. Nothing has to be closed, and nobody has to log out. */
+#ifndef SMB_MOUNT
+#define SMB_MOUNT "/usr/share/gvfs/mounts/smb.mount"
+#endif
+static gboolean can_reach(const char *scheme)
 {
 	const char *const *s = g_vfs_get_supported_uri_schemes(g_vfs_get_default());
-	return s && g_strv_contains(s, "smb");
+	return (s && g_strv_contains(s, scheme)) ||
+	       (g_str_equal(scheme, "smb") && g_file_test(SMB_MOUNT, G_FILE_TEST_EXISTS));
 }
 
 /* The store has the add-on? (Its list as downloaded last, else as installed.) */
@@ -154,8 +161,7 @@ static char *failure(const char *uri, const GError *err)
 		{G_IO_ERROR_PERMISSION_DENIED, N_("The server didn’t accept the name or the password.")},
 	};
 	g_autofree char *scheme = g_uri_parse_scheme(uri);
-	const char *const *have = g_vfs_get_supported_uri_schemes(g_vfs_get_default());
-	if (scheme && have && !g_strv_contains(have, scheme))
+	if (scheme && g_vfs_get_supported_uri_schemes(g_vfs_get_default()) && !can_reach(scheme))
 		return g_strdup_printf(_("Files can’t connect to %s:// servers on this computer."), scheme);
 	for (guint i = 0; err->domain == G_IO_ERROR && i < G_N_ELEMENTS(known); i++)
 		if (err->code == known[i].code)
@@ -240,7 +246,7 @@ static void connect_now(Ask *a)
 		return;
 	}
 	say(a, NULL);
-	if (g_str_has_prefix(uri, "smb:") && !smb_ready()) {
+	if (g_str_has_prefix(uri, "smb:") && !can_reach("smb")) {
 		g_free(uri);
 		offer_smb(a);
 		return;

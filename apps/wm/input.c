@@ -390,30 +390,15 @@ static struct {
 	Client before;           /* moving: the window as it was (snapped, zoomed), for Escape */
 	int target;              /* moving: the snap the pointer is at (SNAP_NONE: none) */
 	Rect target_mon;         /* ...on that screen */
-	bool say;                /* moving with the compositor's jelly on: _G4_MOVE_TO (move_say) */
-	double real_at;          /* ...the last real move */
+	bool say;                /* the compositor draws it where it's said to go: _G4_MOVE_TO (move_say) */
+	double said_at;          /* ...the last time it was said */
 	bool behind;             /* ...and the real window not where it's said to be yet */
 } drag;
 
-#define REAL_MOVE_MS (1000.0 / 15)      /* (said moves: the real one at most 15 times a second) */
-
-/* The compositor's jelly (wobbly windows) on? As the compositor reads it:
- * ~/.config/g4linux/effects, wobbly=1. Read as each drag starts. */
-static bool wobbly_on(void)
-{
-	const char *home = getenv("HOME");
-	char path[512], line[128];
-	snprintf(path, sizeof path, "%s/.config/g4linux/effects", home ? home : "");
-	FILE *f = fopen(path, "r");
-	if (!f)
-		return false;
-	bool on = false;
-	while (fgets(line, sizeof line, f))
-		if (!strncmp(line, "wobbly=", 7))
-			on = atoi(line + 7) != 0;
-	fclose(f);
-	return on;
-}
+/* Said moves: the real window follows once the pointer has rested this long, and as it's let go. Each real move is a
+ * ConfigureWindow, the program told, and every window's clip worked out again: in the middle of a drag at sixty pictures
+ * a second one of those is a picture missed, and nobody sees where the real window is meanwhile. */
+#define REAL_MOVE_REST_MS 250.0
 
 static double now_ms(void);
 
@@ -423,7 +408,6 @@ static void drag_catch_up(void)
 	for (Client *t = clients; t; t = t->next)
 		if (t->move_said)
 			move_catch_up(t);
-	drag.real_at = now_ms();
 	drag.behind = false;
 }
 
@@ -503,8 +487,8 @@ static void sync_request(Client *c)
 long drag_wait_ms(void)
 {
 	if (drag.on && drag.behind) {
-		/* (the pointer stopped: the real window catches up) */
-		double left = drag.real_at + REAL_MOVE_MS - now_ms();
+		/* (the pointer rests: the real window catches up) */
+		double left = drag.said_at + REAL_MOVE_REST_MS - now_ms();
 		return left < 0 ? 0 : (long)left + 1;
 	}
 	if (!drag.on || !sync_state.waiting)
@@ -526,7 +510,7 @@ static void sync_done(void)
 
 void drag_timer(void)
 {
-	if (drag.on && drag.behind && now_ms() - drag.real_at >= REAL_MOVE_MS)
+	if (drag.on && drag.behind && now_ms() - drag.said_at >= REAL_MOVE_REST_MS)
 		drag_catch_up();
 	if (drag.on && sync_state.waiting && now_ms() - sync_state.sent >= SYNC_WAIT_MS)
 		sync_done();
@@ -640,8 +624,7 @@ void start_drag(Client *c, int edges, bool move, int x_root, int y_root, unsigne
 	drag.x0 = x_root;
 	drag.y0 = y_root;
 	drag.f = (Rect){c->x, c->y, c->w, c->h};
-	drag.say = move && !by_keyboard && compositing && wobbly_on();
-	drag.real_at = now_ms();
+	drag.say = move && !by_keyboard && moves_said();
 	drag.behind = false;
 	sync_reset();
 	if (!move && sync_usable(c)) {
@@ -748,17 +731,24 @@ static void drag_to(int dx, int dy)
 		x = vx - c->csd.l;
 		y = vy - c->csd.t;
 		int mx = x - c->x, my = y - c->y;
+		if (drag.say && !compositing) {
+			/* (The compositor went in the middle of it: X shows the real window now.) */
+			drag.say = false;
+			for (Client *t = clients; t; t = t->next)
+				if (t->move_said)
+					move_said_done(t);
+			drag.behind = false;
+		}
 		if (drag.say) {
-			/* Said at once; really moved now and then (move_say). */
+			/* Said at once; really moved when the pointer rests (move_say). */
 			if (mx || my) {
 				move_say(c, x, y);
 				for (Client *t = clients; t; t = t->next)
 					if (t->visible && t->modal && owner_of(t) == c)
 						move_say(t, t->x + mx, t->y + my);
 				drag.behind = true;
+				drag.said_at = now_ms();
 			}
-			if (drag.behind && now_ms() - drag.real_at >= REAL_MOVE_MS)
-				drag_catch_up();
 		} else {
 			move_resize(c, x, y, c->w, c->h);
 			/* Its dialogs that it waits on go with it. */

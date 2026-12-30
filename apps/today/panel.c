@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The panel: frosted glass the height of the screen between the menu bar and the Dock,
  * PANEL_W wide, at the right. A plain override-redirect window (as the menu bar's
- * menus are): it slides in, a few frames at 30 a second, and takes the pointer and
+ * menus are): it slides in, a fifth of a second, and takes the pointer and
  * keyboard while it's open, so a click outside it, or Escape, closes it.
  *
  * Today: Night Tint and Do Not Disturb, the date with a line about the day, and the
@@ -14,10 +14,13 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <gdk/gdkx.h>
 #include <glib/gstdio.h>
+#include <X11/Xatom.h>
 
 #define FRAMES 6                /* the slide: 6 frames, 30 a second... */
 #define FRAME_MS 33
+#define SAID_MS 16              /* (or twice as many, where the compositor does the moving: put_at) */
 #define SLIDE_MS (FRAMES * FRAME_MS)    /* ...and done in 0.2 s, however slow a frame */
 #define DRAW_WAIT_MS 1500               /* the slide in waits at most this long for the panel to be drawn */
 
@@ -36,6 +39,7 @@ static gboolean anim_out;
 static gint64 anim_from, anim_last, anim_gap;
 static gint64 anim_wait;                /* till then at most, the slide in waits for the panel's picture */
 static gboolean held;
+static gboolean said;                   /* this slide is the compositor's: the window itself stays in its place */
 static GPtrArray *last_events, *last_rems;
 static int fetch_serial;
 
@@ -581,10 +585,69 @@ static double ease(double t)
 	return 1 - (1 - t) * (1 - t) * (1 - t);
 }
 
+/* Whether the compositor draws a window where it's said to go (g4-compositor: _G4_MOVE_TO = 1 on the window
+ * that holds _NET_WM_CM_S0). A move said costs X one property; a real one, every window's clip worked out again. */
+static Atom move_to(void)
+{
+	return gdk_x11_get_xatom_by_name("_G4_MOVE_TO");
+}
+
+static gboolean moves_said(void)
+{
+	GdkDisplay *d = gdk_display_get_default();
+	Display *x = GDK_DISPLAY_XDISPLAY(d);
+	g_autofree char *name = g_strdup_printf("_NET_WM_CM_S%d", DefaultScreen(x));
+	Window cm = XGetSelectionOwner(x, gdk_x11_get_xatom_by_name(name));
+	Atom type = None;
+	int format = 0;
+	unsigned long n = 0, left = 0;
+	unsigned char *v = NULL;
+	gboolean yes = FALSE;
+	if (!cm)
+		return FALSE;
+	gdk_x11_display_error_trap_push(d);        /* (it may go meanwhile) */
+	if (XGetWindowProperty(x, cm, move_to(), 0, 1, False, XA_CARDINAL, &type, &format, &n, &left, &v) == Success && v)
+		yes = format == 32 && n == 1 && *(long *)v == 1;
+	gdk_x11_display_error_trap_pop_ignored(d);
+	if (v)
+		XFree(v);
+	return yes;
+}
+
+/* The panel shown with its left edge at x: said, or really moved there. */
+static void put_at(int x)
+{
+	if (said) {
+		long to[2] = {x, py};
+		XChangeProperty(GDK_DISPLAY_XDISPLAY(gdk_display_get_default()), GDK_WINDOW_XID(gtk_widget_get_window(win)), move_to(),
+				XA_CARDINAL, 32, PropModeReplace, (unsigned char *)to, 2);
+	} else {
+		gtk_window_move(GTK_WINDOW(win), x, py);
+	}
+}
+
+/* The slide's over: shown where it is. */
+static void said_done(void)
+{
+	if (said && gtk_widget_get_window(win))
+		XDeleteProperty(GDK_DISPLAY_XDISPLAY(gdk_display_get_default()), GDK_WINDOW_XID(gtk_widget_get_window(win)), move_to());
+	said = FALSE;
+}
+
+/* A slide begins: whose is it? */
+static void said_begin(gboolean want)
+{
+	gboolean can = want && moves_said();
+	if (!can)
+		said_done();            /* (one said before, and the compositor gone since) */
+	said = can;
+}
+
 /* Out of sight: hidden, and a standalone g4-today may quit. */
 static void gone(void)
 {
 	gtk_widget_hide(win);
+	said_done();                    /* (after it's hidden, or it would be seen in its place once more) */
 	if (held) {
 		held = FALSE;
 		g_application_release(G_APPLICATION(app));
@@ -603,23 +666,26 @@ static gboolean slide(gpointer u)
 	gint64 now = g_get_monotonic_time();
 	if (!anim_out && first_draw_pending && now < anim_wait)
 		return G_SOURCE_CONTINUE;
+	int frame_ms = said ? SAID_MS : FRAME_MS;
 	if (!anim_step)
-		anim_from = anim_last = now - FRAME_MS * 1000;
+		anim_from = anim_last = now - frame_ms * 1000;
 	anim_step++;
 	anim_gap = MAX(anim_gap, now - anim_last);
 	anim_last = now;
 	double t = MIN(1.0, (double)(now - anim_from) / (SLIDE_MS * 1000));
 	int off = anim_out ? (int)(PANEL_W * ease(t)) : (int)(PANEL_W * (1 - ease(t)));
-	gtk_window_move(GTK_WINDOW(win), px + off, py);
+	put_at(px + off);
 	if (t < 1)
 		return G_SOURCE_CONTINUE;
 	anim_id = 0;
 	if (timing_from && anim_step > 1)
 		g_printerr("g4-today: slid %s in %d frames, %d ms; the longest between frames %d ms\n", anim_out ? "out" : "in",
-			   anim_step, (int)((now - anim_from) / 1000) - FRAME_MS, (int)(anim_gap / 1000));
+			   anim_step, (int)((now - anim_from) / 1000) - frame_ms, (int)(anim_gap / 1000));
 	anim_gap = 0;
 	if (anim_out)
 		gone();
+	else
+		said_done();
 	return G_SOURCE_REMOVE;
 }
 
@@ -668,7 +734,15 @@ void panel_show(void)
 	panel_refresh();
 	gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(today_scroll)), 0);
 	gboolean animate = !g_getenv("G4_TODAY_NO_SLIDE");
-	gtk_window_move(GTK_WINDOW(win), animate ? px + PANEL_W : px, py);
+	said_begin(animate);
+	if (said) {
+		gtk_widget_realize(win);
+		gtk_window_move(GTK_WINDOW(win), px, py);
+		gdk_window_move(gtk_widget_get_window(win), px, py);    /* (GTK leaves a hidden one where it last was) */
+		put_at(px + PANEL_W);
+	} else {
+		gtk_window_move(GTK_WINDOW(win), animate ? px + PANEL_W : px, py);
+	}
 	first_draw_pending = TRUE;
 	gtk_widget_show(win);
 	panel_regrab();
@@ -677,7 +751,7 @@ void panel_show(void)
 	anim_out = FALSE;
 	anim_wait = g_get_monotonic_time() + DRAW_WAIT_MS * 1000;
 	if (animate)
-		anim_id = g_timeout_add(FRAME_MS, slide, NULL);
+		anim_id = g_timeout_add(said ? SAID_MS : FRAME_MS, slide, NULL);
 	tick_id = g_timeout_add_seconds(30, minute_tick, NULL);
 }
 
@@ -703,7 +777,8 @@ void panel_hide(void)
 		gone();
 		return;
 	}
-	anim_id = g_timeout_add(FRAME_MS, slide, NULL);
+	said_begin(TRUE);
+	anim_id = g_timeout_add(said ? SAID_MS : FRAME_MS, slide, NULL);
 }
 
 void panel_toggle(void)

@@ -254,6 +254,15 @@ void desk_init(void)
 	compositing = XGetSelectionOwner(dpy, cm_sel) != None;
 }
 
+/* Whether it draws windows where they're said to go (g4-compositor: _G4_MOVE_TO = 1 on the
+ * window that holds the selection). Asked as a drag starts. */
+bool moves_said(void)
+{
+	Window w = compositing ? XGetSelectionOwner(dpy, cm_sel) : None;
+	long v = 0;
+	return w && get_long_prop(w, A(G4_MOVE_TO), XA_CARDINAL, &v) && v == 1;
+}
+
 bool desk_selection_event(XEvent *e)
 {
 	if (cm_event < 0 || e->type != cm_event)

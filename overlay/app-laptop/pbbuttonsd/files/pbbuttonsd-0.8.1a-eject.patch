@@ -1,0 +1,98 @@
+G4 Linux: the keyboard's eject key opens a drive whose door is locked.
+
+- udev locks the drive's door for every disc that's put in (cdrom_id --lock-media). A locked drive takes CDROMEJECT
+  without an error and does nothing: seen on an iMac G4, where the key did nothing. With the door unlocked first
+  (CDROM_LOCKDOOR) its tray came out, in 4.0 seconds.
+- pbbuttonsd stood still while the tray moved, and the other keys with it. Now a process of its own moves it, and the
+  key does nothing more until that's done.
+- A mounted disc is unmounted with umount alone. eject, tried first until now, waits for the tray too; and with the tray
+  out after it, what follows would close it again. And by the drive's name: of its folder's, only 30 letters were given.
+--- a/src/module_cdrom.c
++++ b/src/module_cdrom.c
+@@ -46,6 +46,7 @@
+ 	struct timeval tv;      /* time of key press */
+ 	int keydelaytime;      /* delay in ms */
+ 	int cdejected;
++	GPid mover;             /* the process that moves the tray, 0: none */
+ } modbase_cdrom;
+ 
+ int
+@@ -281,6 +282,26 @@
+ 	
+ 	freeList (&devs);
+ 	return mountpoint;
++}
++
++static void
++cdrom_moved (GPid pid, gint status, gpointer data)
++{
++	modbase_cdrom.mover = 0;
++	g_spawn_close_pid (pid);
++}
++
++/* udev locks the drive's door for every disc that is put in, and a locked
++ * drive takes CDROMEJECT without an error and does nothing.
++ */
++static void
++cdrom_open_door (int fd)
++{
++	int n;
++
++	for (n = 0; ioctl (fd, CDROM_LOCKDOOR, 0) < 0 && errno == EBUSY && n < 20; n++)
++		usleep (100000);
++	ioctl (fd, CDROMEJECT, 0);
+ }
+ 
+ /* This function eject the cdrom or close the tray if the CDROM is
+@@ -300,12 +321,15 @@
+ 	int fd, err = 0, rc = 0;
+ 	unsigned int t1, t2;
+ 	char *mp;
++	pid_t pid;
+ 
++	if (base->mover)
++		return 1;  /* the tray still moves */
++
+ 	singletag_to_clients(CHANGEVALUE, TAG_EJECTCD, 0); /* busy */
+ 	if ((mp = cdrom_getmountpoint(base->cdromdev))) {
+-		err = call_script ("/usr/bin/eject %.30s", mp);
+-		if (err)
+-		    err = call_script ("/bin/umount %.30s", mp);
++		/* (not with eject, which waits for the tray) */
++		err = call_script ("/bin/umount %s", base->cdromdev);
+ 	}
+ 
+ #if defined(DEBUG) && CDROM
+@@ -313,6 +337,14 @@
+ #endif
+ 
+ 	if (mp == NULL || err == 0 || errno == EINVAL) {
++		/* A tray takes seconds: a process of its own moves it, and
++		 * the keys work on meanwhile.
++		 */
++		if ((pid = fork()) > 0) {
++			base->mover = pid;
++			g_child_watch_add (pid, cdrom_moved, NULL);
++			return 1;
++		}
+ 		if ((fd = open(base->cdromdev, O_RDONLY | O_NONBLOCK | O_NDELAY)) >= 0) {
+ 			
+ #if defined(DEBUG) && CDROMPERF
+@@ -339,7 +371,7 @@
+ #if defined(DEBUG) && CDROMPERF
+ 				t1 = cdrom_gettime ();
+ #endif
+-				ioctl (fd, CDROMEJECT);
++				cdrom_open_door (fd);
+ #if defined(DEBUG) && CDROMPERF
+ 				t2 = cdrom_gettime ();
+ 				printf ("open Tray : %4d (%4u-%4u)\n", t2-t1, t2, t1);
+@@ -349,6 +381,8 @@
+ 			close (fd);
+ 		} else
+ 			print_msg (PBB_WARN, _("Can't open %s. Eject CDROM won't work.\n"), base->cdromdev);
++		if (pid == 0)
++			_exit (0);
+ 	}
+ 	return rc;
+ }

@@ -146,6 +146,7 @@ static GLint max_rect, max_vp[2];         /* the largest picture and drawing are
 static GLuint root_tex, shadow_tex[MAX_CORNER + 1], corner_tex[MAX_CORNER + 1];
 static int multitex;              /* a second texture unit: rounded corners are drawn smooth */
 static int root_full;
+static int direct_check;          /* windows came, went, moved, or the focus changed (check_direct) */
 static Atom atom_g4_frame;
 static Atom atom_sync_counter;
 static Atom atom_opacity, atom_zoom, atom_desk_icons, atom_bypass, atom_move_to;
@@ -202,6 +203,32 @@ static Bool fake_get_sync(Display *d, GLXDrawable w, int64_t *ust, int64_t *msc,
 	*ust = 0; *msc = 1000; *sbc = 0;
 	return True;
 }
+
+/* (G4_FAKE_REFRESH=20, for the tests: a refresh by the clock, so many a second, where X
+ * has none, as in the VM. G4_FAKE_CHIP=MS: and a chip that takes MS for all of the
+ * screen, and less for less.) */
+static double fake_hz, fake_chip = -1, fake_epoch;
+
+static Bool clock_wait_msc(Display *d, GLXDrawable w, int64_t target, int64_t div, int64_t rem, int64_t *ust, int64_t *msc, int64_t *sbc)
+{
+	(void)d; (void)w; (void)rem;
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	double t = ts.tv_sec + ts.tv_nsec / 1e9;
+	if (fake_epoch <= 0) fake_epoch = t - 1 / fake_hz;
+	int64_t at = (int64_t)((t - fake_epoch) * fake_hz);
+	if (at < target) at = target;
+	else if (div > 0) at++;
+	double until = fake_epoch + at / fake_hz;
+	if (until > t) {
+		ts.tv_sec = (time_t)until;
+		ts.tv_nsec = (long)((until - (time_t)until) * 1e9);
+		while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
+	}
+	*ust = (int64_t)(until * 1e6); *msc = at; *sbc = 0;
+	return True;
+}
+
 static float tint = 1;      /* the cube's shading of a face, drawn into it */
 static float face_alpha = 1; /* and how solid it is (the cube by hand is see-through) */
 static long copied_px;
@@ -405,6 +432,181 @@ static double now(void)
 	return t.tv_sec + t.tv_nsec / 1e9;
 }
 
+/* ---- How often the screen is shown ----
+ *
+ * While pictures come one after another, every second refresh: thirty a second, and
+ * steady. What the desktop itself moves is shown at every refresh, sixty a second, as
+ * long as such pictures are ready in time: a window dragged (_G4_MOVE_TO), the jelly, a
+ * window opening, closing, or on its way to the Dock and back. (Until 2026.12 update 22
+ * the GeForce FX couldn't: an uneven sixty looks worse than a steady thirty. Drawing in
+ * tiles made it two to three times as quick.)
+ *
+ * What it takes is measured, not guessed: a few pictures of each movement are timed until
+ * the chip has drawn them, and the last four are kept for each kind and size of movement.
+ *
+ *   - One pace for a whole movement, chosen as it begins: every refresh if the last
+ *     pictures of its kind and size took up to FIT_GO of one. (If the movement before went
+ *     at every refresh, up to FIT_STOP: what's near the limit keeps its pace.)
+ *   - Two pictures of eight not ready at their refresh: every second one until it ends,
+ *     never back. The next two movements like it don't try, then four, then eight.
+ *   - A program's own drawing never changes the pace: a film, a page with something
+ *     moving in it, the Dock. With no movement of the desktop's there's no more than
+ *     thirty a second, as ever, and while some program draws steadily (STREAM pictures in
+ *     STREAM_TIME: a film in a window) the desktop's movements stay at thirty too, so it
+ *     never costs a film anything.
+ *   - The overview and the cube draw all of the screen: as ever.
+ *
+ * G4_REFRESHES=2, or a file ~/.config/g4linux/pace-30: always every second one, and
+ * g4-wm really moves the windows it drags. */
+enum { M_NONE = -1, M_DRAG, M_JELLY, M_EFFECT, M_KINDS };
+#define FIT_GO 0.66               /* of a refresh; the rest is for X, g4-wm, and copying it to the screen */
+#define FIT_STOP 0.85
+#define SIZES 4                   /* up to an eighth of the screen, a quarter, half, all of it */
+#define STREAM 8
+#define STREAM_TIME 0.6
+static struct {
+	struct { double s, share; } took[4];
+	int n;                    /* pictures measured, all told */
+	int quick;                /* the last movement went at every refresh, to its end */
+	int rest, again;          /* movements that don't try; and how many after the next that didn't hold */
+} paces[M_KINDS][SIZES];
+static struct {
+	int on, kind, size;       /* (as it began) */
+	int every;                /* refreshes from one picture to the next */
+	int pictures, late;
+	unsigned missed;          /* the last eight, a bit each */
+	double last, share;
+} mv;
+static int pace_two;              /* always every second refresh */
+static double refresh_len = 1 / 60.0;
+static double streamed[STREAM];   /* when pictures last had a program's own drawing in them */
+static int streamed_at;
+static int client_drew, said_move;      /* since the last picture: a program drew; a window was said to move */
+static const char *const mv_names[M_KINDS] = {"a window dragged", "a wobbly window", "a window's effect"};
+
+static int pace_size(double share) { return share <= 0.125 ? 0 : share <= 0.25 ? 1 : share <= 0.5 ? 2 : 3; }
+
+/* What a picture of this kind takes, SHARE of the screen drawn: the longest but one of the
+ * last four (one may be a moment when the Mac was busy). From the next larger size if
+ * there are none of this one, or twice the next smaller's. Less than 0: not known. */
+static double pace_guess(int kind, double share)
+{
+	int size = pace_size(share), from = size;
+	double times = 1;
+	if (paces[kind][size].n < 3) {
+		for (from = size + 1; from < SIZES && paces[kind][from].n < 3; from++) {}
+		if (from >= SIZES)
+			for (from = size - 1, times = 2; from >= 0 && paces[kind][from].n < 3; from--) times *= 2;
+		if (from < 0) return -1;
+	}
+	int n = MIN(paces[kind][from].n, 4);
+	double most = 0, next = 0;
+	for (int i = 0; i < n; i++) {
+		double s = paces[kind][from].took[i].s * times;
+		if (from == size) s *= fmax(1, share / fmax(paces[kind][from].took[i].share, 0.01));
+		if (s > most) { next = most; most = s; }
+		else if (s > next) next = s;
+	}
+	return next;
+}
+
+static void pace_took(int kind, double share, double s)
+{
+	int size = pace_size(share), at = paces[kind][size].n++ % 4;
+	if (paces[kind][size].n > 1000) paces[kind][size].n -= 400;
+	paces[kind][size].took[at].s = s;
+	paces[kind][size].took[at].share = share;
+}
+
+static int pace_streams(double t) { return streamed[streamed_at] > 0 && t - streamed[streamed_at] < STREAM_TIME; }
+
+static void pace_streamed(double t)
+{
+	streamed[streamed_at] = t;
+	streamed_at = (streamed_at + 1) % STREAM;
+}
+
+static void pace_over(void)
+{
+	if (!mv.on) return;
+	mv.on = 0;
+	paces[mv.kind][mv.size].quick = mv.every == 1;
+	if (mv.every == 1 && mv.pictures >= 12) paces[mv.kind][mv.size].again = 2;
+	if (mv.pictures >= 3)
+		say("pace: %s: %d pictures, %s, %d late; one like it takes %.1f ms of %.1f", mv_names[mv.kind], mv.pictures,
+		    mv.every == 1 ? "at every refresh" : "at every second refresh", mv.late,
+		    pace_guess(mv.kind, mv.share) * 1e3, refresh_len * 1e3);
+}
+
+/* The next picture, begun at t, in which something of this kind moves (M_NONE: nothing the
+ * desktop moves), SHARE of the screen drawn: how many refreshes after the last it's shown. */
+static int pace_every(int kind, double share, double t)
+{
+	if (mv.on && t - mv.last > fmax(0.1, 3 * refresh_len)) pace_over();
+	if (kind == M_NONE) return mv.on ? mv.every : 2;
+	double guess = pace_guess(kind, share);
+	if (!mv.on) {
+		int size = pace_size(share);
+		mv.on = 1; mv.kind = kind; mv.size = size;
+		mv.pictures = mv.late = 0; mv.missed = 0;
+		mv.every = guess >= 0 && guess <= refresh_len * (paces[kind][size].quick ? FIT_STOP : FIT_GO) ? 1 : 2;
+		if (paces[kind][size].rest > 0) { paces[kind][size].rest--; mv.every = 2; }
+	} else if (guess < 0 || guess > refresh_len * FIT_STOP) {
+		mv.every = 2;             /* (it has become another kind, or grown) */
+	}
+	if (pace_two || pace_streams(t)) mv.every = 2;
+	mv.last = t;
+	mv.share = share;
+	mv.pictures++;
+	mv.missed <<= 1;
+	return mv.every;
+}
+
+/* Whether this picture is one of the few that are timed. */
+static int pace_timed(void) { return mv.on && ((mv.pictures >= 2 && mv.pictures <= 4) || mv.pictures % 16 == 0); }
+
+/* The picture wasn't ready at its refresh. */
+static void pace_late(void)
+{
+	mv.late++;
+	mv.missed |= 1;
+	if (mv.every != 1 || __builtin_popcount(mv.missed & 0xff) < 2) return;
+	int again = MAX(paces[mv.kind][mv.size].again, 2);
+	mv.every = 2;
+	paces[mv.kind][mv.size].rest = again;
+	paces[mv.kind][mv.size].again = MIN(again * 2, 32);
+	say("pace: %s doesn't hold every refresh: every second one", mv_names[mv.kind]);
+}
+
+/* When the chip has drawn a picture: a fence after its last command, looked at without
+ * waiting (GL_ARB_sync). Waiting in OpenGL would do too, but Mesa's nouveau turns round
+ * and round meanwhile, at the cost of the processor. Without fences: glFinish, for the
+ * timed pictures alone. */
+static PFNGLFENCESYNCPROC fence_sync;
+static PFNGLCLIENTWAITSYNCPROC fence_look;
+static PFNGLDELETESYNCPROC fence_delete;
+static GLsync drawn_fence;
+static double drawn_fake;         /* (the tests' chip: done at) */
+
+static void chip_begin(double share)
+{
+	if (fake_chip >= 0) drawn_fake = now() + fake_chip * share;
+	else if (fence_sync) drawn_fence = fence_sync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+}
+
+static int chip_done(void)
+{
+	if (fake_chip >= 0) return now() >= drawn_fake;
+	if (!drawn_fence) return 1;
+	return fence_look(drawn_fence, 0, 0) != GL_TIMEOUT_EXPIRED;
+}
+
+static void chip_end(void)
+{
+	if (drawn_fence) fence_delete(drawn_fence);
+	drawn_fence = 0;
+}
+
 static double clamp01(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 static double ease(double t) { t = clamp01(t); return t * t * (3 - 2 * t); }
 static double ease_out(double t) { t = clamp01(t); return 1 - (1 - t) * (1 - t) * (1 - t); }
@@ -412,6 +614,7 @@ static double ease_out(double t) { t = clamp01(t); return 1 - (1 - t) * (1 - t) 
 /* ---- Settings ---- */
 
 static void glass_announce(void);
+static void moves_announce(void);
 
 /* Settings > Accessibility > Reduce motion ("motion=reduced" in _G4_ACCESS, g4-settingsd): no Genie, cube or
  * wobbly windows whatever the effects say, and the overview's windows are in their places at once. */
@@ -451,6 +654,9 @@ static void read_effects(void)
 	snprintf(path, sizeof path, "%s/.config/g4linux/no-genie", home ? home : "");
 	if (access(path, F_OK) == 0) fx.genie = 0;
 	if ((still = motion_reduced())) fx.genie = fx.cube = fx.wobbly = 0;
+	snprintf(path, sizeof path, "%s/.config/g4linux/pace-30", home ? home : "");
+	pace_two = access(path, F_OK) == 0 || (getenv("G4_REFRESHES") && atoi(getenv("G4_REFRESHES")) == 2);
+	moves_announce();
 	full_damage = dirty = 1;
 	say("effects: shadows %d fade %d genie %d cube %d wobbly %d glass %d", fx.shadows, fx.fade, fx.genie, fx.cube, fx.wobbly, fx.glass);
 	glass_announce();
@@ -697,6 +903,9 @@ static void learn_move(Win *w)
 	int x = have ? (int)(int32_t)((long *)data)[0] : 0, y = have ? (int)(int32_t)((long *)data)[1] : 0;
 	if (data) XFree(data);
 	if (!have && !w->moving) return;
+	if (have && w->moving && x == w->x && y == w->y) return;     /* (said again) */
+	direct_check = 1;
+	if (have && w->mapped) said_move = 1;
 	under_changed(w);
 	damage_win(w);
 	if (have) {
@@ -1122,6 +1331,17 @@ static void glass_announce(void)
 		XDeleteProperty(dpy, root, atom_glass);
 	}
 	say("glass: %s", fx.glass ? "on (_G4_GLASS)" : "off");
+}
+
+/* That windows are drawn where they're said to go: _G4_MOVE_TO = 1 on the window that holds
+ * _NET_WM_CM_Sn (it goes with this, however it ends). g4-wm, and what slides in by itself,
+ * then say it rather than have X move the window at each step. */
+static void moves_announce(void)
+{
+	long one = 1;
+	if (!atom_move_to || !cm_owner) return;
+	if (pace_two) XDeleteProperty(dpy, cm_owner, atom_move_to);
+	else XChangeProperty(dpy, cm_owner, atom_move_to, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&one, 1);
 }
 
 /* Where a window's glass is, in its picture: from its own window, or (in g4-wm's frame) its
@@ -3036,7 +3256,7 @@ static double last_shown_at;   /* when the last frame went to the screen */
 
 /* For --debug: each run of frames (an effect, or a burst of redraws such as the Dock's
  * as the pointer moves along it), how it went: frames a second, the longest gap, and
- * how many came late (over 42 ms, a third more than a thirtieth of a second). */
+ * how many came late (a quarter more than its pace: over 42 ms at thirty a second). */
 static struct {
 	double first, last, longest, draw;
 	int frames, late;
@@ -3283,6 +3503,10 @@ static void on_damage(XDamageNotifyEvent *d)
 	/* Another workspace's (parked, its program still drawing): its picture
 	 * kept up to date, but nothing on this screen changed. */
 	int away = dw && dw->managed && !here(dw);
+	/* (For the pace: a program's own drawing, not all of a window as X moves it, nor the Dock's.) */
+	if (dw && !away && !dw->is_dock && !dw->is_desk &&
+	    !(now() - dw->moved_at < MOVE_SETTLE && d->area.width >= dw->w && d->area.height >= dw->h))
+		client_drew = 1;
 	if (dw && !away) under_changed(dw);
 	if (dw && dw->is_desk) bd_desk_ok = 0;      /* (Files' icons: in the overview's backdrop) */
 	/* (Without a frame to tell apart: most of the window, its pieces counted together.) */
@@ -3330,6 +3554,34 @@ static void attach_picture(Win *w)
 }
 
 static int late_damage;     /* (this frame: damage taken in after its pictures were attached) */
+
+/* What the desktop moves in this picture, for its pace (pace_every). */
+static int picture_kind(void)
+{
+	int kind = said_move ? M_DRAG : M_NONE;
+	said_move = 0;
+	if (effects_whole()) return M_NONE;
+	for (Win *w = wins; w; w = w->next) {
+		if (w->wob) return M_JELLY;
+		if (w->anim) kind = M_EFFECT;
+	}
+	return kind;
+}
+
+/* This picture timed, from its beginning at t until the chip has drawn it: looked at every
+ * half a millisecond, asleep between. */
+static void pace_time(int kind, double share, double t)
+{
+	if (fake_chip < 0 && !fence_sync) { glFinish(); pace_took(kind, share, now() - t); return; }
+	double guess = pace_guess(kind, share), sleep_s = guess > 0 ? 0.6 * guess - (now() - t) : 0;
+	while (now() - t < 1.2 * refresh_len) {
+		if (chip_done()) break;
+		struct timespec ts = {0, (long)(1e9 * fmin(0.02, fmax(sleep_s, 0.0005)))};
+		sleep_s = 0;
+		nanosleep(&ts, NULL);
+	}
+	pace_took(kind, share, now() - t);
+}
 
 static void paint(void)
 {
@@ -3474,6 +3726,7 @@ static void paint(void)
 	if (debug) glFinish();
 	if (starting && all) proof_drawn();
 	double ts = now();
+	int every = 2;              /* (refreshes from the last picture to this) */
 	draw_s += ts - td;
 	if (subcopy) {
 		int x0 = all ? 0 : sc[0], y0 = all ? 0 : sc[1], x1 = all ? sw : sc[2], y1 = all ? sh : sc[3];
@@ -3485,19 +3738,44 @@ static void paint(void)
 		 * the copy below, and that reached the 12-inch PowerBook's screen 5 ms after the
 		 * refresh, with the panel reading the window's lines already: 69 of 100 pictures
 		 * of a dragged window were torn; 2 or 3 are now. */
+		double share = 0;
+		for (int b = 0; b < nb; b++)
+			share += all ? 1 : (double)(MIN(bx[b][2], sw) - MAX(bx[b][0], 0)) * (MIN(bx[b][3], sh) - MAX(bx[b][1], 0)) / ((double)sw * sh);
+		if (client_drew) { pace_streamed(t); client_drew = 0; }
+		int kind = picture_kind();
+		every = pace_every(kind, share, t);
+		int timed = kind != M_NONE && pace_timed();
+		if (every == 1 || timed) chip_begin(share);
 		glFlush();
+		if (timed) pace_time(kind, share, t);
 		/* At the refresh, so it doesn't tear. While frames come one after another (an
-		 * effect, the Dock), every other refresh: thirty a second, steady. The GeForce
-		 * FX can't hold sixty, and a frame that misses a refresh makes the motion
-		 * uneven; after a pause, at the next refresh at once. */
+		 * effect, the Dock), every other refresh, thirty a second and steady, or every
+		 * one for what the desktop moves (pace_every); after a pause, at the next refresh
+		 * at once. */
 		if (wait_msc && !refresh_dead) {
-			static int64_t shown;
+			static int64_t shown, shown_ust;
 			int64_t ust, msc, sbc;
-			int busy = shown && t - last_shown_at < 0.1;
+			int busy = shown && t - last_shown_at < fmax(0.1, 3 * refresh_len);
 			double w0 = now();
-			if (busy) wait_msc(dpy, overlay, shown + 2, 0, 0, &ust, &msc, &sbc);
+			/* (In a movement a picture begun after its refresh waits for the next one.) */
+			if (busy) wait_msc(dpy, overlay, shown + every, mv.on ? 1 : 0, 0, &ust, &msc, &sbc);
 			else wait_msc(dpy, overlay, 0, 1, 0, &ust, &msc, &sbc);
 			double waited = now() - w0;
+			if (busy && msc > shown && msc - shown <= 3 && ust > shown_ust && shown_ust) {
+				double r = (double)(ust - shown_ust) / 1e6 / (double)(msc - shown);
+				if (r > 0.005 && r < 0.1) refresh_len += (r - refresh_len) / 8;
+			}
+			if (every == 1 && busy) {
+				/* (Late: begun in time, and shown a refresh later all the same; or the
+				 * chip still at it, and then it's shown at the refresh after, not torn.) */
+				int late = msc > shown + 1 && t - last_shown_at < refresh_len / 2;
+				if (waited < 0.1 && !chip_done()) {
+					late = 1;
+					wait_msc(dpy, overlay, msc + 1, 1, 0, &ust, &msc, &sbc);
+				}
+				if (late) pace_late();
+			}
+			shown_ust = ust;
 			refresh_slow = waited > 0.1 ? refresh_slow + 1 : 0;
 			if (waited > 0.25 || refresh_slow >= 2) {
 				refresh_dead = 1;
@@ -3512,11 +3790,12 @@ static void paint(void)
 			/* By the clock: a thirtieth of a second after the last, while they come one
 			 * after another. And the refresh's count looked at (not waited for): moving
 			 * again, it's waited for again from the next frame. */
-			double due = refresh_paced_at + 1.0 / 30, n0 = now();
+			double due = refresh_paced_at + (every == 1 ? refresh_len : 1.0 / 30), n0 = now();
 			if (t - last_shown_at < 0.1 && due > n0) {
 				struct timespec ts = {0, (long)((due - n0) * 1e9)};
 				nanosleep(&ts, NULL);
 			}
+			if (every == 1 && !chip_done()) pace_late();
 			last_shown_at = refresh_paced_at = now();
 			if (get_sync && refresh_paced_at - refresh_seen_at > 1.0) {
 				int64_t ust, msc, sbc;
@@ -3530,6 +3809,7 @@ static void paint(void)
 				refresh_seen_at = refresh_paced_at;
 			}
 		}
+		chip_end();
 		if (!all && nbox > 1) {
 			for (int b = 0; b < nbox; b++) {
 				int *q = boxes[b];
@@ -3572,7 +3852,7 @@ static void paint(void)
 		} else {
 			double gap = t - run.last;
 			if (gap > run.longest) run.longest = gap;
-			if (gap > 1.25 / 30) run.late++;
+			if (gap > 1.25 * (every == 1 ? refresh_len : 1.0 / 30)) run.late++;
 		}
 		if (what && !strncmp(run.what, "redraws", 7)) run.what = what;
 		run.frames++;
@@ -4031,7 +4311,7 @@ static Win *direct_candidate(void)
 	Win *g = NULL;
 	for (Win *w = wins; w && active; w = w->next)
 		if (w->client == active || w->id == active) g = w;
-	if (!g || !g->mapped || g->anim || g->wob || g->argb || g->minimised || !here(g) || g->hide_at > 0 ||
+	if (!g || !g->mapped || g->anim || g->wob || g->moving || g->argb || g->minimised || !here(g) || g->hide_at > 0 ||
 	    g->hold_until > 0 || g->first_until > 0 || g->input_only)
 		return NULL;
 	if (prop_card(g->client ? g->client : g->id, atom_bypass, 0) != 1) return NULL;
@@ -4046,6 +4326,9 @@ static Win *direct_candidate(void)
 	}
 	return g;
 }
+
+static XRectangle direct_hole;          /* where the overlay was cut open for it */
+static double direct_since;             /* since when the same window, in the same place, could draw straight to the screen */
 
 static void direct_end(const char *why)
 {
@@ -4076,6 +4359,7 @@ static void direct_begin(Win *g)
 	XFixesDestroyRegion(dpy, out);
 	g->direct = 1;
 	direct_win = g;
+	direct_hole = hole;
 	full_damage = dirty = 1;
 }
 
@@ -4083,19 +4367,29 @@ static double fills_due, direct_due;   /* (half a second to settle: when to look
 
 static void check_direct(double t)
 {
-	static double since, looked;
+	static double looked;
 	direct_due = 0;
 	static Window which;
+	static XRectangle where;
 	/* (Ended at once when it can't go on: the lock screen first of all.) */
 	if (direct_win && (locked_over() || expo.on || cube.on || spin.on)) { direct_end("the lock screen, the overview or the cube"); return; }
 	if (!direct_check && t - looked < 0.5) return;
 	direct_check = 0;
 	looked = t;
 	Win *c = direct_candidate();
-	if (direct_win && c != direct_win) { direct_end("covered, moved, or no longer in front"); since = 0; return; }
-	if (direct_win || !c) { if (!c) since = 0; return; }
-	if (c->id != which || since == 0) { which = c->id; since = t; direct_check = 1; direct_due = t + 0.5; return; }
-	if (t - since < 0.5) { direct_check = 1; direct_due = since + 0.5; return; }
+	XRectangle at = {0, 0, 0, 0};
+	if (c) at = (XRectangle){(short)c->x, (short)c->y, (unsigned short)(c->w + 2 * c->bw), (unsigned short)(c->h + 2 * c->bw)};
+	if (direct_win && (c != direct_win || memcmp(&at, &direct_hole, sizeof at))) {
+		direct_end("covered, moved, or no longer in front");
+		direct_since = 0; direct_check = 1;     /* (moved: it settles again, and the hole is cut where it is then) */
+		return;
+	}
+	if (direct_win || !c) { if (!c) direct_since = 0; return; }
+	if (c->id != which || direct_since == 0 || memcmp(&at, &where, sizeof at)) {
+		which = c->id; where = at; direct_since = t; direct_check = 1; direct_due = t + 0.5;
+		return;
+	}
+	if (t - direct_since < 0.5) { direct_check = 1; direct_due = direct_since + 0.5; return; }
 	direct_begin(c);
 }
 
@@ -4835,6 +5129,18 @@ int main(int argc, char **argv)
 			wait_msc = fake_wait_msc;      /* (the tests: a refresh that never comes) */
 			get_sync = fake_get_sync;
 		}
+		if (getenv("G4_FAKE_REFRESH") && (fake_hz = atof(getenv("G4_FAKE_REFRESH"))) > 0) {
+			wait_msc = clock_wait_msc;     /* (the tests: one by the clock) */
+			get_sync = NULL;
+			refresh_len = 1 / fake_hz;
+			if (getenv("G4_FAKE_CHIP")) fake_chip = atof(getenv("G4_FAKE_CHIP")) / 1000;
+		}
+		if (strstr(gl, "GL_ARB_sync")) {
+			fence_sync = (PFNGLFENCESYNCPROC)glXGetProcAddress((const GLubyte *)"glFenceSync");
+			fence_look = (PFNGLCLIENTWAITSYNCPROC)glXGetProcAddress((const GLubyte *)"glClientWaitSync");
+			fence_delete = (PFNGLDELETESYNCPROC)glXGetProcAddress((const GLubyte *)"glDeleteSync");
+			if (!fence_look || !fence_delete) fence_sync = NULL;
+		}
 		subcopy = glx && strstr(glx, "GLX_MESA_copy_sub_buffer") && copy_sub && !(no && !atoi(no));
 	}
 	{
@@ -5178,6 +5484,7 @@ int main(int argc, char **argv)
 		if (dirty || asleep) check_screen();
 		check_fills_screen(t);
 		if (!bypass) check_direct(t);
+		else { direct_due = direct_since = 0; direct_check = 1; }   /* (a time gone by would keep this awake for good; and afterwards the window settles afresh) */
 		{
 			static int was_locked;
 			int lk = locked_over();
@@ -5240,6 +5547,8 @@ int main(int argc, char **argv)
 		}
 		if (debug) {
 			run_said(now());
+			if (mv.on && now() - mv.last > fmax(0.1, 3 * refresh_len)) pace_over();
+			else if (mv.on) due = fmin(due, mv.last + fmax(0.1, 3 * refresh_len) + 0.001);
 			if (run.frames) due = fmin(due, run.last + 0.151);    /* (to say how the run went) */
 		}
 		/* Nothing left behind before sleeping: requests made since the last flush sent,

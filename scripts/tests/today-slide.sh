@@ -8,7 +8,7 @@ X=
 trap '[ -z "$X" ] || kill $X; rm -rf "${W:?}"' EXIT
 Xvfb -displayfd 3 -screen 0 800x600x24 -nolisten tcp 3> $W/display > /dev/null 2>&1 & X=$!
 for _ in $(seq 100); do [ -s $W/display ] && break; sleep .1; done
-P="gtk+-3.0 libical libsoup-3.0 json-glib-1.0"
+P="gtk+-3.0 libical libsoup-3.0 json-glib-1.0 x11"
 cc -std=gnu11 -g -Wall -Wextra -I$S/apps/today $(pkg-config --cflags $P) -o $W/slide $S/scripts/tests/today-slide.c \
 	$(cd $S/apps/today && ls -d $PWD/*.o | grep -v -e /main.o -e /panel.o -e /test.o) $(pkg-config --libs $P) -lm || exit 1
 export HOME=$W XDG_RUNTIME_DIR=$W DISPLAY=:$(cat $W/display) GDK_BACKEND=x11 NO_AT_BRIDGE=1 DBUS_SESSION_BUS_ADDRESS=disabled: G4_TODAY_NO_NETWORK=1

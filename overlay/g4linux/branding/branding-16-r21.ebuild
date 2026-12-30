@@ -13,7 +13,7 @@
 # G4 Linux's look and settings: the artwork and wallpapers, the GTK theme,
 # the fetch, Window Maker's settings, and the system's defaults.
 EAPI=8
-inherit gnome2-utils
+inherit gnome2-utils tmpfiles
 
 DESCRIPTION="G4 Linux's artwork, desktop session and system settings"
 SRC_URI="g4-${P}.tar.gz"
@@ -73,7 +73,7 @@ src_install() {
 	insinto /usr/share/g4linux
 	doins "${T}/static-libraries.tar.xz"
 	insinto /usr/share/g4linux/system
-	doins system/{os-release,nftables.rules,sudoers,zram-init.conf,seedrng.confd,dhcpcd.conf,iwd.conf,iwd.confd,pbbuttonsd.confd,60-g4-disk.rules}
+	doins system/{os-release,nftables.rules,sudoers,zram-init.conf,seedrng.confd,dhcpcd.conf,resolv.conf.tail,iwd.conf,iwd.confd,pbbuttonsd.confd,60-g4-disk.rules}
 	# Bluetooth (branding-16): BlueZ's settings, bluealsa's, and the udev rule that starts both
 	# as an adapter appears (g4-setup puts them in place).
 	doins system/{bluetooth-main.conf,bluealsa.confd,70-g4-bluetooth.rules,known-defaults}
@@ -124,6 +124,9 @@ src_install() {
 	doexe fetch/fetch-info system/g4-setup system/g4-graphics system/g4-start-graphics system/g4-fb-size system/g4-applications-sync system/g4-macos-boot
 	# The fan controller's limits per model, run by g4-power's service (docs/models.md).
 	doexe system/g4-thermal
+	# A notebook's hard disk on the power adapter; pbbuttonsd runs it too, as the adapter comes or goes and after sleep.
+	doexe system/g4-disk-rest
+	dosym ../../../usr/libexec/g4linux/g4-disk-rest /etc/power/event.d/g4-disk-rest
 	# Portage runs g4-applications-sync after each install and removal.
 	insinto /etc/portage
 	newins system/portage-bashrc bashrc
@@ -147,6 +150,8 @@ src_install() {
 	# Modules for every start: the laptops' thermal and fan controller.
 	insinto /usr/lib/modules-load.d
 	newins system/modules-load.conf g4linux.conf
+	# What pam_lastlog and polkitd look for at each start and login: made at once and at each start.
+	newtmpfiles system/g4linux.tmpfiles g4linux.conf
 	insinto /etc/polkit-1/rules.d
 	# Before polkit's own 50-default.rules, whose admin rule (root) would answer first.
 	newins system/polkit.rules 40-g4linux.rules
@@ -183,6 +188,7 @@ src_install() {
 
 pkg_postinst() {
 	gnome2_schemas_update
+	tmpfiles_process g4linux.conf
 	elog "G4 Linux's settings for the parts of the system other packages own"
 	elog "(services, locale, login screen, Window Maker) are applied by"
 	elog "    /usr/libexec/g4linux/g4-setup --image"

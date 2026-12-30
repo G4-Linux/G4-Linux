@@ -21,7 +21,9 @@ static void mac(int one, int two)       /* a Mac started with these temperatures
 	reg[0x40] = 1; reg[0x25] = one; reg[0x26] = 30; reg[0x27] = two; reg[0x28] = reg[0x29] = reg[0x2a] = reg[0x2b] = 0xff; reg[0x5c] = reg[0x5d] = 0x22;
 	probe_thermostat(&chip); th = chip.data;
 }
-static void time_goes_by(int ms) { (void)ms; }
+static int at, ms128, slowest_seen, stops;       /* what the fan was told, in time */
+static void time_goes_by(int ms) { at += ms; if (reg[0x30] == 128) ms128 += ms; if (reg[0x30] && reg[0x30] < slowest_seen) slowest_seen = reg[0x30]; if (!reg[0x30]) stops += ms; }
+static void clock_starts(void) { at = ms128 = stops = 0; slowest_seen = 255; }
 static void looks(int k) { looks_left = k; monitor_task(th); }
 static void wrong(int r, int k, int as) { wrong_reg = r; wrong_n = k; wrong_as = as; }
 static int fan(void) { return type || reg[0x30] == reg[0x31] ? reg[0x30] : -1; }
@@ -52,6 +54,18 @@ int main(void)
 		meddle = 0; mac(53, 45); looks(9); reg[0x30] = reg[0x31] = 7; reg[0x6a] = 99; reg[0x5c] = 0; pmac_sleep = 1; slept = 1; looks(9); is("after a sleep the chip has forgotten all: speed, manual mode and its own limit are set again", fan() == 118 && reg[0x6a] == 65 && (reg[0x5c] & 0xe0) == 0xe0);
 		mac(42, 45); looks(2); reg[0x30] = reg[0x31] = 200; slept = 1; looks(1); is("the same while it's cool: the fan stands still", fan() == 0);
 		mac(42, 45); is("the chip's own last limits: 80, 65, 80", reg[0x6b] == 80 && reg[0x6a] == 65 && reg[0x6c] == 80);
+		if (type) {
+			powerbook68 = 1;
+			mac(42, 45); reg[0x25] = 51; clock_starts(); looks(9); is("a PowerBook6,8 one degree over: 112, not 64", fan() == 112);
+			is("  after a second of 128 to start it", ms128 == 1000 && slowest_seen >= 112);
+			reg[0x25] = 53; looks(9); is("  three degrees over: 118, as on the others", fan() == 118);
+			reg[0x25] = 60; looks(2); is("  ten degrees over: full speed", fan() == 255);
+			reg[0x25] = 48; clock_starts(); looks(120); is("  2 degrees under: it goes on at 112 and doesn't stop", fan() == 112 && !stops && slowest_seen == 112);
+			reg[0x25] = 44; looks(60); is("  6 degrees under: it stands still", fan() == 0);
+			reg[0x25] = 58; clock_starts(); looks(2); is("  suddenly 8 degrees over: 253 at once, no push", fan() == 253 && ms128 == 0);
+			mac(42, 45); reg[0x25] = 51; looks(1); slept = 1; reg[0x25] = 42; looks(3); is("  a sleep in the middle of the push, and cool after it: it stands still", fan() == 0);
+			powerbook68 = 0; lowest = 0;
+		}
 		is("every lock let go of, none taken twice", depth == 0 && deepest <= 1);
 	}
 	printf("%d failed\n", n);

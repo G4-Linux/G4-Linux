@@ -31,8 +31,11 @@ driver() { rm -f "$D/driver"; [ "$1" = none ] || ln -s ../../../bus/pci/drivers/
 run() { # WORDS OF THIS START, COMMAND
 	echo "root=/dev/sda3 ro $1" > "$M/cmdline"
 	PATH="$T/bin:$PATH" G4_SYSFS="$M/sys" G4_DT="$M/dt" G4_CMDLINE="$M/cmdline" G4_DEFAULT_GRUB="$M/grub" G4_GRUB_CFG="$M/grub.cfg" \
-		G4_USED=1 G4_LOOK=1 timeout 20 bash "$P" "$2"
+		G4_INPUT="$T/input" G4_USED=1 G4_LOOK=1 timeout 20 bash "$P" "$2"
 }
+# What the keyboard and the mouse say: KIND WHICH VALUE, in this machine's own order of bytes, 16 bytes each as on a G4.
+event() { python3 -c 'import struct, sys; a = [int(x) for x in sys.argv[1:]]; sys.stdout.buffer.write(struct.pack("=IIHHi", 1, 2, *a))' "$@"; }
+mkdir -p "$T/input"; : > "$T/input/event0"; : > "$T/input/event1"
 default() { sh -c '. "$1"; echo "$GRUB_CMDLINE_LINUX_DEFAULT"' sh "$M/grub"; }
 menu() { sed -n 's/.*root=[^ ]* ro //p' "$M/grub.cfg"; }
 here() { run quiet here; echo $?; }
@@ -50,8 +53,12 @@ echo "2. nobody at the desktop"
 mac 0x0171 nouveau PowerMac3,5; run quiet update; check "an update: nothing is kept" "$(default)" "quiet splash"
 run "nouveau.modeset=1 g4linux.graphics=own" used & w=$!; sleep 3
 check "a start with its own driver: it waits" "$(kill -0 $w 2>/dev/null && echo waits, "$(default)")" "waits, quiet splash"
-sleep 600 & desk=$!; echo $desk > "$T/desk"
-wait $w; check "...until somebody is: then it stays" "$(default)" "quiet splash nouveau.modeset=1"
+sleep 600 & desk=$!; echo $desk > "$T/desk"; sleep 4
+check "...the desktop is there by itself (automatic login), and nobody at it: it waits" "$(kill -0 $w 2>/dev/null && echo waits, "$(default)")" "waits, quiet splash"
+{ event 2 0 1; event 0 0 0; event 1 30 0; event 0 0 0; } > "$T/input/event1"; sleep 4
+check "...the mouse is knocked, a key let go of: it waits" "$(kill -0 $w 2>/dev/null && echo waits, "$(default)")" "waits, quiet splash"
+{ event 1 30 1; event 0 0 0; } > "$T/input/event0"
+wait $w; check "...until a key is pressed: then it stays" "$(default)" "quiet splash nouveau.modeset=1"
 sleep 1
 
 echo "3. somebody at the desktop"

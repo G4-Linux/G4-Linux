@@ -1,0 +1,135 @@
+therm_adt746x: a PowerBook6,8's fan keeps turning
+
+The fans' lowest speed is 64 of 255. The fan of a 12-inch PowerBook from 2005 (PowerBook6,8, ADT7467) can't keep going
+at that: it stands still and starts again, over and over, and each start is heard.
+
+There the lowest speed is 112, and for the first second the fan gets 128. From the degree on where the old table asks for
+more, nothing changes: 118 at three degrees over the limit, full speed at the same one. Other Macs keep 64: theirs haven't
+been measured. Whoever sets fan_speed by hand gets what was set.
+
+Comes after 0105.
+
+Tested: at 112 on such a PowerBook, set by hand (fan_speed=112): it turns evenly, 1529 times a minute, and its owner
+no longer hears it start and stop. The driver itself with a pretend chip: scripts/tests/fan-driver/run.sh, 56 checks, all pass.
+The second of 128 hasn't run on a Mac yet.
+
+--- a/drivers/macintosh/therm_adt746x.c	2026-12-30 22:19:13.520404379 +1300
++++ b/drivers/macintosh/therm_adt746x.c	2026-12-30 22:19:13.536471896 +1300
+@@ -62,6 +62,14 @@
+ #define LOOK_MS      2000	/* from one look at the sensors to the next */
+ #define GLIDE_MS     500	/* from one step of the speed to the next */
+ 
++/* A PowerBook6,8's fan can't keep going at 64 of 255: it stands still and starts
++ * again, over and over. At 112 it turns evenly, about 1500 times a minute. To
++ * start it gets more for PUSH_STEPS steps.
++ */
++#define SLOWEST_6_8  112
++#define PUSH         128
++#define PUSH_STEPS   2
++
+ static u8 TEMP_REG[3]    = {0x26, 0x25, 0x27}; /* local, sensor1, sensor2 */
+ static u8 LIMIT_REG[3]   = {0x6b, 0x6a, 0x6c}; /* local, sensor1, sensor2 */
+ static u8 MANUAL_MODE[2] = {0x5c, 0x5d};       
+@@ -75,6 +83,7 @@
+ 
+ static int limit_adjust;
+ static int fan_speed = -1;
++static int lowest;		/* the fans' lowest speed, if fan_speed is too low for them */
+ static bool verbose;
+ 
+ MODULE_AUTHOR("Colin Leroy <colin@colino.net>");
+@@ -113,6 +122,7 @@
+ 	bool			running;
+ 	int			aim;		/* the speed they should have */
+ 	int			speed;		/* the one they have on the way there */
++	int			push;		/* steps left with more, to get them going */
+ 	int			pwm_inv[2];
+ 	struct task_struct	*thread;
+ 	struct platform_device	*pdev;
+@@ -290,12 +300,17 @@
+ }
+ #endif
+ 
++static int slowest(void)
++{
++	return max(fan_speed, lowest);
++}
++
+ /* The speed for a sensor this many degrees over its limit: fan_speed until there's
+- * one, then a seventh of the rest for each.
++ * one, then a seventh of the rest for each. Never less than the fans can do.
+  */
+ static int speed_for(int var)
+ {
+-	return clamp(fan_speed + (var - 1) * ((255 - fan_speed) / 7), fan_speed, 255);
++	return clamp(fan_speed + (var - 1) * ((255 - fan_speed) / 7), slowest(), 255);
+ }
+ 
+ /* One step from the speed the fans have to the one they should have: quicker up
+@@ -303,25 +318,30 @@
+  */
+ static void glide(struct thermostat *th)
+ {
+-	int from = max(th->speed, fan_speed);
++	int from = max(th->speed, slowest());
++
++	if (th->push)
++		th->push--;
++	else if (lowest && !th->speed && th->aim)
++		th->push = PUSH_STEPS;
+ 
+ 	if (th->aim > th->speed) {
+ 		if (th->aim >= speed_for(FULL) ||
+ 		    th->aim - from >= SUDDEN * ((255 - fan_speed) / 7))
+ 			th->speed = th->aim;
+-		else if (th->speed < fan_speed)
+-			th->speed = fan_speed;	/* slower they may not start */
++		else if (th->speed < slowest())
++			th->speed = slowest();	/* slower they may not start */
+ 		else
+ 			th->speed = min(th->aim, from + max((th->aim - from) / 4, 4));
+ 	} else if (th->aim < th->speed) {
+-		if (th->speed <= fan_speed)
++		if (th->speed <= slowest())
+ 			th->speed = th->aim;	/* they stop */
+ 		else
+-			th->speed = max3(th->aim, fan_speed,
++			th->speed = max3(th->aim, slowest(),
+ 					 from - max((from - th->aim) / 32, 1));
+ 	}
+ 	/* also if it's the same: one that couldn't be written is tried again */
+-	write_both_fan_speed(th, th->speed);
++	write_both_fan_speed(th, th->push && th->speed ? max(th->speed, PUSH) : th->speed);
+ }
+ 
+ static void update_fans_speed (struct thermostat *th)
+@@ -391,7 +411,7 @@
+ 	int n;
+ 
+ 	for (n = LOOK_MS / GLIDE_MS; n > 1; n--) {
+-		if (th->speed == th->aim || fan_speed == -1)
++		if ((th->speed == th->aim && !th->push) || fan_speed == -1)
+ 			break;
+ 		msleep_interruptible(GLIDE_MS);
+ 		glide(th);
+@@ -408,6 +428,7 @@
+ 	th->running = false;
+ 	th->aim = 0;
+ 	th->speed = 0;
++	th->push = 0;
+ }
+ 
+ /* After a sleep the chip may have lost its settings, or the firmware changed
+@@ -683,8 +704,11 @@
+ 	}
+ 
+ 	/* force manual control to start the fan quieter */
+-	if (fan_speed == -1)
++	if (fan_speed == -1) {
+ 		fan_speed = 64;
++		if (of_machine_is_compatible("PowerBook6,8"))
++			lowest = SLOWEST_6_8;
++	}
+ 	
+ 	if (th->type == ADT7460) {
+ 		printk(KERN_INFO "adt746x: ADT7460 initializing\n");
