@@ -2,7 +2,8 @@
  *
  * The bookmarks bar: a row under the toolbar with a button for each bookmark, as many as there's room for, and "»" with the
  * others. Off until it's chosen in the menu ("Show bookmarks bar"; [bookmarks] bar=true in settings.ini), and while it's off
- * there is no widget of it. A bookmark opens in the tab in front, or in a new one with a middle click or with Ctrl or Command. */
+ * there is no widget of it. A bookmark opens in the tab in front, or in a new one with a middle click or with Ctrl or Command;
+ * a right click has a menu to rename or remove it. */
 #define BAR_MARKS 30         /* so many buttons at most: more than fit any screen here */
 
 static void on_bar_mark(GtkButton *button, Browser *b) { open_mark(b, g_object_get_data(G_OBJECT(button), "uri")); }
@@ -14,6 +15,16 @@ static gboolean on_bar_middle(GtkWidget *button, GdkEventButton *ev, Browser *b)
 	open_mark(b, g_object_get_data(G_OBJECT(button), "uri"));
 	return TRUE;
 }
+
+static gboolean on_bar_press(GtkWidget *button, GdkEventButton *ev, Browser *b)
+{
+	if (ev->button != 3)
+		return FALSE;
+	mark_menu(b, g_object_get_data(G_OBJECT(button), "uri"), (GdkEvent *)ev);
+	return TRUE;
+}
+
+static gboolean on_bar_menu(GtkWidget *button, Browser *b) { mark_menu(b, g_object_get_data(G_OBJECT(button), "uri"), NULL); return TRUE; }
 
 /* Those that aren't whole aren't shown: they're the first in "»". (Its place is kept when all fit, or it would push the last one out.) */
 static void on_bar_width(GtkWidget *space, GdkRectangle *a, Browser *b)
@@ -64,7 +75,10 @@ static void bar_fill(Browser *b)
 		gtk_widget_set_focus_on_click(it, FALSE);
 		gtk_widget_set_tooltip_text(it, tip);
 		g_object_set_data_full(G_OBJECT(it), "uri", g_steal_pointer(&uri), g_free);
+		icon_beside(it, g_object_get_data(G_OBJECT(it), "uri"), FALSE);
 		g_signal_connect(it, "clicked", G_CALLBACK(on_bar_mark), b);
+		g_signal_connect(it, "button-press-event", G_CALLBACK(on_bar_press), b);
+		g_signal_connect(it, "popup-menu", G_CALLBACK(on_bar_menu), b);
 		g_signal_connect(it, "button-release-event", G_CALLBACK(on_bar_middle), b);
 		gtk_box_pack_start(GTK_BOX(b->bar_row), it, FALSE, FALSE, 0);
 	}

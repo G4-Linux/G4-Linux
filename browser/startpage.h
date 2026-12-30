@@ -13,14 +13,14 @@
  * it: the scheme is "display isolated", so WebKit refuses a frame, a picture, a link or a window of a page elsewhere that
  * has this address; fetch() and the like may not reach another origin; the answer says that nobody may frame it; and
  * what's asked for from a tab that isn't showing one of these pages itself gets no answer at all. Nothing on the page can
- * run: titles are escaped, and the answer allows no script and no request to anywhere.
+ * run: titles are escaped, and the answer allows no script and no request to anywhere (the bookmarks' icons are in the page itself).
  *
  * (Not webkit_web_view_load_html: such a page isn't in the tab's history, and Back would no longer lead to it.) Somebody's
  * own ~/.config/g4-browser/start.html is opened as the file it is.
  */
 #define START_MARKS 12      /* so many bookmarks are on it */
 #define START_HERE "<!-- bookmarks -->"
-#define START_RULES "default-src 'none'; style-src 'unsafe-inline'; form-action https:; base-uri 'none'; frame-ancestors 'none'"
+#define START_RULES "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action https:; base-uri 'none'; frame-ancestors 'none'"
 
 static char *start_choice(const char *key)
 {
@@ -77,7 +77,10 @@ static void start_marks(GString *page)
 		if (!tab || !worth_keeping(line))
 			continue;
 		g_autofree char *raw = g_strndup(line, tab - line), *uri = g_utf8_make_valid(raw, -1), *title = g_utf8_make_valid(tab + 1, -1);
-		g_autofree char *link = g_markup_printf_escaped("  <li><a href=\"%s\" title=\"%s\">%s</a>\n", uri, *title ? title : uri, *title ? title : uri);
+		cairo_surface_t *s = icon_of(raw);
+		g_autofree char *icon = s ? icon_words(s) : NULL, *picture = icon ? g_strdup_printf("<img alt=\"\" src=\"%s\">", icon) : g_strdup("");
+		g_autofree char *start = g_markup_printf_escaped("  <li><a href=\"%s\" title=\"%s\">", uri, *title ? title : uri);
+		g_autofree char *name = g_markup_escape_text(*title ? title : uri, -1), *link = g_strconcat(start, picture, name, "</a>\n", NULL);
 		g_string_append(page, n++ ? "" : "<ul class=\"marks\">\n");
 		g_string_append(page, link);
 	}
