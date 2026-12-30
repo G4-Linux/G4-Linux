@@ -13,8 +13,9 @@ And one fault mended in EventSource: when a connection broke within a message, t
 the next connection, and the page got a wrong message. It's dropped now, as the standard says and as at a connection's proper end. WebKitGTK
 2.54.5 still has the fault.
 
-On a PowerBook6,2 with 1 GHz, a formatted text of 8 seconds, a piece every 33 ms: 2.27 s of the page's processor time, not 5.15 s (the middle of
-three rounds each; a piece every 250 ms takes 2.09 s). A page that only counts the pieces takes 1.9 s, as before.
+On a PowerBook6,2 with 1 GHz and update 23, its engine (2.52.6-r446) against the same with this patch alone, a formatted text of 8 seconds, a
+piece every 33 ms: 2.27 s of the page's processor time, not 5.15 s (the middle of three rounds each; a piece every 250 ms takes the old one
+2.07 s). A page that only counts the pieces takes 1.9 s, as before.
 WEBKIT_STREAM_PIECES_AT_ONCE=1 turns it off (but for the mended fault). Test: scripts/tests/browser-streams.py
 
 --- a/Source/WebCore/Headers.cmake
