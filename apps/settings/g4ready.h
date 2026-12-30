@@ -13,9 +13,10 @@
 #define G4_READY_DEFAULT FALSE
 
 /* Only on a Mac with 768 MB or more (what the kernel leaves of 768 MB is well over this, and 640 MB is under it), and
- * only while 600 MB are to be had. Under a quarter of the memory left, those that wait go. In kB. */
+ * only while 600 MB are to be had. Under a quarter of the memory left, or under 200 MB, those that wait go. In kB. */
 #define G4_READY_TOTAL (700 * 1000)
 #define G4_READY_AVAILABLE (600 * 1024)
+#define G4_READY_SHORT(total) MAX((total) / 4, 200 * 1024)
 
 /* The programs that can wait out of sight, each tried: it calls linger_can_wait (linger.h); or it runs all the time as it
  * is (Files, which draws the desktop), and makes a window ahead of time when it's asked to (its action "get-ready").

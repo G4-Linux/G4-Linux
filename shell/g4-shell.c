@@ -2322,6 +2322,10 @@ static gboolean confirm(const char *question, const char *detail, const char *ye
 	gtk_window_set_position(GTK_WINDOW(d), GTK_WIN_POS_CENTER);
 	gtk_window_set_keep_above(GTK_WINDOW(d), TRUE);
 	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(d), TRUE);
+	/* It's asked for now. (Shift-Command-Q is taken before GTK hears of it: GTK would say that this window is from before the
+	 * last click in the program in front, and g4-wm leave the keyboard, and Return, to that program.) */
+	gtk_widget_realize(d);
+	gdk_x11_window_set_user_time(gtk_widget_get_window(d), gdk_x11_get_server_time(gtk_widget_get_window(d)));
 	int r = gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);
 	return r == GTK_RESPONSE_OK;

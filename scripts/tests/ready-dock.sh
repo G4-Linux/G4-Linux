@@ -57,6 +57,10 @@ ok "and are gone" "$(running notes)$(running calculator)$(running text) $(says '
 mem 1030000 500000; sleep 5; ok "with 500 MB none comes back" "$(running notes)$(running calculator)$(running text)" 000
 at Calculator; xdotool click 1; ok "a click opens it as ever" "$(until_ 20 is_listed Calculator && echo yes)" yes; off Calculator
 mem; ok "with room again they come back" "$(three && echo yes)" yes
+mem 760000 215000; sleep 3; ok "a Mac with 768 MB, 210 of them to be had: they stay" "$(running notes)$(running calculator)$(running text)" 111
+mem 760000 195000; ok "190: they go" "$(until_ 10 none && echo yes)" yes; sleep 5; ok "and none comes" "$(running notes)$(running calculator)$(running text)" 000
+mem; three; sed -i 's/^tick.*/tick 0/' "$T/how"; mem 1030000 450000; sleep 32; t=$SECONDS; mem 1030000 250000; until_ 30 none; t=$((SECONDS - t)); ok "at its own pace, with half of the room gone: they go within 7 s ($t)" "$([ $t -le 7 ] && echo yes)" yes
+how; mem; three
 
 echo "When not"; off_all() { for a in Notes Calculator Text; do kill -USR1 "$(pid "${a,,}")"; done; until_ 10 none; }
 kill $SH; wait $SH 2>/dev/null; sleep 1; ok "g4-shell ended: those that waited went with it" "$(running notes)$(running calculator)$(running text)" 000
