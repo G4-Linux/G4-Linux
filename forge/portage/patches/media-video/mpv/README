@@ -1,0 +1,4 @@
+G4 Linux's own patches for mpv 0.42.0. Each says at its top what it's for and under which licence.
+
+0001  "," (one picture back) no longer ends mpv on a big-endian processor. The fault is in mpv itself
+      (player/command.c); drop the patch once a released version has it mended.

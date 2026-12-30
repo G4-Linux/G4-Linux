@@ -1,0 +1,19 @@
+G4 Linux: "," in mpv, one picture back, ended the program on a G4
+
+The command says by a truth value that it goes back. It was stored as a whole number of four bytes and
+read as one byte: that's 1 on a PC and 0 on a big-endian processor. So mpv took it for the command
+that goes forward, looked for how many pictures, which this one isn't told, and crashed.
+
+For mpv 0.42.0, under the licence of the file (LGPL 2.1 or later).
+
+--- a/player/command.c
++++ b/player/command.c
+@@ -7676,7 +7676,7 @@
+         .priv = &(const bool){false},
+     },
+     { "frame-back-step", cmd_frame_step,
+-        .priv = &(const int){true},
++        .priv = &(const bool){true},
+         .allow_auto_repeat = true,
+     },
+     { "playlist-next", cmd_playlist_next_prev,
