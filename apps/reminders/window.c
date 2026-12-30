@@ -1892,7 +1892,11 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, gpointer u)
 	case GDK_KEY_i: cmd_info(); break;
 	case GDK_KEY_bracketright: cmd_indent(); break;
 	case GDK_KEY_bracketleft: cmd_outdent(); break;
-	case GDK_KEY_BackSpace: cmd_delete(); break;
+	case GDK_KEY_BackSpace:
+		if (in_entry || (f && GTK_IS_TEXT_VIEW(f)))
+			return FALSE;   /* (while a name or a note is written it's the text's: to the start of the line) */
+		cmd_delete();
+		break;
 	case GDK_KEY_w: case GDK_KEY_q: cmd_close(); break;
 	case GDK_KEY_1: view_today(); break;
 	case GDK_KEY_2: view_scheduled(); break;
