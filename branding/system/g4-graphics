@@ -230,11 +230,9 @@ fi
 # No page flipping: a full-screen GL window (the compositor) is copied to the screen
 # instead. Flipped, a compositor that stops with the screen asleep left the panel
 # showing its last frame for good (seen on the 12-inch); the copy costs the GPU
-# little. The Radeons over DRI3 the same: X's driver refuses those flips on a G4 anyway
-# (it has another name for it, and says in its log when it doesn't know one).
-case "$driver:$gl" in nouveau:*) flip=PageFlip ;; radeon:mesa) flip=EnablePageFlip ;; *) flip= ;; esac
-[ -z "$flip" ] || conf="$conf
-	Option \"$flip\" \"off\""
+# little. The Radeons over DRI3 the same: X's driver refuses those flips on a G4 anyway.
+case "$driver:$gl" in nouveau:*|radeon:mesa) conf="$conf
+	Option \"PageFlip\" \"off\"" ;; esac
 conf="$conf
 EndSection"
 # A Rage 128 on a monitor that can show more than the Mac starts with (nothing if there's no such monitor, or a Screen of the person's own).
