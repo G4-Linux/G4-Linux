@@ -26,7 +26,7 @@ ATOMS=("$@")
 	games-strategy/wesnoth games-strategy/freeciv games-simulation/lincity-ng games-strategy/lgeneral
 	games-action/chromium-bsu games-action/maelstrom games-arcade/opentyrian games-puzzle/frozen-bubble games-puzzle/pingus
 	games-roguelike/nethack games-board/gnuchess games-board/xboard games-emulation/fceux games-emulation/mgba media-gfx/tuxpaint
-	games-fps/alephone-marathon games-fps/alephone-durandal games-fps/alephone-infinity app-office/scribus
+	games-fps/alephone-marathon games-fps/alephone-durandal games-fps/alephone-infinity app-office/scribus media-gfx/inkscape
 	app-office/homebank dev-util/geany app-cdr/xfburn x11-misc/grsync sys-block/gparted sci-calculators/qalculate-gtk net-misc/remmina net-news/liferea net-ftp/filezilla
 	# G4 Linux's own add-ons that aren't on the disc (the disc's build makes the rest): Dictionary's words,
 	# and Windows shares in Files (it goes with the disc's GVfs: the same version, always).

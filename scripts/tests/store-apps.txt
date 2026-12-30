@@ -109,3 +109,4 @@ Hydrogen | look a grid of drum steps and a mixer ; window 180 ; key space
 Pidgin | look a list of friends, or the question for an account ; window 120
 Scribus | look a question for the new page's size, or the empty page ; window 400 ; key Return
 Windows Sharing | run gio info smb:// && ls /usr/share/gvfs/mounts/smb.mount ; says smb.mount
+Inkscape | look the welcome, or an empty page with rulers and tools round it ; window 500 ; key Escape ; key r
