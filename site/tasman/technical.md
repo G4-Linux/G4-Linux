@@ -44,7 +44,7 @@ The patches we carry aren't all our own: some are other people's work, and those
 | The Browser's own window, from its start | 2.58 s | 1.92 s | Browser |
 | A key typed in the Browser's address box | 43.5 ms | 12.8 ms | Browser |
 | Drawing the whole screen, a window open | 37.3 ms | 30.1 ms | Compositor (update 1) |
-| A 128-pixel step down a long page in the Browser | 99 ms | 63 ms | WebKit 0051 (update 1) |
+| A 128-pixel step down a long page of plain text in the Browser | 99 ms | 63 ms | WebKit 0051 (update 1) |
 | Calculator, from its start to its window on the screen | 1.06 s | 0.79 s | GTK 0003 to 0005, `fontconfig/0001` |
 | JavaScript, 33 tests, once more | The engine without the four patches | 1.2 times as fast | WebKit 0167 to 0170 |
 | Dragging a window | 20 frames a second | a steady 30, a quarter of the time spent drawing | X driver, Mesa, kernel and compositor |
@@ -530,7 +530,7 @@ Building the `C_LOOP` with GCC's profiles was worth 4% in SunSpider and 7% in Oc
 
 - **Scrolling copies (0024).** GDK 3 no longer moves pixels when a view scrolls, so each step drew and uploaded the whole page. Now X moves them with `XCopyArea`, and only the new strip is drawn, with any header that stays put. `WEBKIT_DISABLE_SCROLL_BLIT=1` turns it off.
 - **Less moved and less drawn at each step.** The window's own copy of the page keeps its rows in a ring, so a scroll changes which row is the first and moves none of them (0047). The scroll bar is drawn again only where its thumb was and is (0041).
-- **A step paints its strip again, not half the page (0051, update 1).** WebKit paints all of the box round what changed once a quarter of it has changed. With only the scroll bar's thumb drawn again (0041), that box had become smaller, so the rule was met at much smaller steps. Now it's asked twice, as things are and as if all of the scroll bar had changed, and the box is painted only if both agree: 123,000 pixels a step and not 245,000. On the 12-inch PowerBook a step of 128 pixels down a long encyclopedia page went from 99 to 63 ms, and one of 102 from 71 to 59. Steps of 32 pixels and the two other pages we tried stayed as they were.
+- **A step paints its strip again, not half the page (0051, update 1).** WebKit paints all of the box round what changed once a quarter of it has changed. With only the scroll bar's thumb drawn again (0041), that box had become smaller, so the rule was met at much smaller steps. Now it's asked twice, as things are and as if all of the scroll bar had changed, and the box is painted only if both agree: 123,000 pixels a step and not 245,000. On the 12-inch PowerBook a step of 128 pixels down a long encyclopedia page, saved without its styles, went from 99 to 63 ms, and one of 102 from 71 to 59. Steps of 32 pixels and the two other pages we tried stayed as they were.
 - **Shadows are kept (0048).** A box's shadow was drawn and blurred afresh at every repaint. Now up to eight finished ones are kept, and the blur works on Cairo's own pixels. Not measured on its own.
 - **Canvas pixels by the word (0049).** `getImageData()`, `putImageData()`, filters and PNG export took a pixel's bytes one by one. On a big-endian processor the two formats are a rotation apart. Not measured on its own.
 - **A picture isn't a film (0072).** Before a page's first SVG picture, the engine asked whether SVG is a kind of video. That question started GStreamer while the page waited. Now the answer is no, without asking.

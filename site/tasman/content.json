@@ -344,7 +344,7 @@
   "notes": [
    "Without the firmware and the start menu, from an SSD, with no disc in the drive. Two starts each.",
    "Measured on a 12-inch PowerBook G4 (1 GHz, 1.25 GB, GeForce FX Go5200, an SSD) on 25 and 26 December 2026. The pages are saved copies that the PowerBook sends to itself, so the Internet's own pace isn't in it.",
-   "What the page's own process takes in 20 seconds, with nobody touching anything.",
+   "A saved copy without its scripts, so 46 grey placeholders go on moving. What the page's own process takes in 20 seconds, with nobody touching anything.",
    "Made-up notes. Notes had run before: the first start after switching on takes longer."
   ]
  },
@@ -371,7 +371,7 @@
    },
    {
     "stat": "63 ms",
-    "text": "For a big step down a long web page, where it took 99."
+    "text": "For a big step down a long page of plain text, where it took 99."
    },
    {
     "stat": "1.2×",

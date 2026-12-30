@@ -371,7 +371,7 @@ Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times w
 - Faster: **Browser:** Small style sheets that arrive late restyle only what they're about; with the next two steps, a long Wikipedia article loads in 8.9 seconds, not 14.3.
 - Faster: **Browser:** It no longer works out the look of ornaments that a page leaves empty, which nobody could ever see.
 - Faster: **Browser:** Text in a page's drawings no longer has the whole page styled and laid out a second time.
-- Faster: **Browser:** Animations that nobody can see no longer keep the processor busy: a newspaper's front page, left open, took 94 % of it, now 0.2 to 0.3 %.
+- Faster: **Browser:** Animations that nobody can see no longer keep the processor busy: a saved newspaper page with 46 moving placeholders took 94 % of it, now 0.2 to 0.3 %.
 - Faster: **Browser:** Spinners and shimmering placeholders take less work for each picture: the page's rules aren't all searched again.
 - Faster: **Browser:** It no longer asks for AVIF pictures, by far the most work to unpack, so websites that offer a choice send WebP or JPEG. *Seen in an emulated Mac.*
 - Faster: **Browser:** Keeping a page's scripts for the next visit takes less work, above all when they're large. *Seen in an emulated Mac.*
