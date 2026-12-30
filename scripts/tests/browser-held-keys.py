@@ -26,9 +26,9 @@ const where = () => { const a = document.activeElement; return a == $("f") ? a.s
 const say = () => fetch("/say", { method: "POST", body: JSON.stringify({ page, turn: ++turn, answers, log, y: scrollY, end: document.documentElement.scrollHeight - innerHeight, focus: document.activeElement.id, where: where(), field: $("f").value, text: $("e").textContent }) }).then((r) => r.text()).then((to) => { if (to) location = to; });
 const busy = (ms) => { const end = performance.now() + ms; while (performance.now() < end); };
 const picture = () => { asked = false; busy(slow); log.push(["picture", Date.now(), where()]); };
-addEventListener("keydown", (e) => { log.push(["down", Date.now(), where(), e.key, e.repeat]); if (!asked) { asked = true; requestAnimationFrame(picture); } if (go && e.repeat && !--left) location = go; if (e.key != "F9") busy(dear); }, true);
+addEventListener("keydown", (e) => { log.push(["down", Date.now(), where(), e.key, e.repeat]); if (!asked) { asked = true; requestAnimationFrame(picture); } if (go && e.repeat && !--left) location = go; if (e.key != "Pause") busy(dear); }, true);
 for (const k of ["keyup", "mousedown"]) addEventListener(k, (e) => { log.push([k, Date.now(), where(), e.key, [e.clientX, e.clientY]]); if (k == "mousedown") setTimeout(say, 0); }, true);
-addEventListener("keydown", (e) => { if (e.key == "F9") { e.preventDefault(); answers++; setTimeout(say, 0); } });
+addEventListener("keydown", (e) => { if (e.key == "Pause") { e.preventDefault(); answers++; setTimeout(say, 0); } });
 addEventListener("load", () => setTimeout(say, 0));
 </script></body></html>"""
 
@@ -73,7 +73,7 @@ def key(name, *held):
 
 
 def ask():   # what the page says when it has dealt with all keys before this one
-    n = (state["page"], state["answers"]); key("F9")
+    n = (state["page"], state["answers"]); key("Pause")
     if not until(lambda: (state["page"], state["answers"]) > n, 60): ok(False, "the page answers"); raise SystemExit(1)
     return state
 
@@ -81,7 +81,7 @@ def ask():   # what the page says when it has dealt with all keys before this on
 def click(a, b): there(); t.XTestFakeMotionEvent(d, -1, int(a), int(b), now); t.XTestFakeButtonEvent(d, 1, 1, now); t.XTestFakeButtonEvent(d, 1, 0, now); x.XSync(d, 0)
 def fresh(path, *first):   # that page, with these keys first
     global to
-    n = pages; to = f"http://127.0.0.1:{server.server_port}/{path}"; key("F9")
+    n = pages; to = f"http://127.0.0.1:{server.server_port}/{path}"; key("Pause")
     if not until(lambda: state.get("page", 0) > n, 60): ok(False, f"the page {path} comes"); raise SystemExit(1)
     time.sleep(.5 * LONG)
     for k in first: key(*k) if isinstance(k, tuple) else click(*k); time.sleep(.3 * LONG)
@@ -96,7 +96,7 @@ def hold(name, during=None):   # held for .3 s and then for HOLD, in which the X
 def held(what, slow, name, first, even=True):   # even: each step goes as far as the others
     if os.environ.get("ONLY", "") not in what: return
     fresh(slow, *first); begin = len(state["log"]) if state else 0; was = state["where"]; n, end = hold(name); time.sleep(3 if LONG == 1 else 6); log = ask()["log"][begin:]
-    downs = [e for e in log if e[0] == "down" and e[3] != "F9"]; pictures = [e for e in log if e[0] == "picture"]; after = sum(e[1] > end + 5 for e in downs); shown = sum(e[1] <= end for e in pictures); far = max(abs(state["where"] - was), *(abs(80 - len(state[k])) for k in ("field", "text"))); even = not even or bool(downs and far and far % len(downs) == 0)
+    downs = [e for e in log if e[0] == "down" and e[3] != "Pause"]; pictures = [e for e in log if e[0] == "picture"]; after = sum(e[1] > end + 5 for e in downs); shown = sum(e[1] <= end for e in pictures); far = max(abs(state["where"] - was), *(abs(80 - len(state[k])) for k in ("field", "text"))); even = not even or bool(downs and far and far % len(downs) == 0)
     at = [e[2] for e in log if e[1] <= end + 5]; print(f"      {what}, {slow}: sent some {n}, held {len(downs) - after}, after {after}; pictures {shown}, after {len(pictures) - shown}; moved {far:.0f}, after the key {abs(state['where'] - at[-1]) if at else 0:.0f}", flush=True)
     good = after <= 2 and even and sum(e[0] == "keyup" and e[3] == downs[0][3] for e in log) == 1; ok(good, f"{what}, {slow}: it stops with the key" if good else f"{what}, {slow}: {after} steps after the key was let go; it moved by {far:.0f} with {len(downs)} steps")
     if slow == "150": ok(len(downs) - after >= 1.5 * shown, f"{what}, {slow}: {len(downs) - after} steps in {shown} pictures while it was held")
@@ -127,7 +127,7 @@ try:
     if os.environ.get("ONLY", "order") in "order":
         fresh("150", field, ("Home",)); [key(k) for k in ("a", "b", "c", "Left", "d")]; got = ask()["field"][:6]; ok(got == "abdc01", f"abc, arrow, d: {got}")
         fresh("150", field, ("Home",)); hold("Right"); key("x"); s = ask(); n = sum(e[0] == "down" and e[3] == "ArrowRight" for e in s["log"]); got = s["field"].find("x"); ok(got == n, f"a letter right after a held arrow is where that stopped: at {got} after {n} steps")
-        fresh("150", body); hold("Down", lambda: click(at[0] + 300, at[1] + 15)); s = ask(); k = [e[0] for e in s["log"] if e[0] != "picture" and e[3] != "F9"]; ok("mousedown" in k[k.index("down"):] and s["focus"] == "f" and k[-1] == "keyup", "a click while a key is held arrives")
+        fresh("150", body); hold("Down", lambda: click(at[0] + 300, at[1] + 15)); s = ask(); k = [e[0] for e in s["log"] if e[0] != "picture" and e[3] != "Pause"]; ok("mousedown" in k[k.index("down"):] and s["focus"] == "f" and k[-1] == "keyup", "a click while a key is held arrives")
     if os.environ.get("ONLY", "page") in "page":
         n = pages; fresh("150-go", body); hold("Down"); ok(until(lambda: state["page"] >= n + 2, 60), "a key is held while the page goes over to another site's"); time.sleep(1.5 * LONG); click(*body); y = ask()["y"]; key("Down"); ok(ask()["y"] > y, "there the key goes on working")
 

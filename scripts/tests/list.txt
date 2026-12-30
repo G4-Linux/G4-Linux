@@ -524,6 +524,7 @@ store-pictures.sh              test   300  shell/g4-store.c
 
 # --- The Browser
 browser-blocker.sh             test   600  browser
+browser-blur-rim.py            hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit some of its rounds say BAD, and rightly
 browser-blurred-picture.py     hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another one on a G4 its times at the end say BAD, and rightly
 browser-boot.sh                hand   -    browser                    # full-run.sh runs it: an emulated Mac
 browser-checks.py              hand   -    browser                    # the live preview (scripts/preview.sh start)
