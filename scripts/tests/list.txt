@@ -496,6 +496,7 @@ browser-dark.py                test   600  browser,apps/settings
 browser-disc.sh                hand   -    browser                    # a disc and an emulated Mac
 browser-drive.py               hand   -    browser                    # the live preview (scripts/preview.sh start)
 browser-give-way.py            test   300  browser
+browser-import.sh              quick  60   browser
 browser-keyboard.py            test   600  browser
 browser-lib.sh                 part   -    browser-sites.sh,browser_test.py
 browser-links-ahead.py         quick  60   browser

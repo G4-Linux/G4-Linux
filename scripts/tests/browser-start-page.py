@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """What the Browser opens with (browser/startpage.h): its start page or a page of the person's own, chosen in the settings window or written into settings.ini, good addresses and broken ones.
 The bookmarks on the start page: which, how they're written, and that no website gets at them, whatever way it tries; how long a new tab takes with them; tabs that are blank.
+"Import bookmarks…" with files good and bad (how they're read is browser-import.sh's), the menu when there are hundreds, and the window that has all of them.
 The real Browser with our window manager and theme on a virtual screen; a few lines around it say what its windows and tabs show.
 
   browser-start-page.py                     the checks, some two minutes; on Linux with WebKitGTK, Xvfb, xdotool, a compiler, and the build root's fonts and icons if it's there
-  browser-start-page.py PART                one part of them: opens_with, bookmarks
+  browser-start-page.py PART                one part of them: opens_with, bookmarks, importing
   browser-start-page.py --pictures FOLDER   pictures of what it's about, light and dark
 """
 import http.server, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, threading, time
@@ -205,7 +206,31 @@ def bookmarks():
     start(keep=True); ok(tabs()[0]["title"] == "Start Page", "the next start opens the start page all the same"); key("ctrl+t"); time.sleep(1); ok(tabs()[-1]["uri"] == "g4-start:blank", "and a new tab is blank"); end()
 
 
-PARTS = [opens_with, bookmarks]
+HEAD = '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n'
+def exported(many): return HEAD + "".join(f'    <DT><A HREF="https://place.example/{i}" ADD_DATE="1700000000" ICON="data:image/png;base64,{"A" * 400}">Place number {i}</A>\n' for i in range(many)) + "</DL><p>\n"
+def saved(): return open(DATA + "/bookmarks.tsv", encoding="utf-8").read().splitlines() if os.path.exists(DATA + "/bookmarks.tsv") else []
+
+
+def give(name, text=None):     # Import bookmarks… in the menu, and the file's name typed into the chooser
+    if text is not None: open(T + "/" + name, "wb").write(text if isinstance(text, bytes) else text.encode())
+    main_menu(); click(widgets("GtkMenuItem", "Import bookmarks…")[0]); until(lambda: x("search", "--onlyvisible", "--name", "^Import Bookmarks$")); time.sleep(.8)
+    x("type", "--delay", 15, T + "/" + name); time.sleep(.5); key("Return"); time.sleep(1); h = [w["text"] for w in widgets("GtkLabel") if re.search("imported|already|bookmarks\\.$|websites in|couldn’t|8 MB|Export your", w["text"])]; return h
+
+
+def importing():
+    print("-- bookmarks from another browser", flush=True); start(SITE + "/front", marks=[("https://place.example/3", "Mine"), (SITE + "/two", "Two")])
+    h = give("bookmarks.html", exported(400)); ok(h == ["399 bookmarks were imported.", "1 was there already."], f"a file with 400: {h}"); key("Return"); s = saved(); ok(len(s) == 401 and s[0].endswith("\tMine") and s[2] == "https://place.example/0\tPlace number 0", "those from before are first, with their titles, then the file's in its order")
+    h = give("bookmarks.html"); ok(h == ["No bookmarks were imported.", "400 were there already."] and len(saved()) == 401, f"the same file again: {h}"); key("Return")
+    for name, text, says in (("page.html", "<!DOCTYPE html><a href='https://x.example/'>x</a>", "This isn’t a file of bookmarks."), ("empty.html", "", "This isn’t a file of bookmarks."), ("none.html", HEAD + "<A HREF='javascript:1'>x</A></DL>", "No bookmarks were imported."), ("large.html", HEAD + "x" * (8 << 20), "This file couldn’t be read."), ("noise.html", os.urandom(50000), "This isn’t a file of bookmarks.")):
+        h = give(name, text); ok(h[:1] == [says] and len(saved()) == 401, f"{name}: {' '.join(h)}"); key("Return")
+    print("-- the menu, and the window with all of them", flush=True); t = time.time(); main_menu(); m = [w["text"] for w in widgets("GtkMenuItem")]; a = m.index("Bookmark this page"); ok(m[a + 1:a + 11] == ["Mine", "Two"] + [f"Place number {i}" for i in (0, 1, 2, 4, 5, 6)] + ["All 401 bookmarks…", "Import bookmarks…"], "the menu has eight, and one that leads to all 401")
+    click(widgets("GtkMenuItem", "All 401 bookmarks…")[0]); until(lambda: widgets("GtkTreeView")); time.sleep(.5); ok(bool(widgets("GtkTreeView")), "the window opens"); x("type", "--delay", 40, "NUMBER 39"); time.sleep(1); v = widgets("GtkTreeView")[0]
+    click(dict(v, y=v["y"] + 30, h=20)); key("Delete"); s = saved(); ok(len(s) == 400 and not any(l.startswith("https://place.example/39\t") for l in s), "\"NUMBER 39\" looked for, the first one found removed: 400")
+    n = len(tabs()); key("Return"); time.sleep(1.5); ok("place.example/390" in tabs()[0]["uri"] + str(address()["text"]) and len(tabs()) == n, "Return opens the next one in the tab in front")
+    end(); start(keep=True); p = page(); ok(">Mine<" in p and "All bookmarks are in the menu." in p, "the start page has them"); end()
+
+
+PARTS = [opens_with, bookmarks, importing]
 
 
 NAMES = ["Stuff", "MetService: Wellington weather", "Trade Me", "The Guardian", "Low End Mac", "A forum for PowerPC Macs", "Gentoo Wiki", "National Library of New Zealand", "Radio New Zealand", "Papers Past", "Te Papa", "Macintosh Garden", "Kernel.org", "Thingiverse"]
@@ -216,6 +241,7 @@ def pictures():
         look(dark); d = "dark" if dark else "light"
         start(SITE + "/front", ini=f"[start]\nopens-with=home\nhome={SITE.replace('127.0.0.1', 'localhost')}/\n"); key("ctrl+comma"); time.sleep(2); picture(f"settings-{d}"); end()
         for n in (0, 5, 14): start(marks=[(f"https://place.example/{i}", t) for i, t in enumerate(NAMES[:n])]); picture(f"start-page-{n}-{d}"); end()
+        start(marks=[(f"https://place.example/{i}", f"{NAMES[i % 14]} {i // 14 or ''}") for i in range(400)]); main_menu(); picture(f"menu-{d}"); click(widgets("GtkMenuItem", "All 400 bookmarks…")[0]); time.sleep(1); picture(f"all-bookmarks-{d}"); end()
         start(ini="[start]\nnew-tabs=blank\n"); key("ctrl+t"); time.sleep(1); picture(f"blank-tab-{d}"); end()
 
 
