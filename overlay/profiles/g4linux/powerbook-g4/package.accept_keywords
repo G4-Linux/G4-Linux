@@ -267,10 +267,10 @@ net-misc/freerdp:3 ~ppc
 <games-rpg/lure-9999 **
 <games-fps/alephone-99999999 **
 <games-rpg/bass-9999 **
-<games-fps/alephone-durandal-9999 **
-<games-fps/alephone-infinity-9999 **
+<games-fps/alephone-durandal-99999999 **
+<games-fps/alephone-infinity-99999999 **
 <games-rpg/queen-9999 **
-<games-fps/alephone-marathon-9999 **
+<games-fps/alephone-marathon-99999999 **
 <games-rpg/drascula-9999 **
 <dev-libs/qqwing-9999 **
 <games-emulation/msx-games-9999 **
@@ -287,3 +287,16 @@ net-misc/freerdp:3 ~ppc
 <sci-libs/libqalculate-9999 ~ppc
 <media-sound/hydrogen-9999 ~ppc
 <net-im/pidgin-9999 ~ppc
+<app-office/scribus-9999 ~ppc
+<app-text/libmspub-9999 ~ppc
+<dev-libs/librevenge-9999 ~ppc
+<dev-qt/qt5compat-9999 ~ppc
+<media-libs/libpagemaker-9999 ~ppc
+<media-libs/libvisio-9999 ~ppc
+# Windows Sharing (g4linux/files-smb): Samba, as a client.
+<net-fs/samba-9999 ~ppc
+<net-fs/cifs-utils-9999 ~ppc
+<sys-libs/liburing-9999 ~ppc
+<sys-libs/talloc-9999 ~ppc
+<sys-libs/tdb-9999 ~ppc
+<sys-libs/tevent-9999 ~ppc
