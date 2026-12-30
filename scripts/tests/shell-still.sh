@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Settings > Accessibility > Reduce motion in g4-shell (in the forge VM): with "motion=reduced" in _G4_ACCESS a program's
 # icon doesn't hop when it's clicked, nor when a file is dropped on it; a notification is in its place at once; Launchpad
-# opens at once. Without it each of them moves (so the test would see it).
+# opens at once. Without it each of them moves (so the test would see it). And beside a compositor that draws windows where they're
+# said to go (_G4_MOVE_TO), a notification slides in and out by saying so: its window is really moved once, to its place.
 #   scripts/tests/shell-still.sh        (G4_BUILDROOT: the build root, for the pictures and the theme)
 [ -n "${STILL_BUS:-}" ] || STILL_BUS=1 exec dbus-run-session -- bash "$0" "$@"
 cd "$(dirname "$0")/../.." || exit 2
@@ -26,6 +27,48 @@ int main(int n, char **a) { gtk_init(&n, &a); GtkWidget *w = gtk_window_new(GTK_
 	g_signal_connect(e, "drag-data-get", G_CALLBACK(get), a[1]); gtk_widget_show_all(w); gtk_main(); return 0; }
 C
 gcc -O1 -o $T/drag $T/drag.c $(pkg-config --cflags --libs gtk+-3.0) || exit 2
+cat > $T/cm.c <<'C'
+/* A compositor, as far as the shell can tell; for so many seconds, what is said on a banner (310 to 399 wide), and where X moves it. */
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/select.h>
+#include <time.h>
+static int quiet(Display *d, XErrorEvent *e) { (void)d; (void)e; return 0; }
+int main(int n, char **a)
+{
+	Display *d = XOpenDisplay(NULL); if (!d || n < 2) return 2;
+	XSetErrorHandler(quiet);
+	Window r = DefaultRootWindow(d), cm = XCreateSimpleWindow(d, r, -10, -10, 1, 1, 0, 0, 0), b = 0;
+	Atom to = XInternAtom(d, "_G4_MOVE_TO", False);
+	long one = 1; int said = 0, moved = 0, x = 0, last = -1, left = 0;
+	XChangeProperty(d, cm, to, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&one, 1);
+	XSetSelectionOwner(d, XInternAtom(d, "_NET_WM_CM_S0", False), cm, CurrentTime);
+	XSelectInput(d, r, SubstructureNotifyMask); XSync(d, False); puts("up"); fflush(stdout);
+	for (time_t end = time(NULL) + atoi(a[1]); time(NULL) < end;) {
+		while (XPending(d)) {
+			XEvent e; XNextEvent(d, &e);
+			if (e.type == CreateNotify) XSelectInput(d, e.xcreatewindow.window, PropertyChangeMask);
+			if (e.type == ConfigureNotify && e.xconfigure.width >= 310 && e.xconfigure.width < 400 && e.xconfigure.override_redirect) {
+				if (e.xconfigure.window != b) { b = e.xconfigure.window; x = e.xconfigure.x; }
+				else if (e.xconfigure.x != x) { moved++; x = e.xconfigure.x; }
+			}
+			if (e.type == PropertyNotify && e.xproperty.atom == to) {
+				Atom t; int f; unsigned long k = 0, o; unsigned char *v = NULL;
+				if (e.xproperty.state == PropertyDelete) { left = 0; last = -1; continue; }
+				if (XGetWindowProperty(d, e.xproperty.window, to, 0, 2, False, XA_CARDINAL, &t, &f, &k, &o, &v) == Success && v && k == 2 && ((long *)v)[0] != last) { last = ((long *)v)[0]; said++; left = x; }
+				if (v) XFree(v);
+			}
+			if (e.type == DestroyNotify && e.xdestroywindow.window == b) left = 0;
+		}
+		fd_set s; struct timeval t = {0, 50000}; FD_ZERO(&s); FD_SET(ConnectionNumber(d), &s); select(ConnectionNumber(d) + 1, &s, NULL, NULL, &t);
+	}
+	printf("%d %d %d %d\n", said, moved, x, left);
+	return 0;
+}
+C
+gcc -O1 -o $T/cm $T/cm.c -lX11 || exit 2
 Xvfb -displayfd 3 -screen 0 1024x768x24 -nolisten tcp -noreset 3> $T/display > /dev/null 2>&1 & X=$!
 for i in $(seq 100); do [ -s $T/display ] && break; sleep .2; done; [ -s $T/display ] || { echo "Xvfb didn't start"; exit 2; }
 export DISPLAY=:$(cat $T/display) HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_CACHE_HOME=$T/home/.cache XDG_DATA_HOME=$T/home/.local/share XDG_RUNTIME_DIR=$T/runtime
@@ -51,6 +94,10 @@ pad() { local n; n=$(said 'launchpad: opened in'); $T/shell/g4-shell --open laun
 ran() { wc -l < $T/ran 2>/dev/null || echo 0; }
 export G4_LAUNCHPAD_DRAWN=1
 away; c0=$(click); away; r=$(ran); d0=$(drop); r0=$(($(ran) - r)); away; n0=$(note); p0=$(pad moving)
+# beside a compositor: said, not moved
+$T/cm 6 > $T/cm.out & V=$!; for i in $(seq 50); do grep -q up $T/cm.out && break; sleep .1; done; sleep 1
+gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify t 0 '' Backups Finished '[]' '{}' 1200 > /dev/null
+wait $V; V=; read s0 m0 x0 l0 < <(tail -n 1 $T/cm.out); sleep 1
 xprop -root -f _G4_ACCESS 8u -set _G4_ACCESS "text=130 motion=reduced"; sleep 1
 away; c1=$(click); away; r=$(ran); d1=$(drop); r1=$(($(ran) - r)); away; n1=$(note); p1=$(pad reduced)
 is() { if [ "$2" -ge "$3" ] && [ "$4" -le "$5" ]; then echo "ok   $1: $2 without it, $4 with it"; else echo "FAIL $1: $2 without it (at least $3), $4 with it (at most $5)"; bad=1; fi; }
@@ -59,6 +106,8 @@ is "a file dropped: how often the icon changed" $d0 3 $d1 1
 [ $r0 = 1 ] && [ $r1 = 1 ] && grep -q letter.txt $T/ran && echo "ok   the program was given the file both times" || { echo "FAIL the dropped file: opened $r0 and $r1 times"; bad=1; }
 # (off the screen, in its place, and off again)
 is "a notification: places it was seen at" $n0 8 $n1 3
+[ "$s0" -ge 12 ] && [ "$m0" = 1 ] && [ "$l0" = 0 ] && echo "ok   a notification beside a compositor: $s0 places said, in and out, its window moved once (to $x0)" ||
+	{ echo "FAIL a notification beside a compositor: $s0 places said (at least 12), its window moved $m0 times (once), left said: $l0"; bad=1; }
 is "Launchpad: opened by stages" $p0 1 $p1 0
 d=$(compare -metric AE $T/pad-moving.png $T/pad-reduced.png null: 2>&1 | cut -d' ' -f1); [ "${d%%.*}" -lt 400 ] && echo "ok   Launchpad open looks the same ($d pixels: the clock)" || { echo "FAIL Launchpad open: $d pixels differ"; bad=1; }
 kill -0 $S 2>/dev/null && echo "ok   the shell is still up" || { echo "FAIL the shell went"; tail -5 $T/log; bad=1; }

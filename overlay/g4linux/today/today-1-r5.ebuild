@@ -20,6 +20,7 @@ RESTRICT="fetch mirror"
 # time zones. Calendar's events and Reminders' lists are read when they're there.)
 DEPEND="
 	x11-libs/gtk+:3[X]
+	x11-libs/libX11
 	dev-libs/libical:=
 	net-libs/libsoup:3.0
 	dev-libs/json-glib

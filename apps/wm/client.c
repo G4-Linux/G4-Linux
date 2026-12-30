@@ -639,17 +639,18 @@ void move_resize(Client *c, int x, int y, int w, int h)
 	c->aw = w;
 	c->ah = h;
 	c->aext = c->ext;
+	if (c->move_said && (x != c->said_x || y != c->said_y))
+		move_say(c, x, y);      /* (put elsewhere in the middle of a drag: the screen changed) */
 	if (resized || moved)
 		send_configure(c);
 	park_check(c);
 }
 
-/* Dragged with the compositor's jelly on (input.c): where it's going said at once, on
- * its frame (_G4_MOVE_TO x y: the compositor draws it there), and the real move (a
- * ConfigureWindow, the program told, every window's clip worked out again: X took 38 ms
- * a frame on the 12-inch PowerBook at 51 moves a second) made only now and then
- * (move_catch_up). Let go: the last real move, then the property deleted, in that order,
- * so nothing jumps (move_said_done). */
+/* Dragged (input.c): where it's going said at once, on its frame (_G4_MOVE_TO x y: the
+ * compositor draws it there), and the real move (a ConfigureWindow, the program told,
+ * every window's clip worked out again: X took 38 ms a frame on the 12-inch PowerBook at
+ * 51 moves a second) made only when the pointer rests (move_catch_up). Let go: the last
+ * real move, then the property deleted, in that order, so nothing jumps (move_said_done). */
 void move_say(Client *c, int x, int y)
 {
 	c->x = CLAMP(x, -32000, 32000);
@@ -657,6 +658,8 @@ void move_say(Client *c, int x, int y)
 	long v[2] = {c->x, c->y};
 	XChangeProperty(dpy, c->frame, A(G4_MOVE_TO), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)v, 2);
 	c->move_said = true;
+	c->said_x = c->x;
+	c->said_y = c->y;
 }
 
 void move_catch_up(Client *c)

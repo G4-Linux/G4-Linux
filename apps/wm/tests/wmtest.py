@@ -2068,32 +2068,18 @@ def title_drag(s, c, to, release=True, grab=None):
         xdo('mouseup', 1)
 
 
-def effects_file(wobbly):
-    """The compositor's effects settings, as g4-wm reads them at a drag's start (its HOME's
-    .config/g4linux/effects; the G4 build's HOME is in its chroot). None: no file."""
-    cache = os.environ.get('G4WM_CACHE')
-    home = os.path.dirname(cache) if cache else os.environ.get('HOME', os.path.join(T, 'home'))
-    d = os.path.join(home, '.config', 'g4linux')
-    os.makedirs(d, exist_ok=True)
-    f = os.path.join(d, 'effects')
-    if wobbly is None:
-        if os.path.exists(f):
-            os.remove(f)
-    else:
-        open(f, 'w').write('fade=1\ngenie=1\ncube=1\nwobbly=%d\n' % (1 if wobbly else 0))
-
-
 def t_drag_said(s):
-    """With a compositor and its jelly on (wobbly=1), a window dragged by its title bar: where
-    it's going said on its frame at each pointer move (_G4_MOVE_TO x y, for the compositor
-    to draw it there), the real window moved at most 15 times a second, and caught up when
-    the pointer stops; its dialog goes along the same way. Let go: the last real move, then
-    the property gone. Without the jelly, or without a compositor, every move is real."""
+    """With a compositor that draws windows where they're said to go (_G4_MOVE_TO = 1 on the
+    window that holds _NET_WM_CM_S0), a window dragged by its title bar: where it's going
+    said on its frame at each pointer move (_G4_MOVE_TO x y), the real window left where it
+    is until the pointer rests; its dialog goes along the same way. Let go: the last real
+    move, then the property gone. With another compositor, or none, every move is real; and
+    one that goes in the middle of a drag leaves the window where the pointer has it."""
     owner = s.root.create_window(-10, -10, 1, 1, 0, s.d.screen().root_depth)
     owner.set_selection_owner(s.atom('_NET_WM_CM_S0'), X.CurrentTime)
+    owner.change_property(s.atom('_G4_MOVE_TO'), Xatom.CARDINAL, 32, [1])
     s.d.sync()
     bars(s)
-    effects_file(True)
     c = s.make('Jelly', 300, 200, x=200, y=200, hints=dict(flags=Xutil.USPosition, x=200, y=200))
     dlg = s.make('Jelly Sheet', 200, 100, transient=c)
     s.set_state(dlg, 1, '_NET_WM_STATE_MODAL')
@@ -2132,33 +2118,56 @@ def t_drag_said(s):
     check(s.prop(s.win(s.frame(dlg)), '_G4_MOVE_TO') == [d0[0] + 150, d0[1] + 90], 'its sheet said to go along: %r' %
           (s.prop(s.win(s.frame(dlg)), '_G4_MOVE_TO'),))
     n = told()
-    print('      (jelly on: %d real moves for 30 pointer moves in %.2fs; its sheet %d)' % (n[c], took, n[dlg]))
-    check(0.5 * 15 * took <= n[c] <= 15 * took + 3,
-          'really moved at most 15 times a second, and kept up: %d in %.2fs (30 pointer moves)' % (n[c], took))
-    check(wait_for(lambda: fr(s, c)[:2] == tuple(to), 2), 'the pointer stopped: really there: %r' % (fr(s, c),))
+    print('      (said: %d real moves for 30 pointer moves in %.2fs; its sheet %d)' % (n[c], took, n[dlg]))
+    check(n[c] <= 2 and n[dlg] <= 2, 'not really moved on the way: %d, its sheet %d (30 pointer moves)' % (n[c], n[dlg]))
+    check(wait_for(lambda: fr(s, c)[:2] == tuple(to), 2), 'the pointer rests: really there: %r' % (fr(s, c),))
     xdo('mouseup', 1)
     check(wait_for(lambda: s.prop(s.win(s.frame(c)), '_G4_MOVE_TO') is None and
                    s.prop(s.win(s.frame(dlg)), '_G4_MOVE_TO') is None), 'let go: the property gone')
     check(fr(s, c)[:2] == tuple(to) and fr(s, dlg)[:2] == (d0[0] + 150, d0[1] + 90), 'where they were said to be: %r %r' %
           (fr(s, c), fr(s, dlg)))
-    # Without the jelly: every move real, nothing said.
-    effects_file(False)
+    # Let go while it's still moving: there all the same.
+    to, took = drag(12)
+    xdo('mouseup', 1)
+    check(wait_for(lambda: s.prop(s.win(s.frame(c)), '_G4_MOVE_TO') is None and fr(s, c)[:2] == tuple(to)),
+          'let go on the way: really there: %r' % (fr(s, c),))
+    # Escape: back where it was, and nothing left said.
+    f1, d1 = fr(s, c), fr(s, dlg)
+    to, took = drag(12)
+    xdo('key', 'Escape')
+    check(wait_for(lambda: s.prop(s.win(s.frame(c)), '_G4_MOVE_TO') is None and fr(s, c)[:2] == f1[:2]),
+          'Escape: back where it was: %r (was %r)' % (fr(s, c), f1))
+    xdo('mouseup', 1)
+    # The compositor ends in the middle: from the next pointer move on, every move real.
+    to, took = drag(10, every=0.02)
+    owner.delete_property(s.atom('_G4_MOVE_TO'))
+    owner.destroy()
+    s.d.sync()
+    time.sleep(0.1)
+    x, y = s.root.query_pointer().root_x, s.root.query_pointer().root_y
+    xdo('mousemove', x + 5, y + 3)
+    check(wait_for(lambda: s.prop(s.win(s.frame(c)), '_G4_MOVE_TO') is None and fr(s, c)[:2] == (to[0] + 5, to[1] + 3)),
+          'the compositor gone on the way: really there: %r' % (fr(s, c),))
+    xdo('mouseup', 1)
+    # A compositor that doesn't say so: every move real, nothing said.
+    owner = s.root.create_window(-10, -10, 1, 1, 0, s.d.screen().root_depth)
+    owner.set_selection_owner(s.atom('_NET_WM_CM_S0'), X.CurrentTime)
+    s.d.sync()
+    time.sleep(0.2)
     to, took = drag(20)
     n = told()
-    print('      (jelly off: %d real moves for 20 pointer moves in %.2fs)' % (n[c], took))
-    check(s.prop(s.win(s.frame(c)), '_G4_MOVE_TO') is None, 'wobbly off: nothing said')
+    print('      (another compositor: %d real moves for 20 pointer moves in %.2fs)' % (n[c], took))
+    check(s.prop(s.win(s.frame(c)), '_G4_MOVE_TO') is None, 'another compositor: nothing said')
     check(n[c] >= 15, 'every move real: %d for 20 pointer moves' % n[c])
     xdo('mouseup', 1)
     check(wait_for(lambda: fr(s, c)[:2] == tuple(to)), 'where it was let go')
     # Without a compositor: the same.
-    effects_file(True)
     owner.destroy()
     s.d.sync()
     time.sleep(0.2)
     to, took = drag(10)
     check(s.prop(s.win(s.frame(c)), '_G4_MOVE_TO') is None, 'no compositor: nothing said')
     xdo('mouseup', 1)
-    effects_file(None)
     d2.close()
 
 def t_snap_drag(s):
