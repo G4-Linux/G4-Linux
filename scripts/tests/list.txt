@@ -139,6 +139,7 @@ macos-burn.py                  part   -    full-run.sh,grub-memory.sh
 macos-disk.sh                  part   -    macos-menu.sh
 macos-menu.sh                  hand   -    branding/system/g4-macos-boot       # an emulated Mac
 nouveau-transfer.sh            quick  60   forge/portage/patches/x11-drivers
+xv-colours.py                  hand   -    forge/portage/patches/x11-drivers       # on a Mac with a GeForce FX or 6, on its desktop
 ofw-probe.sh                   look   -    forge/iso.sh
 ofw-type.sh                    look   -    forge/iso.sh
 radeon-commands.sh             hand   -    forge/portage/patches      # OLD NEW: two builds of Mesa
