@@ -100,11 +100,17 @@ ok "and is just like one opened now" "$(same "$T/day-part.png" "$T/day-new-part.
 echo "What it starts"
 cat > "$T/kid.c" <<'C'
 #include "linger.h"
+/* (HOOKS: as GLib 2.88 does, and 2.84 doesn't, the two hooks called round the first start, which is its own) */
 static void on(GApplication *a, gpointer u) { (void)u; gtk_widget_show(gtk_application_window_new(GTK_APPLICATION(a))); printf("%s, its own: %s\n", linger_waiting() ? "waits" : "doesn't", g_getenv("G4_WAITING") ? "told to wait" : "not told"); fflush(stdout); }
-int main(int c, char **v) { GtkApplication *a = gtk_application_new("org.g4linux.Kid", G_APPLICATION_DEFAULT_FLAGS); linger_install(a, NULL); linger_can_wait(a, NULL); g_signal_connect(a, "activate", G_CALLBACK(on), NULL); return g_application_run(G_APPLICATION(a), c, v); }
+static GVariant *none(void) { return g_variant_ref_sink(g_variant_new("a{sv}", NULL)); }
+static void before(GApplication *a, gpointer u) { (void)u; G_APPLICATION_GET_CLASS(a)->before_emit(a, none()); }
+static void after(GApplication *a, gpointer u) { (void)u; G_APPLICATION_GET_CLASS(a)->after_emit(a, none()); }
+int main(int c, char **v) { GtkApplication *a = gtk_application_new("org.g4linux.Kid", G_APPLICATION_DEFAULT_FLAGS); linger_install(a, NULL); linger_can_wait(a, NULL); if (g_getenv("HOOKS")) { g_signal_connect(a, "activate", G_CALLBACK(before), NULL); g_signal_connect(a, "activate", G_CALLBACK(on), NULL); g_signal_connect(a, "activate", G_CALLBACK(after), NULL); } else g_signal_connect(a, "activate", G_CALLBACK(on), NULL); return g_application_run(G_APPLICATION(a), c, v); }
 C
 cc -O1 -I"$ROOT/apps/notes" -o "$T/bin/kid" "$T/kid.c" $(pkg-config --cflags --libs gtk+-3.0) || exit 2
 G4_WAITING=1 "$T/bin/kid" > "$T/kid.log" 2>/dev/null < /dev/null & P=$!; own_started $P; until_ 20 grep -q own "$T/kid.log"; ok "isn't told to wait" "$(cat "$T/kid.log")" "waits, its own: not told"
+kill $P; wait $P 2>/dev/null
+HOOKS=1 G4_WAITING=1 "$T/bin/kid" > "$T/kid.log" 2>/dev/null < /dev/null & P=$!; own_started $P; until_ 20 grep -q own "$T/kid.log"; sleep 1; ok "it waits with a GLib that takes its own first start for one from the bus, too" "$(cat "$T/kid.log") $(count waits Kid) $(count listed Kid)" "waits, its own: not told 1 0"
 kill $P; wait $P 2>/dev/null
 "$T/bin/kid" > "$T/kid.log" 2>/dev/null < /dev/null & P=$!; own_started $P; until_ 20 grep -q own "$T/kid.log"; ok "started as ever, it doesn't wait" "$(cat "$T/kid.log")" "doesn't, its own: not told"
 kill $P; wait $P 2>/dev/null

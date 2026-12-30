@@ -208,10 +208,12 @@ static void linger_like_any_other(void)
 	}
 }
 
-/* Another start has come over the bus: GApplication calls these two round its "activate", "open" and "command-line". */
+/* Another start has come over the bus: GApplication calls these two round its "activate", "open" and "command-line".
+ * (GLib 2.88 calls them round the program's own first start as well, 2.84 doesn't. That one isn't what it waits for, and
+ * is told by its coming before the main loop runs, where all that the bus brings is handled.) */
 static void linger_before_start(GApplication *app, GVariant *data)
 {
-	if (linger.waiting) {
+	if (linger.waiting && g_main_depth() > 0) {
 		linger.waiting = FALSE;
 		linger.came = TRUE;
 		linger_like_any_other();
