@@ -39,6 +39,7 @@
 #include "brightness.h"
 #include "g4tr.h"
 #include "g4battery.h"
+#include "geforce.h"
 #include <glib/gstdio.h>
 #include <glib-unix.h>
 #include <unistd.h>
