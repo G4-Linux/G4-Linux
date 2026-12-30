@@ -392,6 +392,11 @@ Tools: overlay/.shchk/jsperf (not published).
              selection back when the focus moves then went round without end, and the page stood still. Only the drag with the mouse
              (EventHandler::selectionExtentRespectingEditingBoundary). No switch. scripts/tests/browser-drag-past-quote.py. WebKitGTK
              2.54.5 and WebKit's main branch (30 December 2026) still have the fault; Chrome does it as we do now.
+0292         ours: a page stops when an arrow or page key is let go. One that takes longer to draw than the key to repeat got one
+             repeat a picture and all the others afterwards: with 150 ms a picture, 36 more steps after two seconds. Now the
+             repeats that came while it was drawn go to it together when the picture has arrived, and those that still wait when
+             the key is let go are dropped; letters never are. Only in the window's process (WebPageProxy). No switch.
+             scripts/tests/browser-held-keys.py. WebKitGTK 2.54.5 and WebKit's main branch (31 December 2026) still have the fault.
 
 Styles, tested
 --------------

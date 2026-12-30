@@ -517,6 +517,7 @@ browser-disc.sh                hand   -    browser                    # a disc a
 browser-drag-past-quote.py     hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit four of its rounds say BAD, and rightly
 browser-drive.py               hand   -    browser                    # the live preview (scripts/preview.sh start)
 browser-give-way.py            test   300  browser
+browser-held-keys.py           hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its rounds on slow pages say BAD, and rightly
 browser-import.sh              quick  60   browser
 browser-keyboard.py            test   600  browser
 browser-lib.sh                 part   -    browser-sites.sh,browser_test.py

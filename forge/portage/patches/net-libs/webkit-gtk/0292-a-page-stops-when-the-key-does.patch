@@ -1,0 +1,203 @@
+A page stops when the key does (G4 Linux).
+With an arrow or page key held down, a page that takes longer to draw than the key to repeat went on for seconds after the key had been
+let go. The key's repeats wait in the window's process, and the page gets one at a time: the next is sent when the page has answered,
+and by then it's drawing. So each repeat cost a whole picture, the page moved more slowly than the key asked for, and all that was left
+over came afterwards.
+
+Now the repeats of an arrow or page key that come while the page is drawn go to it together when the picture has arrived, just before the
+page is told that it may draw the next one: they move it as far as the key asked for, in one picture. Eight at most wait, and those that
+still do when the key is let go, or when another is pressed, are dropped. What has been sent can't be called back, so it's only two at
+once as long as the page takes more than a third of the time over them, as an editor's scripts can; otherwise twice as many the next time.
+
+A page's scripts get each repeat that's sent, in its place among the other keys and clicks (0285). All other keys, letters above all, are
+sent one by one and never dropped, as before. Without a picture (nothing moves, or the page is composited) repeats go one by one too.
+
+In WebKitGTK 2.54.5 and WebKit's main branch of 31 December 2026 it's as it was here. No switch.
+Test: scripts/tests/browser-held-keys.py
+
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
+@@ -285,6 +285,7 @@
+ #include <WebCore/TextManipulationItem.h>
+ #include <WebCore/ValidationBubble.h>
+ #include <WebCore/WindowFeatures.h>
++#include <WebCore/WindowsKeyboardCodes.h>
+ #include <WebCore/WrappedCryptoKey.h>
+ #include <WebCore/WritingDirection.h>
+ #include <optional>
+@@ -3043,6 +3044,7 @@ void WebPageProxy::setViewNeedsDisplay(const Region& r
+ {
+     if (RefPtr pageClient = this->pageClient())
+         pageClient->setViewNeedsDisplay(region);
++    internals().sendWaitingKeyRepeats();
+ }
+ 
+ void WebPageProxy::requestScroll(const FloatPoint& scrollPosition, const IntPoint& scrollOrigin, ScrollIsAnimated animated)
+@@ -4603,18 +4605,89 @@ bool WebPageProxy::handleKeyboardEvent(const NativeWeb
+ 
+     return true;
+ }
++
++// An arrow or page key that's held down. A computer that takes longer to draw the page than such a key to repeat gave the page one
++// repeat a picture, and all the others afterwards: the page went on for seconds when the key had been let go. Now the repeats that
++// come while the page is drawn wait here, eight at most, and go to it together when the picture has arrived, just before the page
++// draws the next one; and those that still wait when the key is let go, or another one is pressed, are dropped.
++static constexpr size_t mostKeyRepeats = 8;
++static constexpr size_t fewestKeyRepeatsAtOnce = 2;
+ 
++static bool isRepeatOfKeyThatMoves(const NativeWebKeyboardEvent& event)
++{
++    if (event.type() != WebEventType::KeyDown || !event.isAutoRepeat() || event.handledByInputMethod())
++        return false;
++    auto key = event.windowsVirtualKeyCode();
++    return key == VK_PRIOR || key == VK_NEXT || (key >= VK_LEFT && key <= VK_DOWN);
++}
++
+ void WebPageProxy::enqueueKeyEvent(const NativeWebKeyboardEvent& event)
+ {
+-    internals().keyEventQueue.append(event);
++    auto& queue = internals().keyEventQueue;
++    if (isRepeatOfKeyThatMoves(event)) {
++        size_t count = 0;
++        for (auto it = queue.rbegin(); it != queue.rend() && isRepeatOfKeyThatMoves(*it); ++it)
++            ++count;
++        if (count >= mostKeyRepeats)
++            return;
++    } else {
++        while (internals().hasUnsentKeyEvent() && isRepeatOfKeyThatMoves(queue.last()))
++            queue.removeLast();
++    }
+ 
+-    // Otherwise, sent from DidReceiveEvent message handler.
+-    if (internals().keyEventQueue.size() == 1) {
+-        LOG(KeyHandling, " UI process: sent keyEvent from enqueueKeyEvent");
+-        sendKeyEvent(event);
++    queue.append(event);
++    internals().sendNextKeyEvent();
++}
++
++void WebPageProxy::Internals::sendNextKeyEvent()
++{
++    // Otherwise, sent when the page has answered.
++    if (sentKeyEventCount || keyEventQueue.isEmpty())
++        return;
++
++    Ref page = protectedPage();
++    if (!page->m_mainFrame)
++        return;
++
++    LOG(KeyHandling, " UI process: sent keyEvent from sendNextKeyEvent");
++    sentKeyEventCount = 1;
++    page->sendKeyEvent(keyEventQueue.first());
++}
++
++// A picture of the page has arrived, and the page draws the next one when it hears that. What it gets now comes before that.
++void WebPageProxy::Internals::sendWaitingKeyRepeats()
++{
++    if (!hasUnsentKeyEvent())
++        return;
++
++    auto now = MonotonicTime::now();
++    if (keyRepeatsAnswerTime) {
++        // More the next time only if these took the page less than a third of the time until its next picture. Where scripts take
++        // long over each key, the page would otherwise stand still for all of them, and go on when the key has been let go.
++        bool wereCheap = (keyRepeatsAnswerTime - keyRepeatsSentTime) * 3 < now - keyRepeatsSentTime;
++        keyRepeatsAtOnce = wereCheap ? std::min(keyRepeatsAtOnce * 2, mostKeyRepeats) : std::max(keyRepeatsAtOnce / 2, fewestKeyRepeatsAtOnce);
++        keyRepeatsSentTime = { };
++        keyRepeatsAnswerTime = { };
++    }
++
++    size_t index = 0;
++    for (auto& event : keyEventQueue) {
++        if (index++ < sentKeyEventCount)
++            continue;
++        if (!sentKeyEventCount || sentKeyEventCount >= keyRepeatsAtOnce || !isRepeatOfKeyThatMoves(event))
++            return;
++        ++sentKeyEventCount;
++        keyRepeatsSentTime = now;
++        protectedPage()->sendKeyEvent(event);
+     }
+ }
+ 
++void WebPageProxy::Internals::didAnswerKeyEvent()
++{
++    if (sentKeyEventCount && !--sentKeyEventCount && keyRepeatsSentTime && !keyRepeatsAnswerTime)
++        keyRepeatsAnswerTime = MonotonicTime::now();
++}
++
+ const WebPreferencesStore& WebPageProxy::preferencesStore() const
+ {
+     return m_preferences->store();
+@@ -11696,6 +11769,7 @@ void WebPageProxy::keyEventHandlingCompleted(std::opti
+ {
+     MESSAGE_CHECK(m_legacyMainFrameProcess, !internals().keyEventQueue.isEmpty());
+     auto event = internals().keyEventQueue.takeFirst();
++    internals().didAnswerKeyEvent();
+     if (eventType)
+         MESSAGE_CHECK(m_legacyMainFrameProcess, *eventType == event.type());
+ 
+@@ -11705,11 +11779,7 @@ void WebPageProxy::keyEventHandlingCompleted(std::opti
+ #endif
+ 
+     bool canProcessMoreKeyEvents = !internals().keyEventQueue.isEmpty();
+-    if (canProcessMoreKeyEvents && m_mainFrame) {
+-        auto nextEvent = internals().keyEventQueue.first();
+-        LOG(KeyHandling, " UI process: sent keyEvent from keyEventHandlingCompleted");
+-        sendKeyEvent(nextEvent);
+-    }
++    internals().sendNextKeyEvent();
+     releaseHeldInputEvents();
+ 
+     // The call to doneWithKeyEvent may close this WebPage.
+@@ -12476,6 +12546,9 @@ void WebPageProxy::resetStateAfterProcessExited(Proces
+     internals().mouseEventQueue.clear();
+     internals().coalescedMouseEvents.clear();
+     internals().keyEventQueue.clear();
++    internals().sentKeyEventCount = 0;
++    internals().keyRepeatsSentTime = { };
++    internals().keyRepeatsAnswerTime = { };
+     internals().heldInputEvents.clear();
+     if (m_wheelEventCoalescer)
+         m_wheelEventCoalescer->clear();
+@@ -14467,12 +14540,11 @@ void WebPageProxy::cancelComposition(const String& com
+         return;
+ 
+     // Remove any pending composition key event.
+-    if (internals().keyEventQueue.size() > 1) {
+-        auto event = internals().keyEventQueue.takeFirst();
+-        internals().keyEventQueue.removeAllMatching([](const auto& event) {
+-            return event.handledByInputMethod();
++    if (internals().hasUnsentKeyEvent()) {
++        size_t index = 0;
++        internals().keyEventQueue.removeAllMatching([&](const auto& event) {
++            return index++ >= internals().sentKeyEventCount && event.handledByInputMethod();
+         });
+-        internals().keyEventQueue.prepend(WTF::move(event));
+     }
+     internals().heldInputEvents.removeAllMatching([](const auto& event) {
+         return std::holds_alternative<NativeWebKeyboardEvent>(event) && std::get<NativeWebKeyboardEvent>(event).handledByInputMethod();
+--- a/Source/WebKit/UIProcess/WebPageProxyInternals.h
++++ b/Source/WebKit/UIProcess/WebPageProxyInternals.h
+@@ -272,6 +272,10 @@ struct WebPageProxy::Internals final : WebPopupMenuPro
+     GeolocationPermissionRequestManagerProxy geolocationPermissionRequestManager;
+     HiddenPageThrottlingAutoIncreasesCounter::Token hiddenPageDOMTimerThrottlingAutoIncreasesCount;
+     Deque<NativeWebKeyboardEvent> keyEventQueue;
++    size_t sentKeyEventCount { 0 }; // So many of them, from the first on, are on their way.
++    size_t keyRepeatsAtOnce { 2 };
++    MonotonicTime keyRepeatsSentTime;
++    MonotonicTime keyRepeatsAnswerTime;
+     WebCore::RectEdges<bool> mainFramePinnedState { true, true, true, true };
+     WebCore::LayoutPoint maxStableLayoutViewportOrigin;
+     WebCore::FloatSize maximumUnobscuredSize;
+@@ -450,7 +454,10 @@ struct WebPageProxy::Internals final : WebPopupMenuPro
+     // Keys and mouse events that wait for one another, in the order in which they came. Whatever is in here came after all that's in keyEventQueue and mouseEventQueue.
+     Deque<Variant<NativeWebKeyboardEvent, NativeWebMouseEvent>> heldInputEvents;
+ 
+-    bool hasUnsentKeyEvent() const { return keyEventQueue.size() > 1; } // (The first one is on its way.)
++    void sendNextKeyEvent();
++    void sendWaitingKeyRepeats();
++    void didAnswerKeyEvent();
++    bool hasUnsentKeyEvent() const { return keyEventQueue.size() > sentKeyEventCount; }
+     bool hasUnsentMouseButtonEvent() const;
+     bool hasHeldMouseEvent() const { return heldInputEvents.containsIf([](auto& event) { return std::holds_alternative<NativeWebMouseEvent>(event); }); }
+ 
