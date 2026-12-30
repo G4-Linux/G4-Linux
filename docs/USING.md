@@ -73,14 +73,14 @@ disc's menu waits eight seconds and an installed Mac's three: press an arrow key
 - **Without 3D** next, if that doesn't help.
 - **Safe graphics** last: a plain desktop in fewer colours, on the screen just as the Mac's firmware set it.
 - **The graphics chip's own driver** is there on a Mac that G4 Linux was installed on from Safe graphics, and on some
-  with a GeForce 4 (below). Use the desktop for a minute and it stays.
+  with a GeForce 4 (below). Use the desktop for five minutes and it stays.
 - **Mac mini: a DVI screen that stays dark** is for a Mac mini on DVI. A VGA screen works too.
 
 A Mac that G4 Linux is installed on from Safe graphics starts with Safe graphics afterwards, too.
 
 **GeForce 4 MX, 420 Go or 440 Go** (some Power Mac G4s, the PowerBook G4s of January 2003, some 17-inch iMac G4s of
 2003): on some of these Macs the screen stays dark with NVIDIA's driver. Choose **Safe graphics**; after you've used the
-desktop for a minute, the installed system goes on starting that way.
+desktop for five minutes, the installed system goes on starting that way.
 
 If the desktop still doesn't come, **Install G4 Linux (text installer, no desktop)** in the disc's
 menu installs from the keyboard. It asks for your account and time zone as well, and can use
