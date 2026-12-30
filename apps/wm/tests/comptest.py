@@ -82,6 +82,39 @@ def main():
                 seen.append(e.type)
         check(not seen, 'no unmapping, mapping or Expose on the way: %r' % (seen,))
         d2.close()
+        # A program's window started ahead of time (_G4_WAITING): drawn nowhere, though it's mapped; its mark off,
+        # there as a new window comes, faded in, and its program not asked to draw it again.
+        green = s.make('Waiting Green', 200, 150, x=300, y=330, cls='Waity', wait=False,
+                       hints=dict(flags=w.Xutil.USPosition, x=300, y=330),
+                       props={'_G4_WAITING': (w.Xatom.CARDINAL, 32, [1])})
+        s.win(green).change_attributes(background_pixel=0x20d020)
+        s.win(green).clear_area()
+        s.d.sync()
+        check(wait_for(lambda: s.viewable(green)), 'the waiting window is mapped')
+        d2 = w.display.Display(w.DPY)
+        d2.create_resource_object('window', green).change_attributes(event_mask=w.X.StructureNotifyMask | w.X.ExposureMask)
+        d2.sync()
+        is_green = lambda: w.look_px(s, 400, 420) == (0x20, 0xd0, 0x20)
+        seen_it = [is_green()]
+        for _ in range(15):
+            time.sleep(0.1)
+            seen_it.append(is_green())
+        check(not any(seen_it), 'and not drawn anywhere')
+        s.shot('comp-waiting')
+        s.win(green).delete_property(s.atom('_G4_WAITING'))
+        s.d.sync()
+        check(wait_for(is_green, 5), 'its mark off: drawn: %r' % (w.look_px(s, 400, 420),))
+        s.shot('comp-waiting-came')
+        seen = []
+        while d2.pending_events():
+            e = d2.next_event()
+            if e.type in (w.X.MapNotify, w.X.UnmapNotify, w.X.Expose):
+                seen.append(e.type)
+        check(not seen, 'no unmapping, mapping or Expose on the way: %r' % (seen,))
+        d2.close()
+        s.win(green).destroy()
+        s.d.sync()
+        time.sleep(1.5)
         subprocess.run(['wmctrl', '-i', '-r', hex(b), '-b', 'add,fullscreen'])
         time.sleep(2)
         subprocess.run(['wmctrl', '-i', '-r', hex(b), '-b', 'remove,fullscreen'])

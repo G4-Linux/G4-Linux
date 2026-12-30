@@ -17,9 +17,12 @@
  *   ~/.config/g4linux/hot-corners top-left= top-right= bottom-left= bottom-right=: what
  *                                 each corner does (g4-shell --open hotcorners; see its
  *                                 hotcorners.h)
+ *   ~/.config/g4linux/dock-ready  on or off: the Dock's programs started ahead of time, out of
+ *                                 sight (g4-shell --open ready; see its ready.h, and g4ready.h)
  */
 #define _GNU_SOURCE
 #include "settings.h"
+#include "g4ready.h"
 
 #include <glib/gstdio.h>
 #include <signal.h>
@@ -30,7 +33,7 @@
 #define THUMB_H 96
 
 static GtkWidget *flow, *size_scale, *mag_switch, *mag_scale, *fx_switch, *fx_checks[5], *style_buttons[2];
-static GtkWidget *processor_switch, *programs_switch;
+static GtkWidget *processor_switch, *programs_switch, *ready_switch;
 static guint dock_timer, thumb_idle;
 static GPtrArray *thumb_queue;          /* flowbox children still to get their pictures */
 
@@ -685,6 +688,25 @@ static void on_processor(GObject *o, GParamSpec *ps, gpointer key)
 	shell_open("menubar");
 }
 
+/* ---- The Dock's programs kept ready ---- */
+
+static gboolean ready_fits(void)
+{
+	long total, available;
+	g4_ready_memory(&total, &available);
+	return total >= G4_READY_TOTAL;
+}
+
+static void on_ready(GObject *o, GParamSpec *ps, gpointer u)
+{
+	(void)ps;
+	(void)u;
+	g_autofree char *f = g4_ready_file(), *dir = g_path_get_dirname(f);
+	g_mkdir_with_parents(dir, 0755);
+	g_file_set_contents(f, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(o)) ? "on\n" : "off\n", -1, NULL);
+	shell_open("ready");
+}
+
 /* ---- Hot Corners: a choice at each corner of a little screen ---- */
 
 static const char *const hc_corners[4] = {"top-left", "top-right", "bottom-left", "bottom-right"};
@@ -808,6 +830,9 @@ void desktop_shown(void)
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fx_checks[i]), effect_on(fx_keys[i], fx_default[i]));
 			block_signals(fx_checks[i], on_effect, FALSE);
 		}
+	block_signals(ready_switch, on_ready, TRUE);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ready_switch), ready_fits() && g4_ready_on());
+	block_signals(ready_switch, on_ready, FALSE);
 	block_signals(processor_switch, on_processor, TRUE);
 	block_signals(programs_switch, on_processor, TRUE);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(processor_switch), menubar_opt("processor"));
@@ -882,6 +907,12 @@ GtkWidget *desktop_build(void)
 	g_signal_connect(size_scale, "value-changed", G_CALLBACK(on_dock_scale), NULL);
 	g_signal_connect(mag_scale, "value-changed", G_CALLBACK(on_dock_scale), NULL);
 	g_signal_connect(mag_switch, "notify::active", G_CALLBACK(on_mag_switch), NULL);
+	ready_switch = switch_new(FALSE, G_CALLBACK(on_ready), NULL);
+	gtk_widget_set_sensitive(ready_switch, ready_fits());
+	group_row(g, _("Keep the Dock's programs ready"), ready_switch);
+	row_note(page, ready_fits() ? _("They open at once: they're started out of sight soon after login, while there's memory to spare. "
+					"So far Files, System Settings, Calculator, Notes and Text can do it, if they're in the Dock.")
+				    : _("The Dock's programs can be kept ready on a Mac with 768 MB of memory or more."));
 
 	/* Menu bar */
 	g = group_new(page, _("Menu Bar"));

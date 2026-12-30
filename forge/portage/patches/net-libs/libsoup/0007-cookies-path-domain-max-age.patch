@@ -1,0 +1,86 @@
+cookies: Keep paths apart in the file, take a Domain in capitals, Max-Age first
+
+Three things that lost cookies, or kept them:
+
+The file that a jar is kept in was cleaned by name and host alone. When
+one of two cookies with the same name and different paths was renewed or
+deleted, the other one went from the file too. It was still sent until
+the program was closed, and gone when it was opened again.
+
+A Domain attribute was compared as it was written. Hosts are in small
+letters, so a cookie with "Domain=.Example.com" was thrown away. It's
+turned into small letters now (RFC 6265, 5.2.3).
+
+Of Max-Age and Expires the last one counted. It's Max-Age now, wherever
+it is (RFC 6265, 5.3), if it is a number; an empty one was taken for 0,
+which deletes the cookie.
+
+--- a/libsoup/cookies/soup-cookie-jar-db.c
++++ b/libsoup/cookies/soup-cookie-jar-db.c
+@@ -136,7 +136,7 @@
+ #define QUERY_ALL "SELECT id, name, value, host, path, expiry, lastAccessed, isSecure, isHttpOnly, sameSite FROM moz_cookies;"
+ #define CREATE_TABLE "CREATE TABLE moz_cookies (id INTEGER PRIMARY KEY, name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER, lastAccessed INTEGER, isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER)"
+ #define QUERY_INSERT "INSERT INTO moz_cookies VALUES(NULL, %Q, %Q, %Q, %Q, %lld, NULL, %d, %d, %d);"
+-#define QUERY_DELETE "DELETE FROM moz_cookies WHERE name=%Q AND host=%Q;"
++#define QUERY_DELETE "DELETE FROM moz_cookies WHERE name=%Q AND host=%Q AND path IS %Q;"
+ 
+ enum {
+ 	COL_ID,
+@@ -300,7 +300,8 @@
+ 	if (old_cookie) {
+ 		query = sqlite3_mprintf (QUERY_DELETE,
+ 					 soup_cookie_get_name (old_cookie),
+-					 soup_cookie_get_domain (old_cookie));
++					 soup_cookie_get_domain (old_cookie),
++					 soup_cookie_get_path (old_cookie));
+ 		exec_query_with_try_create_table (priv->db, query, NULL, NULL);
+ 		sqlite3_free (query);
+ 	}
+--- a/libsoup/cookies/soup-cookie.c
++++ b/libsoup/cookies/soup-cookie.c
+@@ -175,7 +175,7 @@
+ parse_one_cookie (const char *header, GUri *origin)
+ {
+ 	const char *start, *end, *p;
+-	gboolean has_value;
++	gboolean has_value, has_max_age = FALSE;
+ 	SoupCookie *cookie;
+ 
+ 	cookie = g_slice_new0 (SoupCookie);
+@@ -226,14 +226,23 @@
+                             continue;
+                         }
+ 			g_free (cookie->domain);
+-			cookie->domain = g_steal_pointer (&new_domain);
++			/* Hosts are in lower case, and compared as they are. */
++			cookie->domain = g_ascii_strdown (new_domain, -1);
++			g_free (new_domain);
+ 			if (!*cookie->domain) {
+ 				g_free (cookie->domain);
+ 				cookie->domain = NULL;
+ 			}
+ 		} else if (MATCH_NAME ("expires") && has_value) {
+-			g_clear_pointer (&cookie->expires, g_date_time_unref);
+-			cookie->expires = parse_date (&p);
++			GDateTime *expires = parse_date (&p);
++
++			/* Max-Age goes first, wherever it is (RFC 6265, 5.3). */
++			if (has_max_age) {
++				g_clear_pointer (&expires, g_date_time_unref);
++			} else {
++				g_clear_pointer (&cookie->expires, g_date_time_unref);
++				cookie->expires = expires;
++			}
+ 		} else if (MATCH_NAME ("httponly")) {
+ 			cookie->http_only = TRUE;
+ 			if (has_value)
+@@ -245,7 +254,8 @@
+                             continue;
+                         }
+ 			long max_age = strtol (max_age_str, &mae, 10);
+-			if (!*mae) {
++			if (*max_age_str && !*mae) {
++				has_max_age = TRUE;
+ 				if (max_age < 0)
+ 					max_age = 0;
+ 				if (max_age > MAX_AGE_CAP_IN_SECONDS)

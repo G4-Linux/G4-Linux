@@ -118,6 +118,19 @@ desktop() {
 	check Magnification .8
 	[ "$(value $C/dock-size Magnify)" = 0 ] && pass "magnification off: Magnify=0" || fail "Magnify: $(value $C/dock-size Magnify)"
 	grep -q '^\[Dock\]' $C/dock-size && pass "dock-size is a [Dock] key file (g4-shell's load_dock_size)" || fail "no [Dock] group"
+	# The Dock's programs kept ready: off to begin with, written where g4-shell reads it, and the menu bar told.
+	rm -f $C/dock-ready; printf 'MemTotal: 1030000 kB\nMemAvailable: 800000 kB\n' > $T/meminfo; export G4_MEMINFO=$T/meminfo
+	start desktop; tab Dock
+	check "Keep the Dock's programs ready" .8
+	[ "$(cat $C/dock-ready)" = on ] && [ "$(root_prop _G4_OPEN)" = ready ] && pass "programs kept ready: dock-ready on, the menu bar told" || fail "dock-ready: $(cat $C/dock-ready 2>&1), $(root_prop _G4_OPEN)"
+	shot dock-ready
+	start desktop; tab Dock; check "Keep the Dock's programs ready" .8
+	[ "$(cat $C/dock-ready)" = off ] && pass "opened again it's on; clicked: off" || fail "dock-ready: $(cat $C/dock-ready 2>&1)"
+	printf 'MemTotal: 640000 kB\nMemAvailable: 500000 kB\n' > $T/meminfo; rm $C/dock-ready
+	start desktop; tab Dock; python3 "$HERE/ui.py" g4-settings click "check box" "Keep the Dock's programs ready" > /dev/null 2>&1; sleep .5
+	[ ! -e $C/dock-ready ] && pass "a Mac with 640 MB: the switch is off and stays so" || fail "dock-ready written: $(cat $C/dock-ready)"
+	shot dock-ready-small
+	unset G4_MEMINFO; start desktop; tab Dock
 	# The Dock's style: a stand-in g4-shell notes the SIGTERM that restarts the real one.
 	rm -f $T/shell.log
 	printf '#!/bin/bash\ntrap "echo term >> /tmp/g4s/shell.log; exit 0" TERM\nwhile :; do sleep 1 & wait $!; done\n' > $T/bin/g4-shell; chmod 755 $T/bin/g4-shell

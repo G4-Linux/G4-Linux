@@ -26,7 +26,7 @@ static void tell(GtkWidget *w, gpointer f)
 	GtkAllocation a; int x = 0, y = 0; const char *t = GTK_IS_BUTTON(w) ? gtk_button_get_label(GTK_BUTTON(w)) : GTK_IS_LABEL(w) ? gtk_label_get_text(GTK_LABEL(w)) : "";
 	if (GTK_IS_MENU_ITEM(w)) t = gtk_menu_item_get_label(GTK_MENU_ITEM(w));
 	if (!gtk_widget_get_window(w)) return;
-	gtk_widget_get_allocation(w, &a); gdk_window_get_origin(gtk_widget_get_window(w), &x, &y); g_autofree char *q = g_strescape(t ? t : "", "\303\342\200\246");
+	gtk_widget_get_allocation(w, &a); gdk_window_get_origin(gtk_widget_get_window(w), &x, &y); g_autofree char *q = g_strescape(t ? t : "", "\303\342\200\231\246");
 	if (GTK_IS_RANGE(w)) { GdkRectangle s; gtk_range_get_range_rect(GTK_RANGE(w), &s); a.x += s.x; a.y += s.y; a.width = s.width; a.height = s.height; }
 	fprintf(f, "{\"kind\": \"%s\", \"text\": \"%s\", \"x\": %d, \"y\": %d, \"w\": %d, \"h\": %d, \"shown\": %d, \"can\": %d, \"focus\": %d, \"value\": %g}\n", G_OBJECT_TYPE_NAME(w), q, x + (gtk_widget_get_has_window(w) ? 0 : a.x), y + (gtk_widget_get_has_window(w) ? 0 : a.y), a.width, a.height,
 	        gtk_widget_get_mapped(w), gtk_widget_is_sensitive(w), gtk_widget_has_focus(w), GTK_IS_RANGE(w) ? gtk_range_get_value(GTK_RANGE(w)) : GTK_IS_TOGGLE_BUTTON(w) ? gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w)) : 0);

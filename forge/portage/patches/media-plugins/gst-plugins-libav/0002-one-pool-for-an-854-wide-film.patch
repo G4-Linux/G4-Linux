@@ -1,0 +1,43 @@
+G4 Linux: one pool of pictures for an 854 wide film (gst-plugins-libav 1.26.11)
+
+FFmpeg asks for a picture's memory in whole macroblocks: 864 for a film that is 854 wide, as every 16:9
+film with 480 lines is. The element noted 854 for its pool, so the two never agreed, and each H.264 picture got a
+new pool: decoded into fresh memory, copied into fresh memory, both given back. For the height that was
+mended long ago (coded_height); this does the same for the width. Films whose width is whole 16s, and
+those of other formats, had their one pool before.
+
+Test: scripts/tests/gst-film-pools.sh. Under the plugin's own licence (LGPL 2 or later).
+
+--- a/ext/libav/gstavviddec.c
++++ b/ext/libav/gstavviddec.c
+@@ -861,7 +861,7 @@
+   gint i;
+   gsize max_align;
+ 
+-  width = GST_VIDEO_INFO_WIDTH (info);
++  width = MAX (GST_VIDEO_INFO_WIDTH (info), ffmpegdec->context->coded_width);
+   height = MAX (GST_VIDEO_INFO_HEIGHT (info), ffmpegdec->context->coded_height);
+ 
+   /* let ffmpeg find the alignment and padding */
+@@ -970,7 +970,8 @@
+   gst_buffer_pool_set_active (ffmpegdec->internal_pool, TRUE);
+ 
+   /* Remember pool size so we can detect changes */
+-  ffmpegdec->pool_width = picture->width;
++  ffmpegdec->pool_width =
++      MAX (picture->width, ffmpegdec->context->coded_width);
+   ffmpegdec->pool_height =
+       MAX (picture->height, ffmpegdec->context->coded_height);
+   ffmpegdec->pool_format = picture->format;
+@@ -2597,7 +2598,10 @@
+             if (ffmpegdec->internal_pool)
+               gst_object_unref (ffmpegdec->internal_pool);
+             ffmpegdec->internal_pool = gst_object_ref (pool);
+-            ffmpegdec->pool_width = GST_VIDEO_INFO_WIDTH (&aligned_info);
++            /* As get_buffer2() will be asked for it: whole macroblocks, or a
++             * picture 854 wide gets a pool of its own each time */
++            ffmpegdec->pool_width = MAX (GST_VIDEO_INFO_WIDTH (&aligned_info),
++                ffmpegdec->context->coded_width);
+             ffmpegdec->pool_height = MAX (GST_VIDEO_INFO_HEIGHT (&aligned_info),
+                 ffmpegdec->context->coded_height);
+             ffmpegdec->pool_info = aligned_info;

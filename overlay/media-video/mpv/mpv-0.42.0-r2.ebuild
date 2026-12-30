@@ -1,11 +1,11 @@
 # Copyright 1999-2026 Gentoo Authors
 # Distributed under the terms of the GNU General Public License v2
 
-# G4 Linux revision of Gentoo's mpv-0.42.0, unchanged but for this note: built with G4 Linux's patch
-# (forge/portage/patches/media-video/mpv), so that "," (one picture back) doesn't end mpv on a big-endian
-# processor. The revision is so Software Update installs that build over the plain one. It's the next one
-# and no higher, so that Gentoo's own next version or revision, which may mend a security hole, comes
-# before it; the patch is for that too, while it applies. Drop this ebuild then.
+# G4 Linux revision of Gentoo's mpv-0.42.0, unchanged but for this note: built with G4 Linux's patches
+# (forge/portage/patches/media-video/mpv): "," (one picture back) doesn't end mpv on a big-endian processor,
+# and a film takes less of the processor. The revision is so Software Update installs that build over the
+# one before. It's the next one and no higher, so that Gentoo's own next version or revision, which may mend
+# a security hole, comes before it; the patches are for that too, while they apply. Drop this ebuild then.
 
 EAPI=8
 

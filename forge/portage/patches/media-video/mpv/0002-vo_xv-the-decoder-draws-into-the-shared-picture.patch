@@ -1,0 +1,274 @@
+G4 Linux: with Xv the decoder draws straight into the memory shared with the X server
+
+mpv shows a picture through Xv by copying it into memory that the X server sees as well; the server
+copies it from there to the graphics chip. On a G4 mpv's copy alone takes 8 % of the processor for a
+film of 854x480 at 24 pictures a second.
+
+vo_xv now offers that memory to the decoder (get_image, as mpv's OpenGL output does), and hands the
+picture to the server as it is. The picture isn't given back to the decoder until the server has read
+it. A picture with something to be drawn over it (subtitles, the controls, a message), changed by a
+filter, or in another format than planar 4:2:0 is copied as before. --xv-dr=no: always copied.
+
+For mpv 0.42.0, under the licence of the file (GPL 2 or later).
+
+--- a/video/out/vo_xv.c
++++ b/video/out/vo_xv.c
+@@ -27,6 +27,7 @@
+ #include <X11/Xlib.h>
+ #include <X11/Xutil.h>
+ 
++#include <libavutil/buffer.h>
+ #include <libavutil/common.h>
+ 
+ #include <sys/types.h>
+@@ -62,6 +63,16 @@
+ 
+ #define MAX_BUFFERS 10
+ 
++// A picture the decoder writes straight into the memory it shares with the X server,
++// so that nobody has to copy it there. The buffer that belongs to it frees it.
++struct xv_dr {
++    struct vo *vo;
++    XvImage *xvi;
++    XShmSegmentInfo shm;
++    uint8_t *planes[3];
++    struct xv_dr *next;
++};
++
+ struct xvctx {
+     struct xv_ck_info_s {
+         int method; // CK_METHOD_* constants
+@@ -93,6 +104,12 @@
+     XShmSegmentInfo Shminfo[MAX_BUFFERS];
+     int Shm_Warned_Slow;
+     struct mp_image_params dst_params;
++    bool cfg_dr;
++    struct xv_dr *dr;                   // all there are
++    struct xv_dr *dr_current;           // the one to show next, instead of xvimage[]
++    struct mp_image *dr_ref;            // (a reference to it)
++    struct mp_image *held[MAX_BUFFERS]; // sent to the X server, the latest first:
++                                        // not to be drawn in until it has read them
+ };
+ 
+ #define MP_FOURCC(a,b,c,d) ((a) | ((b)<<8) | ((c)<<16) | ((unsigned)(d)<<24))
+@@ -116,6 +133,7 @@
+ static bool allocate_xvimage(struct vo *, int);
+ static void deallocate_xvimage(struct vo *vo, int foo);
+ static struct mp_image get_xv_buffer(struct vo *vo, int buf_index);
++static int query_format(struct vo *vo, int format);
+ 
+ static int find_xv_format(int imgfmt)
+ {
+@@ -616,8 +634,133 @@
+     ctx->Shminfo[foo] = (XShmSegmentInfo){0};
+ 
+     XSync(vo->x11->display, False);
++}
++
++static void dr_free(void *opaque, uint8_t *data)
++{
++    struct xv_dr *dr = opaque;
++    struct vo *vo = dr->vo;
++    struct xvctx *ctx = vo->priv;
++
++    for (struct xv_dr **p = &ctx->dr; *p; p = &(*p)->next) {
++        if (*p == dr) {
++            *p = dr->next;
++            break;
++        }
++    }
++    XShmDetach(vo->x11->display, &dr->shm);
++    shmdt(dr->shm.shmaddr);
++    XFree(dr->xvi);
++    talloc_free(dr);
++}
++
++// Memory for the decoder to draw in, which the X server sees as well.
++static struct mp_image *get_image(struct vo *vo, int imgfmt, int w, int h,
++                                  int stride_align, int flags)
++{
++    struct xvctx *ctx = vo->priv;
++    struct vo_x11_state *x11 = vo->x11;
++
++    if (!ctx->cfg_dr || imgfmt != IMGFMT_420P || !query_format(vo, imgfmt) ||
++        !x11->display_is_local || !XShmQueryExtension(x11->display))
++        return NULL;
++
++    // The colours' lines are half as long, and have to be aligned as well.
++    int aligned_w = MP_ALIGN_UP(w, stride_align * 2);
++    int aligned_h = MP_ALIGN_UP(h, 2);
++    if (ctx->max_width && ctx->max_height &&
++        (aligned_w > ctx->max_width || aligned_h > ctx->max_height))
++        return NULL;
++
++    struct xv_dr *dr = talloc_zero(NULL, struct xv_dr);
++    int fourcc = find_xv_format(imgfmt);
++    dr->vo = vo;
++    dr->xvi = (XvImage *)XvShmCreateImage(x11->display, ctx->xv_port, fourcc,
++                                          NULL, aligned_w, aligned_h, &dr->shm);
++    if (!dr->xvi)
++        goto fail;
++    XvImage *xvi = dr->xvi;
++    bool swapuv = fourcc == MP_FOURCC_YV12;
++    bool fits = xvi->width >= aligned_w && xvi->height >= aligned_h &&
++                xvi->num_planes == 3;
++    for (int n = 0; fits && n < 3; n++)
++        fits = xvi->pitches[n] % stride_align == 0 &&
++               xvi->offsets[n] % stride_align == 0;
++    if (!fits) {
++        MP_VERBOSE(vo, "The X server's pictures don't suit the decoder.\n");
++        goto fail;
++    }
++
++    // (Decoders may read a little beyond the end.)
++    size_t size = xvi->data_size + 64;
++    dr->shm.shmid = shmget(IPC_PRIVATE, size, IPC_CREAT | 0600);
++    if (dr->shm.shmid == -1)
++        goto fail;
++    dr->shm.shmaddr = shmat(dr->shm.shmid, 0, 0);
++    if (dr->shm.shmaddr == (void *)-1) {
++        shmctl(dr->shm.shmid, IPC_RMID, 0);
++        goto fail;
++    }
++    dr->shm.readOnly = True;
++    xvi->data = dr->shm.shmaddr;
++    XShmAttach(x11->display, &dr->shm);
++    XSync(x11->display, False);
++    shmctl(dr->shm.shmid, IPC_RMID, 0);
++
++    struct mp_image *img = mp_image_new_dummy_ref(NULL);
++    mp_image_setfmt(img, imgfmt);
++    mp_image_set_size(img, w, h);
++    for (int n = 0; n < 3; n++) {
++        int sn = n > 0 && swapuv ? 3 - n : n;
++        img->planes[n] = dr->planes[n] = (uint8_t *)xvi->data + xvi->offsets[sn];
++        img->stride[n] = xvi->pitches[sn];
++    }
++    dr->next = ctx->dr;
++    ctx->dr = dr;
++    img->bufs[0] = av_buffer_create((uint8_t *)xvi->data, size, dr_free, dr, 0);
++    MP_HANDLE_OOM(img->bufs[0]);
++    MP_DBG(vo, "A picture of %dx%d shared by the decoder and the X server.\n",
++           aligned_w, aligned_h);
++    return img;
++
++fail:
++    if (dr->xvi)
++        XFree(dr->xvi);
++    talloc_free(dr);
++    return NULL;
++}
++
++// Is it one of ours, whole, with nothing to be drawn over it?
++static struct xv_dr *find_dr(struct vo *vo, struct mp_image *img)
++{
++    struct xvctx *ctx = vo->priv;
++
++    if (!ctx->Shmem_Flag || !img || img->imgfmt != IMGFMT_420P)
++        return NULL;
++    struct xv_dr *dr = ctx->dr;
++    while (dr && dr->planes[0] != img->planes[0])
++        dr = dr->next;
++    if (!dr || dr->planes[1] != img->planes[1] || dr->planes[2] != img->planes[2] ||
++        img->w > dr->xvi->width || img->h > dr->xvi->height)
++        return NULL;
++
++    struct mp_osd_res res = osd_res_from_image_params(vo->params);
++    struct sub_bitmap_list *over = osd_render(vo->osd, res, img->pts, 0,
++                                              mp_draw_sub_formats);
++    bool plain = !over->num_items;
++    talloc_free(over);
++    return plain ? dr : NULL;
+ }
+ 
++// The X server has read all but the last n it was sent.
++static void let_go(struct vo *vo, int n)
++{
++    struct xvctx *ctx = vo->priv;
++
++    for (; n < MAX_BUFFERS; n++)
++        TA_FREEP(&ctx->held[n]);
++}
++
+ static inline void put_xvimage(struct vo *vo, XvImage *xvi)
+ {
+     struct xvctx *ctx = vo->priv;
+@@ -680,17 +823,28 @@
+             mp_sleep_ns(MP_TIME_MS_TO_NS(1));
+             vo_x11_check_events(vo);
+         }
++        let_go(vo, x11->ShmCompletionWaitCount);
+     }
+ }
+ 
+ static void flip_page(struct vo *vo)
+ {
+     struct xvctx *ctx = vo->priv;
+-    put_xvimage(vo, ctx->xvimage[ctx->current_buf]);
+ 
+-    /* remember the currently visible buffer */
+-    ctx->current_buf = (ctx->current_buf + 1) % ctx->num_buffers;
++    let_go(vo, MAX_BUFFERS - 1);
++    memmove(&ctx->held[1], &ctx->held[0], (MAX_BUFFERS - 1) * sizeof(ctx->held[0]));
++    ctx->held[0] = ctx->dr_ref;
++    ctx->dr_ref = NULL;
++    if (ctx->dr_current) {
++        put_xvimage(vo, ctx->dr_current->xvi);
++        ctx->dr_current = NULL;
++    } else {
++        put_xvimage(vo, ctx->xvimage[ctx->current_buf]);
+ 
++        /* remember the currently visible buffer */
++        ctx->current_buf = (ctx->current_buf + 1) % ctx->num_buffers;
++    }
++
+     if (!ctx->Shmem_Flag)
+         XSync(vo->x11->display, False);
+ 
+@@ -716,6 +870,13 @@
+     if (!render)
+         return VO_FALSE;
+ 
++    TA_FREEP(&ctx->dr_ref);
++    ctx->dr_current = find_dr(vo, frame->current);
++    if (ctx->dr_current) {
++        ctx->dr_ref = mp_image_new_ref(frame->current);
++        return VO_TRUE;
++    }
++
+     struct mp_image xv_buffer = get_xv_buffer(vo, ctx->current_buf);
+     if (frame->current) {
+         mp_image_copy(&xv_buffer, frame->current);
+@@ -759,6 +920,8 @@
+         XFree(ctx->image_formats);
+         ctx->image_formats = NULL;
+     }
++    TA_FREEP(&ctx->dr_ref);
++    let_go(vo, 0);
+     for (i = 0; i < ctx->num_buffers; i++)
+         deallocate_xvimage(vo, i);
+     if (ctx->f_gc != None)
+@@ -896,6 +1059,7 @@
+     .query_format = query_format,
+     .reconfig = reconfig,
+     .control = control,
++    .get_image = get_image,
+     .draw_frame = draw_frame,
+     .flip_page = flip_page,
+     .get_vsync = get_vsync,
+@@ -909,6 +1073,7 @@
+         .colorkey = 0x0000ff00, // default colorkey is green
+                     // (0xff000000 means that colorkey has been disabled)
+         .cfg_buffers = 2,
++        .cfg_dr = true,
+     },
+     .options = (const struct m_option[]) {
+         {"port", OPT_INT(xv_port), M_RANGE(0, DBL_MAX)},
+@@ -924,6 +1089,7 @@
+             {"auto", CK_METHOD_AUTOPAINT})},
+         {"colorkey", OPT_INT(colorkey)},
+         {"buffers", OPT_INT(cfg_buffers), M_RANGE(1, MAX_BUFFERS)},
++        {"dr", OPT_BOOL(cfg_dr)},
+         {0}
+     },
+     .options_prefix = "xv",

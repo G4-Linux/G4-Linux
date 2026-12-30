@@ -46,11 +46,14 @@ typedef struct {
 	char *name, *package, *blurb, *icon, *own, *kind, *open, *category, *banner, *group, *keywords;
 	char **screens;
 	gboolean featured, curated;
+	gboolean program;        /* (off the shelves: it brings something to start, says the index) */
+	char **looked;           /* its words in small letters, from the first search on (look()) */
 } App;
 
 /* What the repository's list says of a package. */
 typedef struct {
 	char *version, *license, *needs;     /* (needs: its RDEPEND and PDEPEND) */
+	char *about, *programs;              /* its description, and what it brings to start (forge/release-index.py): NULL if it's no program */
 	gint64 size;
 } Info;
 
@@ -58,7 +61,7 @@ static GtkWidget *win, *sidebar, *content, *search, *scroller;
 static GtkWidget *updates_badge;
 static GPtrArray *apps;          /* the shelves (store.conf) */
 static GPtrArray *apps_shown;    /* the shelves the page was made from, if they've been replaced since */
-static GPtrArray *everything;    /* the whole repository (g4 catalogue), for searching */
+static GPtrArray *everything;    /* the whole repository (its index; g4 catalogue, if that says too little), for searching */
 static GPtrArray *everything_shown;    /* ... as the page has it, if a newer list has come since */
 static gboolean everything_asked;
 static char **categories;
@@ -69,6 +72,8 @@ static GHashTable *index_info;   /* category/name -> Info, once read */
 static GHashTable *have;         /* category/name -> its version: what is installed */
 static GHashTable *places;       /* page -> how far down it was, for Back */
 static gboolean everything_done; /* (its list came, or never will) */
+static gboolean index_read, index_says;    /* the index has been looked at; and it says which packages are programs */
+static GHashTable *withheld;     /* packages the shelves leave out on purpose: search doesn't offer them either */
 static char *first_found;        /* the search's first result: Return opens it */
 static GPtrArray *rings;         /* the progress rings showing (weak: gone with their pages) */
 static guint ring_tick;
@@ -76,7 +81,10 @@ static double ring_spin;
 static gint64 started;           /* (when it started: G4_STORE_TIMING says how soon it showed) */
 static double put_at;            /* how far down to put the page, once it's that long */
 static guint page_gen;           /* counts the pages shown: a page's late work checks it's still up */
-static gulong rest_hook;         /* Discover's rows, waiting for the cards to be drawn */
+static gulong rest_hook;         /* the rest of a page (Discover's rows, a search's other packages), waiting for the first of it to be drawn */
+static gboolean rest_due;        /* ... and not there yet */
+static GPtrArray *rest_shelf, *rest_found;    /* a search's: those of the shelves', and the other packages */
+static GtkWidget *rest_grid;     /* where the next of them goes */
 
 /* The one install or removal at a time. The job and the queue keep their own copies
  * of the apps: the shelves are reloaded when the website's arrive. */
@@ -156,6 +164,7 @@ static void app_free(App *a)
 	g_free(a->name); g_free(a->package); g_free(a->blurb); g_free(a->icon); g_free(a->own); g_free(a->kind);
 	g_free(a->open); g_free(a->category); g_free(a->banner); g_free(a->group); g_free(a->keywords);
 	g_strfreev(a->screens);
+	g_strfreev(a->looked);
 	g_free(a);
 }
 
@@ -168,7 +177,7 @@ static App *app_dup(const App *a)
 	c->icon = g_strdup(a->icon); c->own = g_strdup(a->own); c->kind = g_strdup(a->kind); c->open = g_strdup(a->open); c->category = g_strdup(a->category);
 	c->banner = g_strdup(a->banner); c->group = g_strdup(a->group); c->keywords = g_strdup(a->keywords);
 	c->screens = g_strdupv(a->screens);
-	c->featured = a->featured; c->curated = a->curated;
+	c->featured = a->featured; c->curated = a->curated; c->program = a->program;
 	return c;
 }
 
@@ -192,6 +201,24 @@ static const char *group_of(App *a)
 }
 
 static GKeyFile *own_list;    /* the list that came with the system */
+
+/* What a list leaves out on purpose: the search beyond the shelves doesn't offer it either. (The website's copy has only their
+ * packages' names, under [Store]: site/build.py.) */
+static void hold_back(GKeyFile *k)
+{
+	g_auto(GStrv) names = g_key_file_get_string_list(k, "Store", "withheld", NULL, NULL), groups = g_key_file_get_groups(k, NULL);
+	gboolean shown = g_getenv("G4_STORE_UNTESTED") != NULL;
+	for (char **n = names; n && *n && !shown; n++)
+		g_hash_table_add(withheld, g_strdup(*n));
+	for (char **g = groups; g && *g; g++) {
+		char *package = g_key_file_get_string(k, *g, "package", NULL);
+		int before = g_key_file_get_integer(k, *g, "before", NULL);
+		if (package && ((before > 0 && release_year() >= before) || (!shown && g_key_file_get_boolean(k, *g, "untested", NULL))))
+			g_hash_table_add(withheld, package);
+		else
+			g_free(package);
+	}
+}
 
 static void load_store(void)
 {
@@ -251,6 +278,12 @@ static void load_store(void)
 		else
 			app_free(a);
 	}
+	g_clear_pointer(&withheld, g_hash_table_unref);
+	withheld = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	hold_back(k);
+	hold_back(own_list);
+	for (guint i = 0; i < apps->len; i++)
+		g_hash_table_remove(withheld, ((App *)apps->pdata[i])->package);
 }
 
 static void screens_tidy(GPtrArray *all);
@@ -295,6 +328,8 @@ static void info_free(Info *i)
 	g_free(i->version);
 	g_free(i->license);
 	g_free(i->needs);
+	g_free(i->about);
+	g_free(i->programs);
 	g_free(i);
 }
 
@@ -346,7 +381,7 @@ static void read_index(GTask *t, gpointer src, gpointer data, GCancellable *c)
 	g_autofree char *path = index_path(), *raw = NULL;
 	if (path && g_file_get_contents(path, &raw, NULL, NULL)) {
 		g_autofree char *text = g_strconcat(raw, "\n\n", NULL);    /* (the last block ends too) */
-		char *cpv = NULL, *license = NULL, *needs = NULL;
+		char *cpv = NULL, *license = NULL, *needs = NULL, *about = NULL, *programs = NULL;
 		gint64 size = -1;
 		for (char *line = text, *next; line; line = next) {
 			next = strchr(line, '\n');
@@ -364,6 +399,8 @@ static void read_index(GTask *t, gpointer src, gpointer data, GCancellable *c)
 							i->version = g_strdup(cpv + at);
 							i->license = g_steal_pointer(&license);
 							i->needs = g_steal_pointer(&needs);
+							i->about = g_steal_pointer(&about);
+							i->programs = g_steal_pointer(&programs);
 							i->size = size;
 							g_hash_table_replace(h, g_steal_pointer(&cp), i);
 						}
@@ -372,6 +409,8 @@ static void read_index(GTask *t, gpointer src, gpointer data, GCancellable *c)
 				g_clear_pointer(&cpv, g_free);
 				g_clear_pointer(&license, g_free);
 				g_clear_pointer(&needs, g_free);
+				g_clear_pointer(&about, g_free);
+				g_clear_pointer(&programs, g_free);
 				size = -1;
 				continue;
 			}
@@ -385,23 +424,45 @@ static void read_index(GTask *t, gpointer src, gpointer data, GCancellable *c)
 				needs = more;
 			} else if (g_str_has_prefix(line, "SIZE: "))
 				size = g_ascii_strtoll(line + 6, NULL, 10);
+			else if (g_str_has_prefix(line, "DESC: ") && !about)
+				about = g_utf8_make_valid(line + 6, -1);
+			else if (g_str_has_prefix(line, "PROGRAMS: ") && !programs)
+				programs = g_utf8_make_valid(line + 10, -1);
 		}
 		g_free(cpv);
 		g_free(license);
 		g_free(needs);
+		g_free(about);
+		g_free(programs);
 	}
 	g_task_return_pointer(t, h, (GDestroyNotify)g_hash_table_unref);
 }
+
+static void fetch_everything(void);
 
 static void on_index(GObject *o, GAsyncResult *r, gpointer u)
 {
 	(void)o; (void)u;
 	GHashTable *h = g_task_propagate_pointer(G_TASK(r), NULL);
+	index_read = TRUE;
+	if (h) {
+		if (index_info)
+			g_hash_table_unref(index_info);
+		index_info = h;
+		index_says = FALSE;
+		GHashTableIter at;
+		gpointer i;
+		g_hash_table_iter_init(&at, h);
+		while (!index_says && g_hash_table_iter_next(&at, NULL, &i))
+			index_says = ((Info *)i)->programs != NULL;
+	}
+	if (page && !strcmp(page, "search")) {      /* (a search was quicker) */
+		fetch_everything();
+		show_page();
+		return;
+	}
 	if (!h)
 		return;
-	if (index_info)
-		g_hash_table_unref(index_info);
-	index_info = h;
 	/* Now it can say versions, sizes and UPDATE: an app's page and Updates are made again;
 	 * elsewhere just the buttons (a G4 needn't make the whole page twice). */
 	if (page && (g_str_has_prefix(page, "app:") || !strcmp(page, "updates")))
@@ -584,7 +645,44 @@ static gboolean core(const char *package)
 	return FALSE;
 }
 
-/* Everything in the repository, for searching: g4 catalogue's lines, kept in
+/* What a package's programs are called, for searching: "org.gnome.Gnote.desktop gnote" is "gnote gnote". */
+static char *called(const char *programs)
+{
+	g_auto(GStrv) each = g_strsplit(programs, " ", -1);
+	GString *all = g_string_new(NULL);
+	for (char **p = each; *p; p++) {
+		char *name = *p;
+		if (g_str_has_suffix(name, ".desktop")) {
+			name[strlen(name) - strlen(".desktop")] = 0;
+			char *dot = strrchr(name, '.');
+			name = dot ? dot + 1 : name;
+		}
+		g_string_append_printf(all, "%s%s", all->len ? " " : "", name);
+	}
+	return g_string_free(all, FALSE);
+}
+
+/* Everything in the repository, for searching, from its index, which is here already. */
+static void take_index(void)
+{
+	everything = g_ptr_array_new_full(g_hash_table_size(index_info), (GDestroyNotify)app_free);
+	GHashTableIter at;
+	gpointer package, info;
+	g_hash_table_iter_init(&at, index_info);
+	while (g_hash_table_iter_next(&at, &package, &info)) {
+		Info *i = info;
+		App *a = g_new0(App, 1);
+		const char *slash = strchr(package, '/');
+		a->name = g_strdup(slash ? slash + 1 : package);
+		a->package = g_strdup(package);
+		a->blurb = g_strdup(i->about ? i->about : "");
+		a->program = i->programs != NULL;
+		a->keywords = i->programs ? called(i->programs) : NULL;
+		g_ptr_array_add(everything, a);
+	}
+}
+
+/* The same from `g4 catalogue`, where the index doesn't say what its packages are: its lines, kept in
  * ~/.cache/g4linux/catalogue (the next search needn't wait for it). */
 static void take_catalogue(const char *out)
 {
@@ -628,10 +726,16 @@ static void on_catalogue(GObject *o, GAsyncResult *r, gpointer u)
 
 static void fetch_everything(void)
 {
-	if (everything_asked)
+	if (everything_asked || !index_read)        /* (on_index asks again) */
 		return;
 	everything_asked = TRUE;
 	g_autofree char *f = cache_path("catalogue"), *text = NULL;
+	if (index_says) {
+		take_index();
+		everything_done = TRUE;
+		g_unlink(f);
+		return;
+	}
 	GStatBuf st;
 	if (g_file_get_contents(f, &text, NULL, NULL) && !g_stat(f, &st)) {
 		take_catalogue(text);
@@ -1352,6 +1456,12 @@ static GtkWidget *row(App *a)
 	gtk_label_set_lines(GTK_LABEL(blurb), 2);
 	gtk_label_set_ellipsize(GTK_LABEL(blurb), PANGO_ELLIPSIZE_END);
 	gtk_box_pack_start(GTK_BOX(words), blurb, FALSE, FALSE, 0);
+	int others;
+	gint64 down = a->curated || installed(a->package) ? -1 : download_of(a->package, &others);
+	if (down > 0) {
+		g_autofree char *size = g_format_size(down), *whole = g_strdup_printf("%s to download", size);
+		gtk_box_pack_start(GTK_BOX(words), label("%s", whole, "store-dim"), FALSE, FALSE, 0);
+	}
 	gtk_widget_set_valign(words, GTK_ALIGN_CENTER);
 	gtk_box_pack_start(GTK_BOX(r), words, TRUE, TRUE, 0);
 	gtk_box_pack_end(GTK_BOX(r), action(a, FALSE), FALSE, FALSE, 0);
@@ -1948,6 +2058,7 @@ static gboolean discover_rest(gpointer gen)
 {
 	if (GPOINTER_TO_UINT(gen) != page_gen || !page || strcmp(page, "discover"))
 		return G_SOURCE_REMOVE;         /* (another page since) */
+	rest_due = FALSE;
 	g_autoptr(GPtrArray) featured = g_ptr_array_new(), made = g_ptr_array_new(), own = g_ptr_array_new(),
 			     games = g_ptr_array_new();
 	discover_lists(featured, own, games);
@@ -1970,13 +2081,24 @@ static gboolean discover_rest(gpointer gen)
 	return G_SOURCE_REMOVE;
 }
 
+static gboolean search_rest(gpointer gen);
+
 static gboolean on_drawn_rest(GtkWidget *w, cairo_t *cr, gpointer gen)
 {
 	(void)cr;
 	g_signal_handler_disconnect(w, rest_hook);
 	rest_hook = 0;
-	g_idle_add(discover_rest, gen);
+	g_idle_add(page && !strcmp(page, "search") ? search_rest : discover_rest, gen);
 	return FALSE;
+}
+
+/* The rest of this page comes once what's there of it has been drawn. */
+static void rest_later(void)
+{
+	if (rest_hook)
+		g_signal_handler_disconnect(win, rest_hook);
+	rest_hook = g_signal_connect_after(win, "draw", G_CALLBACK(on_drawn_rest), GUINT_TO_POINTER(page_gen));
+	rest_due = TRUE;
 }
 
 static void discover_page(void)
@@ -2000,10 +2122,7 @@ static void discover_page(void)
 			}
 	if (n)
 		add(pair);
-	/* The rest once this much has been drawn. */
-	if (rest_hook)
-		g_signal_handler_disconnect(win, rest_hook);
-	rest_hook = g_signal_connect_after(win, "draw", G_CALLBACK(on_drawn_rest), GUINT_TO_POINTER(page_gen));
+	rest_later();
 }
 
 static const char *group_title(const char *g)
@@ -2228,17 +2347,25 @@ static int holds(const char *text, const char *word, int whole, int start, int m
 typedef struct {
 	App *a;
 	int score, words;           /* (words: how many of those looked for it has) */
+	int last;                   /* (off the shelves: 0 for a program, 1 for one that's here already, 2 for the rest) */
 } Found;
 
 /* Its name counts most, then what people call such a thing (store.conf's keywords), its shelf,
  * and its line. */
 static Found look(App *a, char **words)
 {
-	Found f = {a, 0, 0};
-	g_autofree char *name = g_utf8_strdown(a->name, -1), *line = g_utf8_strdown(a->blurb ? a->blurb : "", -1),
-			*key = g_utf8_strdown(a->keywords ? a->keywords : "", -1), *pkg = g_utf8_strdown(a->package, -1),
-			*shelf = g_strdup_printf("%s %s %s", a->category ? a->category : "", a->curated ? group_title(group_of(a)) : "",
-						 a->curated && genre_of(a) ? genre_of(a) : ""), *where = g_utf8_strdown(shelf, -1);
+	Found f = {a, 0, 0, 0};
+	if (!a->looked) {           /* (kept: each letter typed looks at a thousand packages) */
+		g_autofree char *shelf = a->curated ? g_strdup_printf("%s %s %s", a->category ? a->category : "", group_title(group_of(a)),
+								      genre_of(a) ? genre_of(a) : "") : g_strdup("");
+		a->looked = g_new0(char *, 6);
+		a->looked[0] = g_utf8_strdown(a->name, -1);
+		a->looked[1] = g_utf8_strdown(a->keywords ? a->keywords : "", -1);
+		a->looked[2] = g_utf8_strdown(shelf, -1);
+		a->looked[3] = g_utf8_strdown(a->blurb ? a->blurb : "", -1);
+		a->looked[4] = g_utf8_strdown(a->package, -1);
+	}
+	const char *name = a->looked[0], *key = a->looked[1], *where = a->looked[2], *line = a->looked[3], *pkg = a->looked[4];
 	for (char **w = words; *w; w++) {
 		int s = MAX(holds(name, *w, 100, 70, 30), holds(key, *w, 60, 40, 0));
 		s = MAX(s, MAX(holds(where, *w, 25, 20, 0), holds(line, *w, 25, 12, 4)));
@@ -2256,7 +2383,7 @@ static Found look(App *a, char **words)
 static int best_first(gconstpointer pa, gconstpointer pb)
 {
 	const Found *a = pa, *b = pb;
-	return a->words != b->words ? b->words - a->words : a->score != b->score ? b->score - a->score : g_utf8_collate(a->a->name, b->a->name);
+	return a->last != b->last ? a->last - b->last : a->words != b->words ? b->words - a->words : a->score != b->score ? b->score - a->score : g_utf8_collate(a->a->name, b->a->name);
 }
 
 /* What was typed as words to look for: small ones left out, "games" as "game". */
@@ -2286,6 +2413,42 @@ static char **words_of(const char *typed)
 	return (char **)g_ptr_array_free(keep, FALSE);
 }
 
+/* The first rows of a search are there at once, and only a few: a row's words are laid out several times. The rest of the shelves', then the other packages under
+ * them, come a few at a time, with whatever is typed in between: a row takes a G4 several milliseconds. */
+#define FIRST_ROWS 6
+#define NEXT_ROWS 2
+
+static gboolean search_rest(gpointer gen)
+{
+	if (GPOINTER_TO_UINT(gen) != page_gen || !rest_found)
+		return G_SOURCE_REMOVE;         /* (another page since) */
+	GPtrArray *from = rest_shelf->len ? rest_shelf : rest_found;
+	if (from == rest_found && from->len && (!rest_grid || !g_object_get_data(G_OBJECT(rest_grid), "more"))) {
+		GtkWidget *h = heading("More Packages", NULL);
+		GtkWidget *l = label("%s", "Also ready-made for this Mac in G4 Linux's repository. We haven't chosen or tried these. "
+					   "Many are for the Terminal, or for other apps to use.", "store-dim");
+		rest_grid = grid(rest_shelf, 0);
+		g_object_set_data(G_OBJECT(rest_grid), "more", rest_grid);
+		add(h);
+		add(l);
+		add(rest_grid);
+		gtk_widget_show_all(h);
+		gtk_widget_show(l);
+		gtk_widget_show(rest_grid);
+	}
+	guint n = MIN(from->len, NEXT_ROWS);
+	for (guint i = 0; i < n; i++) {
+		GtkWidget *r = row(from->pdata[i]);
+		gtk_flow_box_insert(GTK_FLOW_BOX(rest_grid), r, -1);
+		gtk_widget_show_all(gtk_widget_get_parent(r));
+	}
+	if (n)
+		g_ptr_array_remove_range(from, 0, n);
+	rest_due = rest_shelf->len || rest_found->len;
+	put_back();
+	return rest_due ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+}
+
 static void search_page(void)
 {
 	const char *typed = gtk_entry_get_text(GTK_ENTRY(search));
@@ -2304,21 +2467,31 @@ static void search_page(void)
 	}
 	g_array_sort(found, best_first);
 	/* Those with every word; if there are none, those that come closest. */
-	g_autoptr(GPtrArray) list = g_ptr_array_new(), more = g_ptr_array_new();
+	GPtrArray *list = rest_shelf = g_ptr_array_new(), *more = rest_found = g_ptr_array_new();
 	int most = found->len ? g_array_index(found, Found, 0).words : 0;
 	for (guint i = 0; i < found->len && g_array_index(found, Found, i).words == most; i++)
 		g_ptr_array_add(list, g_array_index(found, Found, i).a);
-	/* Then everything else in the repository: libraries and tools by their package names. */
+	/* Then everything else in the repository: programs first; libraries and parts of the system
+	 * last, and only by their names (what they're for would bring in dozens). */
 	g_autoptr(GHashTable) shelved = g_hash_table_new(g_str_hash, g_str_equal);
 	for (guint i = 0; i < apps->len; i++)
 		g_hash_table_add(shelved, ((App *)apps->pdata[i])->package);
 	for (guint i = 0; everything && i < everything->len; i++) {
 		App *a = everything->pdata[i];
-		if (g_hash_table_contains(shelved, a->package))
+		if (g_hash_table_contains(shelved, a->package) || g_hash_table_contains(withheld, a->package))
 			continue;
 		Found f = look(a, words);
-		if (f.words == n)
-			g_array_append_val(others, f);
+		if (f.words != n)
+			continue;
+		if (index_says) {
+			f.last = !a->program ? 2 : installed(a->package) ? 1 : 0;
+			gboolean named = TRUE;
+			for (char **w = words; f.last == 2 && *w; w++)
+				named &= strstr(a->looked[0], *w) != NULL;
+			if (!named)
+				continue;
+		}
+		g_array_append_val(others, f);
 	}
 	g_array_sort(others, best_first);
 	for (guint i = 0; i < others->len && i < 40; i++)
@@ -2328,18 +2501,22 @@ static void search_page(void)
 		first_found = g_strconcat("app:", a->package, "#", a->name, NULL);
 		if (most < n)
 			add(label("%s", "Nothing has all of those words. These come closest:", "store-dim"));
-		add(grid(list, 40));
+		rest_grid = grid(list, FIRST_ROWS);
+		add(rest_grid);
 	}
 	if (more->len) {
 		if (!first_found)
 			first_found = g_strconcat("app:", ((App *)more->pdata[0])->package, NULL);
-		add(heading("Tools and Libraries", NULL));
-		add(label("%s", "Everything else in G4 Linux's repository, by package name. Most are for the Terminal, or for other apps to use.", "store-dim"));
-		add(grid(more, 0));
 	}
 	if (!list->len && !more->len)
 		add(label("%s", everything_done ? "Nothing found. Try another word for it, or look through Categories."
 						: "Looking through G4 Linux's repository…", "store-dim"));
+	if (list->len)
+		g_ptr_array_remove_range(list, 0, MIN(list->len, FIRST_ROWS));
+	if (list->len > 40 - FIRST_ROWS)
+		g_ptr_array_set_size(list, 40 - FIRST_ROWS);
+	if (list->len || more->len)
+		rest_later();
 }
 
 /* Where it comes from: G4 Linux's own, or the project that makes it (its homepage, from
@@ -2426,6 +2603,8 @@ static void app_page(const char *package)
 	gtk_label_set_max_width_chars(GTK_LABEL(blurb), 50);
 	gtk_box_pack_start(GTK_BOX(words), blurb, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(words), label("%s", by, "store-dim"), FALSE, FALSE, 0);
+	if (!a->curated && !g_str_has_prefix(a->package, "g4linux/"))
+		gtk_box_pack_start(GTK_BOX(words), label("%s", "Not one of the App Store's own choices: we haven't tried it.", "store-dim"), FALSE, FALSE, 0);
 	GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_widget_set_margin_top(buttons, 8);
 	gtk_widget_set_size_request(buttons, -1, 32);     /* (its ring is taller than GET: the page stays still) */
@@ -2489,7 +2668,7 @@ static gboolean on_put_back(gpointer gen)
 {
 	if (GPOINTER_TO_UINT(gen) == page_gen) {
 		GtkAdjustment *v = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroller));
-		if (gtk_adjustment_get_upper(v) - gtk_adjustment_get_page_size(v) >= put_at || strcmp(page, "discover")) {
+		if (gtk_adjustment_get_upper(v) - gtk_adjustment_get_page_size(v) >= put_at || !rest_due) {
 			gtk_adjustment_set_value(v, put_at);
 			put_at = 0;
 		}
@@ -2515,6 +2694,10 @@ static void show_page(void)
 	g_list_free(kids);
 	g_clear_pointer(&apps_shown, g_ptr_array_unref);
 	g_clear_pointer(&everything_shown, g_ptr_array_unref);
+	g_clear_pointer(&rest_shelf, g_ptr_array_unref);
+	g_clear_pointer(&rest_found, g_ptr_array_unref);
+	rest_grid = NULL;
+	rest_due = FALSE;
 	if (!strcmp(page, "discover"))
 		discover_page();
 	else if (!strcmp(page, "categories"))

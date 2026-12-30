@@ -138,12 +138,14 @@ written.
 | ⌘ W, ⌘ M, ⌘ H | Close the window, minimise it, hide the program |
 | ⌃ ⌘ F | Fill the screen with the window |
 | ⌥ ⌘ and an arrow | Fill the left or right half, or the whole screen, or put it back |
-| ⌃ ←, ⌃ → | The desktop on the left or right |
+| ⌃ ⌘ ←, ⌃ ⌘ → | The desktop on the left or right |
 | ⌃ ↑, ⌃ ↓, F11 | Every window, the program's windows, and the desktop (with Smooth effects) |
 | ⇧ ⌘ 3, ⇧ ⌘ 4 | A picture of the whole screen, or of part of it |
 | ⇧ ⌘ 5 | Choose what to take a picture of, or record the screen |
 | ⌃ ⌘ D | Look up the selected word |
 | ⌃ ⌥ M, ⌃ ⌥ D | Use the menu bar, or the Dock, from the keyboard |
+| ⌘ and an arrow, ⌥ ←, ⌥ → | In a text: to the end of the line or of the text, or word by word (⇧ selects) |
+| ⌘ Delete, ⌥ Delete | In a text: delete to the start of the line, or the word before |
 | ⌥ ⌘ Esc | Force a program to quit |
 | ⌃ ⌘ Q | Lock the screen |
 
@@ -243,6 +245,8 @@ These are on the disc, and in Launchpad:
 - **Browser**, with tabs, an ad and tracker blocker, and a Reader that shows only the article.
   Its menu has two choices for the site you're on, both much quicker on a G4: **Always use Reader for
   this site**, and, for the few that have one, **Use this site's light edition**.
+  **Show pages as they were while they load**, in its Settings, is off until you choose it: a page you've
+  had before is there at once as a picture, with working links, until the new one has loaded.
   Middle-click a link to open it in a new tab. Downloads go to your Downloads folder.
   Its Settings choose what the first window shows, and whether there's a bar with your bookmarks. When a page doesn't
   answer for 15 seconds, a bar offers to wait or to stop it.
@@ -383,6 +387,8 @@ yours help:
   Mac's hardware, disks, drivers and error messages. Your files, passwords and network names aren't in
   it, and neither are your name, your addresses on the network or your devices' serial numbers.
   With two processors it also says how often each driver was called, and on which of them.
+  When a page in the Browser stopped by itself, it says when, and where in the Browser's engine that
+  was, but never which page.
 - **A help session**: the G4 Linux team works on your Mac over the internet
   while you watch. The window shows whether they're connected, what they found
   and fixed, and every command they ran; a lifebuoy in the menu bar shows while

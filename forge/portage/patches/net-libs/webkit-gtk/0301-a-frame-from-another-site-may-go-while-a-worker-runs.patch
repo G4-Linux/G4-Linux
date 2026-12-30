@@ -1,0 +1,39 @@
+A frame from another site may go, or ask for a lock, while the page's process runs a worker
+
+A page's process tells the window which site a lock of the Web Locks API belongs to, and the window ends a process that names a site it
+never loaded. Once the process also ran a service worker or a shared worker, the sites it had loaded weren't looked at any more: both
+the page's site and the frame's had to be the process's own. A frame from another site never is. So the whole page was ended ("This page
+stopped working", with nothing from the kernel) as soon as such a frame asked for a lock, or went or was loaded anew after its script
+had only looked at navigator.locks. Pages with a service worker and an embedded film are of that kind.
+
+Now what the process has loaded is looked at first, and the rule for workers comes after that.
+
+CVE:      none; it mends the check that came with 305413.548@safari-7624-branch, on webkitglib/2.52 dce97f6125c4 (WebKit bug 310289).
+Upstream: 89f18277fe74 = 314641@main (58357344684a, 305413.913@safari-7624-branch); WebKit bugs 314863 and 316377, and 315895 and 317205
+          for the same. In 2.54, not in webkitglib/2.52 as of 31 December 2026.
+Port:     as published, without its test for Apple's systems. The function is now the same as in 2.54.5.
+Code:     WebKit/UIProcess/WebProcessProxy.cpp
+
+Not in here, both rarer: a frame in a window that's about:blank itself (WebKit bug 315738), and a worker that a frame from another site
+has registered (WebKit bug 322329).
+
+--- a/Source/WebKit/UIProcess/WebProcessProxy.cpp
++++ b/Source/WebKit/UIProcess/WebProcessProxy.cpp
+@@ -939,12 +939,16 @@
+ 
+ bool WebProcessProxy::hasCommittedClientOrigin(const WebCore::ClientOrigin& clientOrigin) const
+ {
++    if (m_committedClientOrigins.contains(clientOrigin))
++        return true;
++
+     if (isRunningWorkers()) {
+         if (!m_site)
+             return m_committedSites.contains(Site { clientOrigin.topOrigin }) && m_committedSites.contains(Site { clientOrigin.clientOrigin });
+         return Site { clientOrigin.topOrigin } == *m_site && Site { clientOrigin.clientOrigin } == *m_site;
+     }
+-    return m_committedClientOrigins.contains(clientOrigin);
++
++    return false;
+ }
+ 
+ void WebProcessProxy::didCommitLoadClientOrigin(WebCore::ClientOrigin&& clientOrigin)

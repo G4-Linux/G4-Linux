@@ -1,0 +1,34 @@
+PPC: vectors that were just loaded stay in registers (dav1d 1.5.4)
+
+GCC (16.2.1, plain AltiVec) takes a vector that vec_ld() has just loaded for one that lives in
+memory anyway, gives it no register, and sends it through the stack: written and read again, 964
+times in this library. As an instruction that the compiler doesn't look into, 116 are left. The
+memory is named as GCC names it itself, so that the order of loads and stores stays right.
+
+AV1 is decoded 1.3 to 1.4 % faster on a 1 GHz PowerBook G4, each frame the same.
+For G4 Linux; dav1d's BSD licence.
+
+--- a/src/ppc/dav1d_types.h
++++ b/src/ppc/dav1d_types.h
+@@ -33,6 +33,21 @@
+ #include <altivec.h>
+ #undef pixel
+ 
++/*
++ * vec_ld as an instruction the compiler doesn't look into: GCC takes a vector
++ * that was just loaded for one that lives in memory anyway, gives it no
++ * register, and then sends it through the stack. The memory is named as GCC
++ * names it itself, without the low four bits of the address.
++ */
++#if defined(__GNUC__) && !defined(__clang__) && !defined(__VSX__) && !ARCH_PPC64LE
++typedef vector unsigned char dav1d_ld_vec __attribute__((may_alias));
++#undef vec_ld
++#define vec_ld(o, p) __extension__ ({ \
++    __typeof__(__builtin_vec_ld((o), (p))) ld_r; \
++    __asm__("lvx %0,%y1" : "=v"(ld_r) : "Z"(*(const dav1d_ld_vec *)(((unsigned long)(p) + (o)) & -16UL))); \
++    ld_r; })
++#endif
++
+ /*
+  * On a plain AltiVec target (G4/G5, big-endian, no VSX) GCC's <altivec.h>
+  * still predefines a number of convenience names — vec_xl, vec_xst,

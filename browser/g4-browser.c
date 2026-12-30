@@ -100,6 +100,10 @@ static WebKitWebView *current_view(Browser *b)
 	return n < 0 ? NULL : WEBKIT_WEB_VIEW(gtk_notebook_get_nth_page(b->tabs, n));
 }
 
+static void look_show(WebKitWebView *v, const char *uri);      /* lastlook.h, and the next three */
+static void look_end(WebKitWebView *v);
+static void look_gone(WebKitWebView *v);
+static void look_failed(WebKitWebView *v);
 #include "tabsleep.h"
 #include "compiler.h"
 #include "kept.h"
@@ -201,7 +205,8 @@ static void page_ended(gpointer v, Rest *r, gboolean gone)
 	if (r) {
 		if (r->pid && atomic_load(&standstill.written) == r->pid)
 			standstill_written(0);
-		r->started = r->written = FALSE;
+		r->started = r->written = r->going = r->restless = FALSE;
+		r->away = 0;
 		r->pid = r->number = 0;
 	}
 }
@@ -210,6 +215,7 @@ static void silent_look(Browser *b);
 static void silent_over(WebKitWebView *v);
 #include "giveway.h"
 #include "noanswer.h"
+#include "pageends.h"
 
 /* ---- What the person typed: an address, or a search ---- */
 
@@ -528,6 +534,7 @@ static void load_as_it_is(WebKitWebView *v, const char *uri)
 	g_object_set_data(G_OBJECT(v), "first-page", NULL);   /* (this one instead) */
 	g_debug("begins to load: %s", uri);
 	tab_begins(v);
+	look_show(v, uri);
 	apply_site(v, uri, FALSE);
 	webkit_web_view_load_uri(v, uri);
 }
@@ -883,6 +890,7 @@ static void on_open_in_reader(GSimpleAction *act, GVariant *param, Browser *b)
 }
 
 #include "lightway.h"
+#include "lastlook.h"
 
 /* (WebKitGTK 4.1 gives the event too; 6.0 doesn't. Without it here the event is taken for what's under the
  * pointer, and every right-click ends the Browser.) */
@@ -1044,6 +1052,7 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 	if (ev == WEBKIT_LOAD_FINISHED)
 		remember(uri, webkit_web_view_get_title(v));
 	tab_loads(v, ev);
+	look_tells(v, ev);
 	if (v == current_view(b))
 		update_chrome(b);
 }
@@ -1054,6 +1063,11 @@ static gboolean on_chrome_soon(gpointer b)
 	update_chrome(b);
 	silent_front(b);
 	offer_look(b);
+	if (current_view(b)) {
+		look_late(current_view(b));
+		if (looks_on && !webkit_web_view_is_loading(current_view(b)))
+			look_keep_soon(current_view(b));
+	}
 	return G_SOURCE_REMOVE;
 }
 
@@ -1132,8 +1146,9 @@ static void notice(WebKitWebView *v, const char *uri, const char *title, const c
 {
 	g_autofree char *page = g_markup_printf_escaped(
 		"<!DOCTYPE html><meta charset=utf-8><title>%s</title>"
-		"<style>body{font:15px DejaVu Sans,sans-serif;background:#1b1d23;color:#e4e6ea;"
-		"max-width:36em;margin:4em auto}h1{color:%s;font-size:1.4em}a{color:#6cb2ff}</style>"
+		"<style>:root{color-scheme:light dark}body{font:15px DejaVu Sans,sans-serif;background:#f5f5f7;color:#1d1d1f;"
+		"max-width:36em;margin:4em auto}h1{color:%s;font-size:1.4em}a{color:#0066d6}"
+		"@media(prefers-color-scheme:dark){body{background:#1e1e20;color:#e5e5e7}a{color:#6cb2ff}}</style>"
 		"<h1>%s</h1><p>%s</p>", title, colour, heading, text);
 	g_autofree char *link = again ? g_markup_printf_escaped("<p><a href=\"%s\">%s</a></p>", uri, again) : NULL;
 	g_autofree char *html = g_strconcat(page, link, NULL);
@@ -1145,6 +1160,7 @@ static gboolean on_tls_error(WebKitWebView *v, char *uri, GTlsCertificate *cert,
 			     GTlsCertificateFlags errors, Browser *b)
 {
 	(void)cert; (void)b;
+	look_end(v);
 	if (light_missing(v))
 		return TRUE;
 	g_autoptr(GUri) parsed = g_uri_parse(uri, G_URI_FLAGS_NONE, NULL);
@@ -1172,8 +1188,9 @@ static gboolean on_load_failed(WebKitWebView *v, WebKitLoadEvent ev, char *uri, 
 		return FALSE;
 	if (light_missing(v))
 		return TRUE;
+	look_failed(v);
 	gboolean online = g_network_monitor_get_network_available(g_network_monitor_get_default());
-	notice(v, uri, "This page didn't open", "#e4e6ea", "This page didn't open", online ? err->message :
+	notice(v, uri, "This page didn't open", "inherit", "This page didn't open", online ? err->message :
 	       "This computer isn't online. Choose a network from the Wi-Fi menu in the menu bar.", "Try Again");
 	return TRUE;
 }
@@ -1222,12 +1239,15 @@ static gboolean without_compiler(WebKitWebView *v, const char *uri)
 static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, Browser *b)
 {
 	(void)b;
+	look_gone(v);
 	page_ended(v, rest_of(v), FALSE);
 	silent_over(v);
 	if (why == WEBKIT_WEB_PROCESS_TERMINATED_BY_API && rest_of(v)->asleep)
 		return;
 	/* (standstill.h ends the largest page when it's needed, or the kernel does, and WebKit calls that a crash) */
-	gboolean memory = standstill_ended() | g4_pages_out_of_memory() || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
+	gboolean ours = standstill_ended(), kernels = g4_pages_out_of_memory(), memory = ours || kernels || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
+	if (why != WEBKIT_WEB_PROCESS_TERMINATED_BY_API)
+		ends_note(v, why, ours, kernels);
 	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory)
 		kept_crashed(g_getenv("WEBKIT_SCRIPT_CACHE_DIR"), rest_of(v)->begun, g_get_monotonic_time() / G_USEC_PER_SEC);
 	const char *now = webkit_web_view_get_uri(v), *wanted = g_object_get_data(G_OBJECT(v), "wanted");
@@ -1235,10 +1255,10 @@ static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, 
 	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory && without_compiler(v, uri))
 		return;
 	if (why == WEBKIT_WEB_PROCESS_TERMINATED_BY_API) {
-		notice(v, uri, "This page was stopped", "#e4e6ea", "This page was stopped", "It wasn't answering. The rest of the browser is fine.", "Open Again");
+		notice(v, uri, "This page was stopped", "inherit", "This page was stopped", "It wasn't answering. The rest of the browser is fine.", "Open Again");
 		return;
 	}
-	notice(v, uri, "This page stopped working", "#e4e6ea", "This page stopped working",
+	notice(v, uri, "This page stopped working", "inherit", "This page stopped working",
 	       memory ?
 	       "It needed more memory than this computer could spare." :
 	       "Something on it crashed. The rest of the browser is fine.", "Open Again");
@@ -1316,6 +1336,9 @@ static gboolean on_decide_policy(WebKitWebView *v, WebKitPolicyDecision *dec,
 		gboolean post = !g_strcmp0(webkit_uri_request_get_http_method(req), "POST");
 		g_object_set_data_full(G_OBJECT(v), "posted", post ? g_strdup(webkit_uri_request_get_uri(req)) : NULL, g_free);
 		tab_sends_form(v, webkit_uri_request_get_uri(req), post);
+		WebKitNavigationType kind = webkit_navigation_action_get_navigation_type(act);
+		if (!webkit_navigation_action_is_redirect(act))      /* (for lastlook.h) */
+			g_object_set_data(G_OBJECT(v), "form-next", GINT_TO_POINTER(post || kind == WEBKIT_NAVIGATION_TYPE_FORM_SUBMITTED || kind == WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED));
 		if (webkit_navigation_action_get_navigation_type(act) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED &&
 		    !g_str_has_prefix(webkit_uri_request_get_uri(req), FULL_FROM_NOW_ON) &&      /* (that's no page) */
 		    (webkit_navigation_action_get_mouse_button(act) == 2 ||
@@ -1330,7 +1353,7 @@ static gboolean on_decide_policy(WebKitWebView *v, WebKitPolicyDecision *dec,
 		}
 		WebKitNavigationType how = webkit_navigation_action_get_navigation_type(act);
 		if (how == WEBKIT_NAVIGATION_TYPE_BACK_FORWARD || how == WEBKIT_NAVIGATION_TYPE_RELOAD)
-			g_object_set_data(G_OBJECT(v), "goes-back", GINT_TO_POINTER(TRUE));
+			g_object_set_data(G_OBJECT(v), "goes-back", GINT_TO_POINTER((int)how + 1));
 		if (how == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED && !post && !webkit_navigation_action_is_redirect(act) &&
 		    link_goes_light(v, webkit_uri_request_get_uri(req))) {
 			webkit_policy_decision_ignore(dec);
@@ -1346,6 +1369,11 @@ static gboolean on_decide_policy(WebKitWebView *v, WebKitPolicyDecision *dec,
 			webkit_policy_decision_ignore(dec);
 			return TRUE;
 		}
+	}
+	if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE && webkit_response_policy_decision_is_main_frame_main_resource(WEBKIT_RESPONSE_POLICY_DECISION(dec)) &&
+	    check_wants_own_name(b, v, webkit_response_policy_decision_get_response(WEBKIT_RESPONSE_POLICY_DECISION(dec)))) {
+		webkit_policy_decision_ignore(dec);
+		return TRUE;
 	}
 	if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE && webkit_response_policy_decision_is_main_frame_main_resource(WEBKIT_RESPONSE_POLICY_DECISION(dec)) &&
 	    webkit_uri_response_get_status_code(webkit_response_policy_decision_get_response(WEBKIT_RESPONSE_POLICY_DECISION(dec))) >= 400 && light_missing(v)) {
@@ -1532,6 +1560,7 @@ static void on_clear_history(GtkMenuItem *i, Browser *b)
 	gtk_list_store_clear(visited);
 	g_autofree char *path = data_path("history.tsv");
 	g_unlink(path);
+	looks_clear(NULL);
 }
 
 #include "sitedata.h"
@@ -1576,7 +1605,10 @@ static void on_reload(GtkButton *x, Browser *b)
 	(void)x;
 	WebKitWebView *v = current_view(b);
 	if (!v) return;
-	if (webkit_web_view_is_loading(v)) webkit_web_view_stop_loading(v);
+	if (webkit_web_view_is_loading(v)) {
+		webkit_web_view_stop_loading(v);
+		look_end(v);
+	}
 	else webkit_web_view_reload(v);
 }
 
@@ -1584,6 +1616,7 @@ static void zoom(Browser *b, double factor)
 {
 	WebKitWebView *v = current_view(b);
 	if (!v) return;
+	look_end(v);
 	double z = factor == 0 ? 1.0 : webkit_web_view_get_zoom_level(v) * factor;
 	webkit_web_view_set_zoom_level(v, CLAMP(z, 0.3, 4.0));
 }
@@ -1959,7 +1992,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 		}
 		}
 	}
-	if (v && !(mods & GDK_MOD1_MASK) && (!cmd || gdk_keyval_to_lower(ev->keyval) == GDK_KEY_v) &&
+	if (v && !shown_on(v) && !(mods & GDK_MOD1_MASK) && (!cmd || gdk_keyval_to_lower(ev->keyval) == GDK_KEY_v) &&
 	    gdk_keyval_to_unicode(ev->keyval) > ' ' && gtk_window_get_focus(GTK_WINDOW(b->window)) == GTK_WIDGET(v))
 		written_in(v, TRUE);
 	if (mods == GDK_MOD1_MASK && v) {
@@ -1972,7 +2005,11 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 			gtk_search_bar_set_search_mode(b->findbar, FALSE);
 			return TRUE;
 		}
-		if (v && webkit_web_view_is_loading(v)) { webkit_web_view_stop_loading(v); return TRUE; }
+		if (v && (webkit_web_view_is_loading(v) || shown_on(v))) {
+			webkit_web_view_stop_loading(v);
+			look_end(v);
+			return TRUE;
+		}
 	}
 	return FALSE;
 }
@@ -2360,6 +2397,7 @@ static void setup(GApplication *app, gpointer data)
 	load_history();
 	load_marks();
 	bar_on = bar_wanted();
+	looks_on = looks_wanted();
 	load_sites();
 	load_blocker();
 }

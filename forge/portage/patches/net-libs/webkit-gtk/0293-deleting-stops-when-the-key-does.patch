@@ -1,0 +1,53 @@
+Deleting stops when the key does (G4 Linux).
+As 0292, for a held Backspace or Delete: in a field or an editor that takes longer to draw than the key to repeat, the letters went on
+disappearing after the key had been let go. The repeats that come while the page is drawn go to it together now, and those that still
+wait when the key is let go are dropped. A press that isn't a repeat is never dropped, nor is one that an input method has dealt with.
+No switch.
+Test: scripts/tests/browser-held-keys.py
+
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
+@@ -4610,28 +4610,29 @@ bool WebPageProxy::handleKeyboardEvent(const NativeWeb
+ // repeat a picture, and all the others afterwards: the page went on for seconds when the key had been let go. Now the repeats that
+ // come while the page is drawn wait here, eight at most, and go to it together when the picture has arrived, just before the page
+ // draws the next one; and those that still wait when the key is let go, or another one is pressed, are dropped.
++// It's the same with Backspace and Delete.
+ static constexpr size_t mostKeyRepeats = 8;
+ static constexpr size_t fewestKeyRepeatsAtOnce = 2;
+ 
+-static bool isRepeatOfKeyThatMoves(const NativeWebKeyboardEvent& event)
++static bool isRepeatOfKeyThatMovesOrDeletes(const NativeWebKeyboardEvent& event)
+ {
+     if (event.type() != WebEventType::KeyDown || !event.isAutoRepeat() || event.handledByInputMethod())
+         return false;
+     auto key = event.windowsVirtualKeyCode();
+-    return key == VK_PRIOR || key == VK_NEXT || (key >= VK_LEFT && key <= VK_DOWN);
++    return key == VK_BACK || key == VK_DELETE || key == VK_PRIOR || key == VK_NEXT || (key >= VK_LEFT && key <= VK_DOWN);
+ }
+ 
+ void WebPageProxy::enqueueKeyEvent(const NativeWebKeyboardEvent& event)
+ {
+     auto& queue = internals().keyEventQueue;
+-    if (isRepeatOfKeyThatMoves(event)) {
++    if (isRepeatOfKeyThatMovesOrDeletes(event)) {
+         size_t count = 0;
+-        for (auto it = queue.rbegin(); it != queue.rend() && isRepeatOfKeyThatMoves(*it); ++it)
++        for (auto it = queue.rbegin(); it != queue.rend() && isRepeatOfKeyThatMovesOrDeletes(*it); ++it)
+             ++count;
+         if (count >= mostKeyRepeats)
+             return;
+     } else {
+-        while (internals().hasUnsentKeyEvent() && isRepeatOfKeyThatMoves(queue.last()))
++        while (internals().hasUnsentKeyEvent() && isRepeatOfKeyThatMovesOrDeletes(queue.last()))
+             queue.removeLast();
+     }
+ 
+@@ -4674,7 +4675,7 @@ void WebPageProxy::Internals::sendWaitingKeyRepeats()
+     for (auto& event : keyEventQueue) {
+         if (index++ < sentKeyEventCount)
+             continue;
+-        if (!sentKeyEventCount || sentKeyEventCount >= keyRepeatsAtOnce || !isRepeatOfKeyThatMoves(event))
++        if (!sentKeyEventCount || sentKeyEventCount >= keyRepeatsAtOnce || !isRepeatOfKeyThatMovesOrDeletes(event))
+             return;
+         ++sentKeyEventCount;
+         keyRepeatsSentTime = now;
