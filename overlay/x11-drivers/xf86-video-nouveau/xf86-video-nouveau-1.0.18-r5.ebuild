@@ -5,7 +5,8 @@
 # built with G4 Linux's patches (forge/portage/patches/x11-drivers/xf86-video-nouveau) so
 # that on 32 MB GeForce FX cards windows can be on the GPU, for zero-copy compositing, and
 # (r3) the buffers pictures go to the card in are used again, and (r4) with G4 Linux's kernel from
-# 7.3.9-r16 on, pictures go to the card over AGP on the 12-inch PowerBook G4 with a GeForce FX.
+# 7.3.9-r16 on, pictures go to the card over AGP on the 12-inch PowerBook G4 with a GeForce FX, and
+# (r5) a film on a GeForce FX no longer lacks a part while something else draws in 3D.
 # The revision is so Software Update installs the patched build over the plain one.
 
 EAPI=8

@@ -1,0 +1,14 @@
+G4 Linux's own patches for the X driver of NVIDIA cards, xf86-video-nouveau 1.0.18, under the driver's
+licence (MIT). Each says at its top what it's for.
+
+0001  32 MB cards keep windows in graphics memory, for compositing without copies
+0002  the picture of the start stays until the desktop is there
+0003  the screen stays on as X goes
+0004  the buffers that pictures travel in are used again (scripts/tests/nouveau-transfer.sh)
+0005  pictures reach the card over AGP, with the kernel's 0118
+0006  the depth buffer has a place: a film or what X composites no longer lacks a part (GeForce FX)
+
+Open:
+- GeForce2 MX and GeForce4 (nv10_exa.c: the depth buffer's place is set to 0) and GeForce 6 (nv40_exa.c,
+  nv40_xv_tex.c: no place at all) have the gap that 0006 closes for GeForce FX. Whether those cards mind
+  hasn't been tried, so they are as they were.
