@@ -380,6 +380,13 @@ Tools: overlay/.shchk/jsperf (not published).
              WEBKIT_ENDLESS_ANIMATIONS_IN_FULL=1
 0287         ours: when a page scrolls, 0024's moving leaves out what the page draws again anyway: a bar at the top or a button in
              the corner stands still; it used to move along and jump back some milliseconds later, at each step
+0288         ours: after each page WebKit asks whether a site's service worker has changed; that request says now that it is the
+             site's own, so libsoup sends the site's cookies along. Without them a forum took people for strangers and refused
+             their posts.
+0289         ours: the scroll bar's handle has 3.4 to 1 against a white page and 3.8 to 1 against a dark one, not 1.6 and 1.9.
+0290         ours: moving pictures (animated WebP, GIF, PNG) that repeat for ever have a third of the time in their first two
+             rounds and a tenth afterwards, all together. Three of them on a page took 66 % of a PowerBook, now 18 %. Off with
+             WEBKIT_MOVING_PICTURES_IN_FULL=1
 
 Styles, tested
 --------------
