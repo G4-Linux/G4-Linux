@@ -1754,11 +1754,18 @@ static void layout_dock(void)
 		paint_dock_glass();
 	if (resized) {
 		dockhide_settle();
-		gtk_widget_set_size_request(dock, dock_win_w(), dock_win_h());
-		gtk_window_resize(GTK_WINDOW(dock), dock_win_w(), dock_win_h());
-		gtk_window_move(GTK_WINDOW(dock), dock_win_x(), dock_win_y());
-		if (gtk_widget_get_realized(dock))
-			gdk_window_move_resize(gtk_widget_get_window(dock), dock_win_x(), dock_win_y(), dock_win_w(), dock_win_h());
+		int x = dock_win_x(), y = dock_win_y(), ww = dock_win_w(), wh = dock_win_h();
+		if (gtk_widget_get_realized(dock)) {
+			/* (All of it at once, and how small it may be before that. GTK would say the place now and the rest
+			 * later: g4-wm's answer to that has the old size in it, which GTK then keeps, and a Dock back from
+			 * the side was a window as high as the screen, most of it below the edge.) */
+			GdkGeometry least = {.min_width = ww, .min_height = wh};
+			gdk_window_set_geometry_hints(gtk_widget_get_window(dock), &least, GDK_HINT_MIN_SIZE);
+			gdk_window_move_resize(gtk_widget_get_window(dock), x, y, ww, wh);
+		}
+		gtk_widget_set_size_request(dock, ww, wh);
+		gtk_window_resize(GTK_WINDOW(dock), ww, wh);
+		gtk_window_move(GTK_WINDOW(dock), x, y);
 	}
 	shape_dock();
 	gtk_widget_queue_draw(dock);
