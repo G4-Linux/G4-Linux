@@ -6,7 +6,7 @@
  * bookmarks, find in page, zoom, an ad and tracker blocker (EasyList and
  * EasyPrivacy, compiled when the package is built; it can be turned off for a
  * site), a lighter version of a site on request (the phone's), Reader (an article on
- * its own, with none of its page's scripts: reader.c), and a switch for JavaScript. Tuned for a 1 GHz G4 with 1.25 GB: pages draw in software (no GPU
+ * its own, with none of its page's scripts: reader.c), a site's own light edition (lightway.h), and a switch for JavaScript. Tuned for a 1 GHz G4 with 1.25 GB: pages draw in software (no GPU
  * compositing), no WebGL, no autoplaying video, and each page's process tidies up
  * against half the Mac's memory. Per-site choices are kept in ~/.config/g4-browser/sites.ini.
  *
@@ -65,6 +65,8 @@ typedef struct {
 	guint bar_fit;             /* so many bookmarks are on it */
 	GtkWidget *silent_bar;     /* the page in front doesn't answer: noanswer.h */
 	guint silent_soon;
+	GtkWidget *offer_bar;      /* a light edition is offered for this site: lightway.h */
+	char *offer_site;
 } Browser;
 
 static WebKitWebContext *context;
@@ -418,9 +420,9 @@ static void toggle_mark(Browser *b)
 	save_marks(NULL);
 }
 
-/* ---- Per-site choices: the blocker off, or the lighter version ---- */
+/* ---- Per-site choices: the blocker off, the lighter version, and lightway.h's ---- */
 
-static GKeyFile *sites;   /* [example.co.nz] blocking=false / lighter=true */
+static GKeyFile *sites;   /* [example.co.nz] blocking=false / lighter=true / light=true / reader=true */
 
 static char *sites_path(void)
 {
@@ -521,13 +523,31 @@ static void apply_site(WebKitWebView *v, const char *uri, gboolean asked_already
 	}
 }
 
-static void load_in(WebKitWebView *v, const char *uri)
+static void load_as_it_is(WebKitWebView *v, const char *uri)
 {
 	g_object_set_data(G_OBJECT(v), "first-page", NULL);   /* (this one instead) */
 	g_debug("begins to load: %s", uri);
 	tab_begins(v);
 	apply_site(v, uri, FALSE);
 	webkit_web_view_load_uri(v, uri);
+}
+
+static char *light_way(const char *uri, const char *from);
+static void load_full(WebKitWebView *v, const char *uri);
+
+/* An address that somebody typed or chose, or a tab's first: opened as its site's choices say. */
+static void load_in(WebKitWebView *v, const char *uri)
+{
+	g_autofree char *from = g_object_steal_data(G_OBJECT(v), "opened-from");
+	if (g_object_steal_data(G_OBJECT(v), "first-full")) {
+		load_full(v, uri);
+		return;
+	}
+	g_autofree char *asked = g_strdup(uri), *way = light_way(uri, from);
+	gboolean light = way && !reading(way);
+	g_object_set_data(G_OBJECT(v), "full", NULL);
+	load_as_it_is(v, way ? way : asked);
+	g_object_set_data_full(G_OBJECT(v), "instead-of", light ? g_steal_pointer(&asked) : NULL, g_free);
 }
 
 /* ---- Reader: the article alone, with none of the page's scripts ---- */
@@ -630,6 +650,8 @@ static void look_thread(GTask *t, gpointer src, gpointer data, GCancellable *c)
 	g_task_return_boolean(t, reader_probably_article(html, n, l->uri));
 }
 
+static void article_came(WebKitWebView *v, const char *uri);
+
 static void on_looked(GObject *src, GAsyncResult *res, gpointer data)
 {
 	(void)src; (void)data;
@@ -642,6 +664,8 @@ static void on_looked(GObject *src, GAsyncResult *res, gpointer data)
 		Browser *b = g_object_get_data(G_OBJECT(l->v), "browser");
 		if (b && l->v == current_view(b))
 			update_chrome(b);
+		if (yes)
+			article_came(l->v, l->uri);
 	}
 }
 
@@ -692,6 +716,8 @@ typedef struct {
 	GBytes *html;
 	SoupMessage *msg;
 	gboolean dark;
+	char *always;     /* the site, if all its articles open in Reader (lightway.h) */
+	gboolean none;    /* there's no article on it */
 } Read;
 
 static void read_free(Read *r)
@@ -702,6 +728,7 @@ static void read_free(Read *r)
 		g_bytes_unref(r->html);
 	if (r->msg)
 		g_object_unref(r->msg);
+	g_free(r->always);
 	g_free(r);
 }
 
@@ -712,15 +739,32 @@ static void extract_thread(GTask *t, gpointer src, gpointer data, GCancellable *
 	gsize n = 0;
 	const char *html = r->html ? g_bytes_get_data(r->html, &n) : NULL;
 	ReaderArticle *a = n ? reader_extract(html, n, r->uri) : NULL;
-	g_task_return_pointer(t, reader_page(a, r->uri, r->dark), g_free);
+	g_autofree char *never_again = g_strconcat(READER "full:", r->uri, NULL);
+	r->none = !a || !a->body || (r->always && !reader_probably_article(html, n, r->uri));
+	g_task_return_pointer(t, reader_page(a, r->uri, r->dark, r->always, never_again), g_free);
 	reader_article_free(a);
 }
+
+static void load_soon(WebKitWebView *v, const char *uri, gboolean full);
+static void no_article(const char *uri);
 
 static void on_extracted(GObject *src, GAsyncResult *res, gpointer data)
 {
 	(void)src; (void)data;
 	Read *r = g_task_get_task_data(G_TASK(res));
 	char *page = g_task_propagate_pointer(G_TASK(res), NULL);
+	WebKitWebView *v = webkit_uri_scheme_request_get_web_view(r->req);
+	const char *asked = webkit_uri_scheme_request_get_uri(r->req);
+	if (r->always && r->none && v && !g_strcmp0(webkit_web_view_get_uri(v), asked)) {      /* nobody asked for Reader: the page itself */
+		g_autoptr(GError) e = g_error_new_literal(WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED, "There's no article on this page.");
+		no_article(asked + strlen(READER));
+		load_soon(v, asked + strlen(READER), TRUE);
+		webkit_uri_scheme_request_finish_error(r->req, e);
+		g_free(page);
+		return;
+	}
+	if (v)
+		g_object_set_data_full(G_OBJECT(v), "original", page_key(r->uri), g_free);
 	gsize n = strlen(page);
 	g_autoptr(GInputStream) in = g_memory_input_stream_new_from_data(page, n, g_free);
 	webkit_uri_scheme_request_finish(r->req, in, n, "text/html");
@@ -784,6 +828,8 @@ static void on_reader_request(WebKitURISchemeRequest *req, gpointer data)
 	r->req = g_object_ref(req);
 	r->uri = page_key(webkit_uri_scheme_request_get_uri(req) + strlen(READER));
 	r->dark = appearance_dark();
+	g_autofree char *site = site_of(r->uri);
+	r->always = site_says(site, "reader", FALSE) ? g_steal_pointer(&site) : NULL;
 	if (!g_str_has_prefix(r->uri, "http://") && !g_str_has_prefix(r->uri, "https://")) {
 		extract(r);
 		return;
@@ -812,7 +858,7 @@ static void toggle_reader(Browser *b)
 		if (back && !g_strcmp0(webkit_back_forward_list_item_get_uri(back), page))
 			webkit_web_view_go_back(v);
 		else
-			load_in(v, page);
+			load_full(v, page);
 		return;
 	}
 	if (!g_object_get_data(G_OBJECT(v), "readable"))
@@ -835,6 +881,8 @@ static void on_open_in_reader(GSimpleAction *act, GVariant *param, Browser *b)
 	g_autofree char *r = g_strconcat(READER, g_variant_get_string(param, NULL), NULL);
 	new_tab(b, r, NULL, TRUE);
 }
+
+#include "lightway.h"
 
 /* (WebKitGTK 4.1 gives the event too; 6.0 doesn't. Without it here the event is taken for what's under the
  * pointer, and every right-click ends the Browser.) */
@@ -977,11 +1025,15 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 		apply_site(v, uri, ev != WEBKIT_LOAD_COMMITTED);
 	if (ev == WEBKIT_LOAD_STARTED) {
 		g_object_set_data(G_OBJECT(v), "readable", NULL);
+		g_object_set_data(G_OBJECT(v), "there-before", g_object_steal_data(G_OBJECT(v), "goes-back"));
 		rest_of(v)->begun = g_get_monotonic_time() / G_USEC_PER_SEC;
 	}
 	if (ev == WEBKIT_LOAD_COMMITTED) {
 		written_in(v, FALSE);
 		silent_over(v);   /* (another process perhaps, and what the last one was asked has no answer) */
+		g_object_set_data(G_OBJECT(v), "instead-of", NULL);
+		if (v == current_view(b))
+			offer_look(b);
 	}
 	WebKitWebResource *page = ev == WEBKIT_LOAD_COMMITTED || ev == WEBKIT_LOAD_FINISHED ?
 		webkit_web_view_get_main_resource(v) : NULL;
@@ -1001,6 +1053,7 @@ static gboolean on_chrome_soon(gpointer b)
 	((Browser *)b)->chrome_soon = 0;
 	update_chrome(b);
 	silent_front(b);
+	offer_look(b);
 	return G_SOURCE_REMOVE;
 }
 
@@ -1050,6 +1103,8 @@ static void on_window_gone(GtkWidget *w, Browser *b)
 	(void)w;
 	g_clear_handle_id(&b->first_pages, g_source_remove);
 	g_clear_handle_id(&b->silent_soon, g_source_remove);
+	g_clear_pointer(&b->offer_site, g_free);
+	b->offer_bar = NULL;
 	g_signal_handlers_disconnect_by_func(b->tabs, on_switch_page, b);
 	g_clear_handle_id(&b->chrome_soon, g_source_remove);
 }
@@ -1090,6 +1145,8 @@ static gboolean on_tls_error(WebKitWebView *v, char *uri, GTlsCertificate *cert,
 			     GTlsCertificateFlags errors, Browser *b)
 {
 	(void)cert; (void)b;
+	if (light_missing(v))
+		return TRUE;
 	g_autoptr(GUri) parsed = g_uri_parse(uri, G_URI_FLAGS_NONE, NULL);
 	const char *host = parsed && g_uri_get_host(parsed) ? g_uri_get_host(parsed) : uri;
 	const char *why =
@@ -1113,6 +1170,8 @@ static gboolean on_load_failed(WebKitWebView *v, WebKitLoadEvent ev, char *uri, 
 	    g_error_matches(err, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE) ||
 	    g_error_matches(err, WEBKIT_PLUGIN_ERROR, WEBKIT_PLUGIN_ERROR_WILL_HANDLE_LOAD))
 		return FALSE;
+	if (light_missing(v))
+		return TRUE;
 	gboolean online = g_network_monitor_get_network_available(g_network_monitor_get_default());
 	notice(v, uri, "This page didn't open", "#e4e6ea", "This page didn't open", online ? err->message :
 	       "This computer isn't online. Choose a network from the Wi-Fi menu in the menu bar.", "Try Again");
@@ -1258,12 +1317,40 @@ static gboolean on_decide_policy(WebKitWebView *v, WebKitPolicyDecision *dec,
 		g_object_set_data_full(G_OBJECT(v), "posted", post ? g_strdup(webkit_uri_request_get_uri(req)) : NULL, g_free);
 		tab_sends_form(v, webkit_uri_request_get_uri(req), post);
 		if (webkit_navigation_action_get_navigation_type(act) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED &&
+		    !g_str_has_prefix(webkit_uri_request_get_uri(req), FULL_FROM_NOW_ON) &&      /* (that's no page) */
 		    (webkit_navigation_action_get_mouse_button(act) == 2 ||
 		     webkit_navigation_action_get_modifiers(act) & (GDK_CONTROL_MASK | GDK_SUPER_MASK | GDK_MOD4_MASK))) {
-			new_tab(b, webkit_uri_request_get_uri(webkit_navigation_action_get_request(act)), NULL, FALSE);
+			const char *to = webkit_uri_request_get_uri(req);
+			WebKitWebView *n = new_tab(b, to, NULL, FALSE);
+			if (is_original(v, to))
+				g_object_set_data(G_OBJECT(n), "first-full", GINT_TO_POINTER(TRUE));
+			g_object_set_data_full(G_OBJECT(n), "opened-from", g_strdup(webkit_web_view_get_uri(v)), g_free);
 			webkit_policy_decision_ignore(dec);
 			return TRUE;
 		}
+		WebKitNavigationType how = webkit_navigation_action_get_navigation_type(act);
+		if (how == WEBKIT_NAVIGATION_TYPE_BACK_FORWARD || how == WEBKIT_NAVIGATION_TYPE_RELOAD)
+			g_object_set_data(G_OBJECT(v), "goes-back", GINT_TO_POINTER(TRUE));
+		if (how == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED && !post && !webkit_navigation_action_is_redirect(act) &&
+		    link_goes_light(v, webkit_uri_request_get_uri(req))) {
+			webkit_policy_decision_ignore(dec);
+			return TRUE;
+		}
+	}
+	if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {      /* a link that opens a tab itself: lightway.h may have another way */
+		WebKitNavigationAction *act = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(dec));
+		const char *to = webkit_uri_request_get_uri(webkit_navigation_action_get_request(act));
+		g_autofree char *way = webkit_navigation_action_get_navigation_type(act) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED ? light_way(to, webkit_web_view_get_uri(v)) : NULL;
+		if (way) {
+			new_tab(b, to, NULL, TRUE);
+			webkit_policy_decision_ignore(dec);
+			return TRUE;
+		}
+	}
+	if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE && webkit_response_policy_decision_is_main_frame_main_resource(WEBKIT_RESPONSE_POLICY_DECISION(dec)) &&
+	    webkit_uri_response_get_status_code(webkit_response_policy_decision_get_response(WEBKIT_RESPONSE_POLICY_DECISION(dec))) >= 400 && light_missing(v)) {
+		webkit_policy_decision_ignore(dec);
+		return TRUE;
 	}
 	if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE &&
 	    !webkit_response_policy_decision_is_mime_type_supported(WEBKIT_RESPONSE_POLICY_DECISION(dec))) {
@@ -1474,6 +1561,7 @@ static void on_menu_show(GtkWidget *menu, Browser *b)
 	gtk_menu_item_set_label(GTK_MENU_ITEM(rd), reading(uri) ? "Hide Reader" : "Show Reader");
 	gtk_widget_set_sensitive(rd, reading(uri) || (v && g_object_get_data(G_OBJECT(v), "readable")));
 	gtk_widget_set_sensitive(light, site != NULL);
+	light_items(menu, uri);
 	kids = gtk_container_get_children(GTK_CONTAINER(menu));
 	int pos = g_list_index(kids, mark) + 1;
 	g_list_free(kids);
@@ -1609,7 +1697,7 @@ static void on_lighter(GtkMenuItem *i, Browser *b)
 	if (!site)
 		return;
 	site_set(site, "lighter", !site_says(site, "lighter", FALSE), FALSE);
-	load_in(v, again);
+	load_full(v, again);
 }
 
 static void on_about(GtkMenuItem *i, Browser *b)
@@ -1758,6 +1846,7 @@ static GtkWidget *build_menu(Browser *b)
 	g_signal_connect_swapped(rd, "activate", G_CALLBACK(toggle_reader), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), rd);
 	g_object_set_data(G_OBJECT(menu), "reader-item", rd);
+	add_light_items(menu, b);
 	GtkWidget *block = gtk_menu_item_new_with_label("Turn off blocking for this site");
 	g_signal_connect(block, "activate", G_CALLBACK(on_blocking), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), block);

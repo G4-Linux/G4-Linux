@@ -241,6 +241,8 @@ the Mac.
 These are on the disc, and in Launchpad:
 
 - **Browser**, with tabs, an ad and tracker blocker, and a Reader that shows only the article.
+  Its menu has two choices for the site you're on, both much quicker on a G4: **Always use Reader for
+  this site**, and, for the few that have one, **Use this site's light edition**.
   Middle-click a link to open it in a new tab. Downloads go to your Downloads folder.
 - **Mail**, **Calendar** and **Contacts**, with your own accounts: see [Mail and calendar
   accounts](#mail-and-calendar-accounts).

@@ -77,6 +77,21 @@ static gboolean has_dialog(WebKitWebView *v)
 	return yes;
 }
 
+/* A bar with a few words, below the toolbar and the bookmarks. Its buttons, and that it's shown, are the caller's. */
+static GtkWidget *bar_below(Browser *b, const char *text)
+{
+	GtkWidget *bar = gtk_info_bar_new(), *l = gtk_label_new(text), *all = gtk_bin_get_child(GTK_BIN(b->window));
+	int at = 0;
+	gtk_info_bar_set_message_type(GTK_INFO_BAR(bar), GTK_MESSAGE_INFO);
+	gtk_label_set_xalign(GTK_LABEL(l), 0);
+	gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+	gtk_box_pack_start(GTK_BOX(gtk_info_bar_get_content_area(GTK_INFO_BAR(bar))), l, TRUE, TRUE, 0);
+	gtk_container_child_get(GTK_CONTAINER(all), GTK_WIDGET(b->findbar), "position", &at, NULL);
+	gtk_box_pack_start(GTK_BOX(all), bar, FALSE, FALSE, 0);
+	gtk_box_reorder_child(GTK_BOX(all), bar, at);
+	return bar;
+}
+
 static gboolean silent_show(gpointer data)
 {
 	Browser *b = data;
@@ -93,20 +108,10 @@ static gboolean silent_show(gpointer data)
 		others += l->data != v && same_process(v, l->data);
 	g_autofree char *with = others == 1 ? g_strdup("This page isn’t answering, nor is the tab that belongs with it.") :
 	                        others ? g_strdup_printf("This page isn’t answering, nor are the %u tabs that belong with it.", others) : NULL;
-	b->silent_bar = gtk_info_bar_new();
-	gtk_info_bar_set_message_type(GTK_INFO_BAR(b->silent_bar), GTK_MESSAGE_INFO);
-	GtkWidget *l = gtk_label_new(with ? with : "This page isn’t answering.");
-	gtk_label_set_xalign(GTK_LABEL(l), 0);
-	gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
-	gtk_box_pack_start(GTK_BOX(gtk_info_bar_get_content_area(GTK_INFO_BAR(b->silent_bar))), l, TRUE, TRUE, 0);
+	b->silent_bar = bar_below(b, with ? with : "This page isn’t answering.");
 	gtk_widget_set_tooltip_text(gtk_info_bar_add_button(GTK_INFO_BAR(b->silent_bar), "Wait", GTK_RESPONSE_OK), "It may only be slow: this goes away when it answers");
 	gtk_widget_set_tooltip_text(gtk_info_bar_add_button(GTK_INFO_BAR(b->silent_bar), "Stop It", GTK_RESPONSE_CLOSE), "What’s been typed into the page is lost");
 	g_signal_connect(b->silent_bar, "response", G_CALLBACK(on_silent), b);
-	GtkWidget *all = gtk_bin_get_child(GTK_BIN(b->window));
-	int at = 0;
-	gtk_container_child_get(GTK_CONTAINER(all), GTK_WIDGET(b->findbar), "position", &at, NULL);
-	gtk_box_pack_start(GTK_BOX(all), b->silent_bar, FALSE, FALSE, 0);
-	gtk_box_reorder_child(GTK_BOX(all), b->silent_bar, at);        /* (below the toolbar and the bookmarks) */
 	gtk_widget_show_all(b->silent_bar);
 	return G_SOURCE_REMOVE;
 }

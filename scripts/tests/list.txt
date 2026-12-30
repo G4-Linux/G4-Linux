@@ -517,6 +517,8 @@ browser-give-way.py            test   300  browser
 browser-import.sh              quick  60   browser
 browser-keyboard.py            test   600  browser
 browser-lib.sh                 part   -    browser-sites.sh,browser_test.py
+browser-light-sites.py         quick  60   browser                    # --online: whether the light editions are still there
+browser-light-way.py           test   900  browser
 browser-links-ahead.py         quick  60   browser
 browser-no-answer.py           test   900  browser
 browser-pages-first.sh         test   300  browser

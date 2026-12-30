@@ -23,5 +23,7 @@ ReaderArticle *reader_extract(const char *html, gsize len, const char *uri);
 void reader_article_free(ReaderArticle *a);
 
 /* A whole page to show: G4 Linux's type and colours (DARK: the dark ones), a readable
- * measure, pictures fitted, and a Content-Security-Policy that allows no scripts. */
-char *reader_page(const ReaderArticle *a, const char *uri, gboolean dark);
+ * measure, pictures fitted, and a Content-Security-Policy that allows no scripts.
+ * ALWAYS: the site, if all its articles open in Reader: a line at the top says so, with the way to
+ * the page itself, for this once and (NEVER_AGAIN, an address) from now on. Or NULL. */
+char *reader_page(const ReaderArticle *a, const char *uri, gboolean dark, const char *always, const char *never_again);

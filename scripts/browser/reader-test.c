@@ -77,7 +77,7 @@ int main(int argc, char **argv)
 	js("site", a->site, FALSE);
 	js("date", a->date, TRUE);
 	if (page) {
-		g_autofree char *p = reader_page(a, uri, dark);
+		g_autofree char *p = reader_page(a, uri, dark, NULL, NULL);
 		g_file_set_contents(page, p, -1, NULL);
 	}
 	reader_article_free(a);
