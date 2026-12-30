@@ -199,7 +199,8 @@ static void page_ended(gpointer v, Rest *r, gboolean gone)
 	if (r) {
 		if (r->pid && atomic_load(&standstill.written) == r->pid)
 			standstill_written(0);
-		r->started = r->written = FALSE;
+		r->started = r->written = r->going = r->restless = FALSE;
+		r->away = 0;
 		r->pid = r->number = 0;
 	}
 }

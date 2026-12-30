@@ -5,7 +5,10 @@ A Browser that takes the memory from a file of this test's, on a virtual screen,
 tell this program every half second that they're alive, and where they're scrolled to. Run in the build VM:
 
   browser-tabs-sleep.py [PART...]        PART: order stuck busy link wait sleep talk form leave words together sound
-                                         video camera download close off; none: all of them (8 minutes)
+                                         video camera download close off away full disk restless; none: all of them (10 minutes)
+away, full, disk and restless are about tabs that are put away instead (browser/putaway.h). This machine's swap stays out of it:
+what the kernel would say is in files of this test's, and the pages' processes write there how much they'd have moved. That it
+really goes out, and comes back unchanged, is browser-putaway.sh's business.
 Needs xvfb-run, xdotool, a compiler, WebKitGTK's files, and gst-launch-1.0 for the video.
 """
 import base64, http.server, os, shutil, subprocess, sys, tempfile, threading, time, urllib.parse
@@ -19,7 +22,7 @@ seen, place, loads, asked, sent, said, posts = {}, {}, {}, {}, {}, {}, []
 go_on = threading.Event()
 WAV = b"RIFF\x24\x77\x01\0WAVEfmt \x10\0\0\0\1\0\1\0\x40\x1f\0\0\x40\x1f\0\0\1\0\x08\0data\0\x77\x01\0" + bytes(128 + (i // 20 % 2) * 60 for i in range(96000))
 # what's in a page besides its name, and what a click on it does
-INSIDE = {"link": "<a href=/behind style='position:fixed;inset:0'>behind</a>", "form": "<input value='as it was'>", "clean-form": "<input value='as it was'>",
+INSIDE = {"link": "<a href=/behind style='position:fixed;inset:0'>behind</a>", "form": "<input value='as it was' oninput='tell(value)'>", "clean-form": "<input value='as it was'>",
           "sound": "<audio id=m src=/sound.wav loop></audio>", "video": "<video id=m src=/film.webm loop muted width=64></video>",
           "send": "<form id=f method=post action=/sent><input name=a value=b></form>",
           "send-on": "<form id=f method=post action=/sent-on><input name=a value=b></form>"}
@@ -249,15 +252,80 @@ def close():     # with the button on the tab, while it sleeps: the window has t
 def off(): memory(60); start("one", "last", sleep=False, wait=["one"]); on(); until(lambda: alive("last"), 20); time.sleep(28); ok(alive("one") and alive("last"), "turned off in the menu: nobody sleeps")
 
 
+def swaps(free=None, used=0, disk=None, packed=.4):     # KB in the compressed memory; and a swap file: (its name, KB, KB used)
+    lines = ["Filename Type Size Used Priority"]
+    if free is not None: lines.append("/dev/zram0 partition %d %d 100" % (free + used, used)); open(T + "/mm_stat", "w").write("%d %d %d 0 0 0 0\n" % (used * 1024, used * 1024 * packed, used * 1024 * packed))
+    if disk: lines.append("%s file %d %d 10" % disk)
+    with open(T + "/new", "w") as f: f.write("\n".join(lines) + "\n")
+    os.rename(T + "/new", T + "/swaps")
+
+
+def log(since=0): return open(T + "/log", errors="replace").read()[since:] if os.path.exists(T + "/log") else ""
+
+
+def happened(what, page, since): return "%s: %s/%s\n" % (what, site, page) in log(since)
+
+
+def three(first="one"):     # three tabs, the last in front, the first left for longest
+    global mark
+    mark = len(log()); memory(300); start(first, "two", "last"); on(); on(); time.sleep(6); ok(title() == "page last", "the last is in front: " + title())
+
+
+def away():
+    swaps(free=250000); three("form"); time.sleep(1); memory(60)
+    ok(until(lambda: happened("is away", "form", mark), 25), "short of memory: the page left for longest is put away"); ok(alive("form") and processes() == 3, "and lives on"); memory(300); time.sleep(6)
+    ok(not happened("is put away", "two", mark), "with memory again, no other is"); n = dict(loads); on(); time.sleep(1); ok(title() == "page form" and alive("form") and loads == n, "clicked, it's there, and nothing was loaded again")
+    for _ in range(4):     # (a busy machine may miss the click or a key)
+        click(); key("Tab"); x("type", "--delay", "60", "typed")
+        if until(lambda: said.get("form", "").endswith("typed"), 6): break
+    ok(said.get("form", "").endswith("typed"), "typed into it: " + said.get("form", "nothing")); on(); on(); time.sleep(6); m = len(log()); memory(60)
+    ok(until(lambda: happened("is away", "two", m), 30), "page two is put away"); ok(until(lambda: not alive("two"), 40), "it wasn't enough: page two sleeps"); time.sleep(12)
+    ok(until(lambda: alive("form"), 5), "the form with something typed into it lives on"); ok(not happened("is put away", "form", m), "and isn't put away"); memory(300)
+
+
+def full():
+    swaps(free=20000, used=200000); three(); memory(60); ok(until(lambda: not alive("one"), 25) and not happened("is put away", "one", mark), "no room in the compressed memory: page one sleeps, as before"); end()
+    swaps(free=250000, used=100000, packed=.8); three(); memory(60); ok(until(lambda: not alive("one"), 25) and not happened("is put away", "one", mark), "it hardly gets smaller there: it sleeps too"); end()
+    swaps(); three(); memory(60); ok(until(lambda: not alive("one"), 25) and not happened("is put away", "one", mark), "no swap at all: it sleeps too")
+
+
+def disk():     # (TABS_LONG_AGO is 20 seconds here)
+    for turns, used, away in ((0, 0, True), (1, 0, False), (0, 1200000, False)):
+        open(T + "/rotational", "w").write("%d\n" % turns); swaps(free=1000, used=200000, disk=(T + "/swaps", 2000000, used)); three(); time.sleep(20); memory(60)
+        until(lambda: happened("is away", "one", mark) or not alive("one"), 25); is_away = happened("is away", "one", mark); ok(is_away == away, "left for long, a disk that %s and is %s: %s" % ("turns" if turns else "doesn't turn", "more than half full" if used else "empty", "put away" if is_away else "asleep")); end()
+    open(T + "/rotational", "w").write("0\n"); swaps(free=1000, used=200000, disk=(T + "/swaps", 2000000, 0)); three(); memory(60); ok(until(lambda: not alive("one"), 12) and not happened("is put away", "one", mark), "left a moment ago: not on the disk, it sleeps")
+
+
+def restless():
+    swaps(free=250000); three(); memory(60); ok(until(lambda: happened("is away", "one", mark), 25), "page one is put away"); memory(300)
+    for f in os.listdir(T + "/status"): open(T + "/status/" + f, "w").write("RssAnon: 60000 kB\nVmSwap: 0 kB\n")
+    time.sleep(2); m = len(log()); memory(60); ok(until(lambda: happened("is away", "two", m), 30), "it took its memory back: the next time it's page two"); ok(until(lambda: not alive("one"), 20) and not happened("is put away", "one", m), "and page one sleeps")
+
+
 idle_share = .95
-parts = [order, stuck, busy, link, wait, sleep, talk, form, leave, words, together, sound, video, camera, download, close, off]
+parts = [order, stuck, busy, link, wait, sleep, talk, form, leave, words, together, sound, video, camera, download, close, off, away, full, disk, restless]
 try:
     flags = subprocess.run("pkg-config --cflags --libs webkit2gtk-4.1 libxml-2.0 gtk+-3.0", shell=True, capture_output=True, text=True).stdout.split()
     with open(T + "/test.c", "w") as f:     # the Browser, with the engine's pretended camera and microphone
         f.write("#define _GNU_SOURCE\n#include <webkit2/webkit2.h>\n#define webkit_settings_set_media_playback_requires_user_gesture(s, on) \\\n"
                 "  (webkit_settings_set_enable_mock_capture_devices(s, TRUE), (webkit_settings_set_media_playback_requires_user_gesture)(s, on))\n#include \"%s/g4-browser.c\"\n"
                 % src)
-    subprocess.run(["cc", "-O1", "-g", "-std=gnu11", "-Wall", "-Wextra", "-Wno-unused-parameter", '-DTABS_MEMINFO="%s/meminfo"' % T, "-DTABS_LEFT_AGO=4", '-DTABS_STAT="%s/stat"' % T, "-o", T + "/g4-browser",
+    os.mkdir(T + "/part"); os.mkdir(T + "/status"); part = subprocess.run("pkg-config --cflags --libs webkit2gtk-web-extension-4.1", shell=True, capture_output=True, text=True).stdout.split()
+    with open(T + "/part.c", "w") as f:     # the page's part, that says to have 60 MB, and to have moved them when it has asked for it
+        f.write("""#include "%s/page-part.c"
+#include <unistd.h>
+#include <sys/syscall.h>
+static void has(int there, int out)
+{
+	g_autofree char *name = g_strdup_printf("%s/status/%%d", getpid()), *s = g_strdup_printf("RssAnon: %%d kB\\nVmSwap: %%d kB\\n", there, out);
+	g_file_set_contents(name, s, -1, NULL);
+}
+__attribute__((constructor)) static void begins(void) { has(60000, 0); }
+int test_madvise(void *p, size_t n, int what) { static int told; if (!told++) has(5000, 55000); return syscall(SYS_madvise, p, n, what); }
+""" % (src, T))
+    subprocess.run(["cc", "-O1", "-w", "-shared", "-fPIC", "-Dmadvise=test_madvise", "-o", T + "/part/g4-page.so", T + "/part.c", *part], check=True)
+    subprocess.run(["cc", "-O1", "-g", "-std=gnu11", "-Wall", "-Wextra", "-Wno-unused-parameter", '-DTABS_MEMINFO="%s/meminfo"' % T, "-DTABS_LEFT_AGO=4", "-DTABS_LONG_AGO=20", '-DPAGE_PART="%s/part"' % T, '-DTABS_SWAPS="%s/swaps"' % T, '-DTABS_ZRAM="%s/mm_stat%%.0s"' % T, '-DTABS_STATUS="%s/status/%%d"' % T, '-DTABS_TURNS="%s/rotational%%.0s"' % T,
+                    '-DTABS_STAT="%s/stat"' % T, "-o", T + "/g4-browser",
                     T + "/test.c", src + "/reader.c", "-I" + src, *flags, "-lm"], check=True)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); server.daemon_threads = True; threading.Thread(target=server.serve_forever, daemon=True).start(); threading.Thread(target=stat, daemon=True).start(); site = "http://127.0.0.1:%d" % server.server_port
     for part in [p for p in parts if not sys.argv[1:] or p.__name__ in sys.argv[1:]]:

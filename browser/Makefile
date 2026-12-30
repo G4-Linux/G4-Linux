@@ -26,7 +26,7 @@ g4-browser: g4-browser.c reader.c reader.h g4pages.h standstill.h tabsleep.h com
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(FIRST) g4-browser.c reader.c $(LDLIBS)
 
 # (goes into the pages' processes, which have these libraries already)
-g4-page.so: page-part.c
+g4-page.so: page-part.c putaway.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -shared -fPIC -o $@ $< -Wl,--as-needed $(LDLIBS)
 
 compile-blocklists: compile-blocklists.c

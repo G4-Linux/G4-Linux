@@ -109,6 +109,10 @@ static gboolean on_page_says(WebKitWebView *v, WebKitUserMessage *m, gpointer un
 		silent_over(v);
 		return TRUE;
 	}
+	if (!strcmp(webkit_user_message_get_name(m), "g4-away")) {
+		tab_is_away(v);
+		return TRUE;
+	}
 	GVariant *n = webkit_user_message_get_parameters(m);
 	if (strcmp(webkit_user_message_get_name(m), "g4-process") || !n || !g_variant_is_of_type(n, G_VARIANT_TYPE_INT32))
 		return FALSE;
