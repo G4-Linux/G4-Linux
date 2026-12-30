@@ -100,10 +100,11 @@ check "mdd-9000pro (RV250), no line in the log: Amber, DRI2" "$(gl mdd-9000pro '
 check "pm-9800pro (R350), no line in the log: today's Mesa, DRI3" "$(gl pm-9800pro '')" "DRI3 "
 check "cube-rage128pro: fbdev, no DRI" "$(gl cube-rage128pro '')" ""
 # Page flips off where the compositor draws over DRI3; the Radeons on Amber as they were.
-flips() { grep -c '"PageFlip" "off"' "$T/$1/xorg/10-g4-graphics.conf"; }
-check "pb15-9700: no page flips" "$(flips pb15-9700)" 1
-check "pb12-fx5200: no page flips" "$(flips pb12-fx5200)" 1
-check "ibook-9200 (Amber): left as it was" "$(flips ibook-9200)" 0
+# Each driver by its own name for it (nouveau's and ati's option tables): an option it doesn't know is only a warning in its log.
+flips() { sed -n 's/^\tOption "\([A-Za-z]*PageFlip\)" "off"$/\1/p' "$T/$1/xorg/10-g4-graphics.conf" | tr '\n' ' '; }
+check "pb15-9700: no page flips" "$(flips pb15-9700)" "EnablePageFlip "
+check "pb12-fx5200: no page flips" "$(flips pb12-fx5200)" "PageFlip "
+check "ibook-9200 (Amber): left as it was" "$(flips ibook-9200)" ""
 # The Rage 128's screen in its monitor's size (g4-fb-size; which size: scripts/tests/fb-size.py).
 printf '#!/bin/sh\nprintf "Section \\"Screen\\"\\n\\tIdentifier \\"G4 screen\\"\\nEndSection\\n"\n' > "$T/fb-size"; printf '#!/bin/sh\nexit 0\n' > "$T/fb-none"; chmod 755 "$T/fb-size" "$T/fb-none"
 screens() { G4_FB_SIZE="$T/$2" G4_SYSFS="$T/$1/sys" G4_XORG_DIR="$T/$1/xorg" branding/system/g4-graphics; echo "$(grep -c '^Section "Device"' "$T/$1/xorg/10-g4-graphics.conf") $(grep -c '^Section "Screen"' "$T/$1/xorg/10-g4-graphics.conf")"; }
