@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """What the Browser opens with (browser/startpage.h): its start page or a page of the person's own, chosen in the settings window or written into settings.ini, good addresses and broken ones.
+The bookmarks on the start page: which, how they're written, and that no website gets at them, whatever way it tries; how long a new tab takes with them; tabs that are blank.
 The real Browser with our window manager and theme on a virtual screen; a few lines around it say what its windows and tabs show.
 
   browser-start-page.py                     the checks, some two minutes; on Linux with WebKitGTK, Xvfb, xdotool, a compiler, and the build root's fonts and icons if it's there
+  browser-start-page.py PART                one part of them: opens_with, bookmarks
   browser-start-page.py --pictures FOLDER   pictures of what it's about, light and dark
 """
 import http.server, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, threading, time
@@ -14,9 +16,18 @@ if "START_TEST" not in os.environ:
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")); T = tempfile.mkdtemp(prefix="start-page-", dir=os.environ.get("TMPDIR", "/var/tmp")); bad = looked = 0; browser = wm = None
 H = T + "/home"; CONF = H + "/.config/g4-browser"; INI = CONF + "/settings.ini"; DATA = H + "/.local/share/g4-browser"; ANSWER = T + "/answer"; SHARE = os.path.expanduser("~/work/buildroot-ppc/usr/share")
 
-SPY = r"""#define main browser_main
+SPY = r"""#define _GNU_SOURCE
+#define main browser_main
+#include <webkit2/webkit2.h>
+static int served;     /* so often one of the Browser's own pages was asked for */
+#define webkit_uri_scheme_request_get_uri(r) (served++, webkit_uri_scheme_request_get_uri(r))
+#ifdef NOT_ISOLATED    /* (what's left when WebKit doesn't keep the scheme apart) */
+#define webkit_security_manager_register_uri_scheme_as_display_isolated(m, s) (void)(m)
+#endif
 #include "g4-browser.c"
 #undef main
+static void has(GObject *v, GAsyncResult *r, gpointer u) { g_autoptr(JSCValue) j = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(v), r, NULL); g_autofree char *s = j ? jsc_value_to_string(j) : g_strdup("?"); g_file_set_contents(ANSWER, s, -1, NULL); }
+static gboolean page(gpointer u) { for (GList *l = views; l; l = l->next) if (in_front(l->data)) { g_autofree char *q = NULL; g_file_get_contents(ANSWER ".js", &q, NULL, NULL); webkit_web_view_evaluate_javascript(l->data, q, -1, NULL, NULL, NULL, (GAsyncReadyCallback)has, NULL); break; } return TRUE; }
 static const char *said(const char *s) { static char *q[4]; static int n; n = (n + 1) % 4; g_free(q[n]); g_autofree char *v = g_utf8_make_valid(s ? s : "", -1); GString *o = g_string_new(NULL);
 	for (char *c = v; *c; c++) { if (*c == '"' || *c == '\\') g_string_append_c(o, '\\'); if ((guchar)*c < 32) g_string_append_printf(o, "\\u%04x", *c); else g_string_append_c(o, *c); } return q[n] = g_string_free(o, FALSE); }
 static void tell(GtkWidget *w, gpointer f)
@@ -31,14 +42,14 @@ static void tell(GtkWidget *w, gpointer f)
 }
 static gboolean asked(gpointer u)
 {
-	FILE *f = fopen(ANSWER ".new", "w"); fprintf(f, "{\"tabs\": [");
+	FILE *f = fopen(ANSWER ".new", "w"); fprintf(f, "{\"served\": %d, \"tabs\": [", served);
 	for (GList *l = g_list_last(views); l; l = l->prev) fprintf(f, "%s{\"uri\": \"%s\", \"title\": \"%s\", \"tab\": \"%s\", \"front\": %d}", l->next ? ", " : "", said(webkit_web_view_get_uri(l->data)), said(webkit_web_view_get_title(l->data)),
 		said(gtk_label_get_text(g_object_get_data(l->data, "label"))), in_front(l->data));
 	fprintf(f, "], \"widgets\": [{\"kind\": \"\", \"text\": \"\"}");
 	for (GList *l = gtk_window_list_toplevels(); l; l = l->next) if (GTK_IS_BIN(l->data) && gtk_widget_get_mapped(l->data) && gtk_bin_get_child(l->data)) tell(gtk_bin_get_child(l->data), f);
 	fprintf(f, "]}\n"); fclose(f); g_rename(ANSWER ".new", ANSWER); return TRUE;
 }
-int main(int argc, char **argv) { g_unix_signal_add(SIGUSR2, asked, NULL); return browser_main(argc, argv); }
+int main(int argc, char **argv) { g_unix_signal_add(SIGUSR2, asked, NULL); g_unix_signal_add(SIGHUP, page, NULL); return browser_main(argc, argv); }
 """
 
 
@@ -56,7 +67,9 @@ def until(what, seconds=20):
 
 
 class Site(http.server.BaseHTTPRequestHandler):
-    asked = []; pages = {}
+    asked = []; pages = {}; told = []
+
+    def do_POST(s): Site.told.append(s.rfile.read(int(s.headers["Content-Length"])).decode(errors="replace")); s.send_response(204); s.end_headers()
 
     def do_GET(s):
         Site.asked.append(s.path); name = s.path.strip("/").split("?")[0]; body = Site.pages.get(name, f"<!DOCTYPE html><title>{name or 'home'}</title><p>{name}").encode()
@@ -74,6 +87,12 @@ def now():
     os.kill(browser.pid, signal.SIGUSR2); until(lambda: os.path.exists(ANSWER)); return json.load(open(ANSWER))
 
 
+def page(ask="document.documentElement.outerHTML"):     # the page in front, as it is now
+    open(ANSWER + ".js", "w").write(ask)
+    if os.path.exists(ANSWER): os.unlink(ANSWER)
+    os.kill(browser.pid, signal.SIGHUP); until(lambda: os.path.exists(ANSWER)); time.sleep(.1); return open(ANSWER).read()
+
+
 def tabs(): return now()["tabs"]
 def widgets(kind=None, text=None): return [w for w in now()["widgets"] if kind in (None, w["kind"]) and text in (None, w["text"])]
 def click(w, button=1, dx=None): x("mousemove", w["x"] + (w["w"] // 2 if dx is None else dx), w["y"] + w["h"] // 2); time.sleep(.2); x("click", button); time.sleep(.5)
@@ -83,13 +102,13 @@ def setting(k): m = re.search(rf"^{k}=(.*)$", open(INI).read() if os.path.exists
 def main_menu(): click(max(widgets("GtkMenuButton"), key=lambda w: w["x"])); time.sleep(.4)
 
 
-def start(*args, ini=None, marks=None, keep=False):
+def start(*args, ini=None, marks=None, keep=False, program="g4-browser", **more):
     global browser
     if not keep:
         for d in (CONF, DATA): shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
         if ini: open(INI, "w").write(ini)
-        if marks: open(DATA + "/bookmarks.tsv", "w").write("".join(f"{u}\t{t}\n" for u, t in marks))
-    browser = subprocess.Popen([T + "/g4-browser", *args], env=env, stdout=open(T + "/log", "a"), stderr=subprocess.STDOUT)
+        if marks: open(DATA + "/bookmarks.tsv", "wb").write(b"".join(u.encode() + b"\t" + (t if isinstance(t, bytes) else t.encode()) + b"\n" for u, t in marks))
+    browser = subprocess.Popen([T + "/" + program, *args], env=dict(env, **more), stdout=open(T + "/log", "a"), stderr=subprocess.STDOUT)
     until(lambda: x("search", "--onlyvisible", "--class", "g4-browser"), 60); time.sleep(.5); settled()
 
 
@@ -130,27 +149,89 @@ def opens_with():
     start(keep=True); ok(tabs()[0]["title"] == "front", "the next start opens it"); end()
 
 
-PARTS = [opens_with]
+SECRET = "https://kauri.example/secret"
+HOSTILE = """<!DOCTYPE html><title>hostile</title><body style="margin: 0"><a href="g4-start:page" style="display: block; height: 40px">a link</a><a href="g4-start:page" target="_blank" style="display: block; height: 40px">a link to a new tab</a>
+<div style="height: 40px" onclick="w = open('g4-start:page'); setTimeout(() => { let s = 'nothing'; try { s = w.document.documentElement.outerHTML } catch (e) {} say('window: ' + s) }, 1500)">a window</div><div style="height: 40px" onclick="location = 'g4-start:page'">itself</div>
+<script>
+const say = t => navigator.sendBeacon ? fetch("/told", {method: "POST", body: t}) : 0, at = "g4-start:page";
+const add = (n, set) => { const e = document.createElement(n); Object.assign(e, set); e.onload = () => { let s = "loaded"; try { s = e.contentDocument.documentElement.outerHTML } catch (x) {} say(n + ": " + s) }; e.onerror = () => say(n + ": refused"); document.body.append(e) };
+add("iframe", {src: at}); add("img", {src: at}); add("script", {src: at}); add("object", {data: at}); add("embed", {src: at}); add("link", {rel: "stylesheet", href: at}); add("video", {src: at});
+fetch(at).then(r => r.text()).then(t => say("fetch: " + t), e => say("fetch: refused")); fetch(at, {mode: "no-cors"}).then(r => r.text()).then(t => say("no-cors: " + (t || "empty")), e => say("no-cors: refused"));
+try { const q = new XMLHttpRequest; q.onload = () => say("xhr: " + q.responseText); q.onerror = () => say("xhr: refused"); q.open("GET", at); q.send() } catch (e) { say("xhr: refused") }
+import(at).then(() => say("import: loaded"), e => say("import: refused")); setTimeout(() => say("done"), 2500)</script>"""
+
+
+def bookmarks():
+    print("-- the bookmarks on the start page", flush=True); names = [f"Place {i}" for i in range(1, 15)]
+    start(); p = page(); ok("Hacker News" in p and "class=\"marks\"" not in p and "All bookmarks" not in p, "no bookmarks: the page as it is"); end()
+    odd = [("https://a.example/?a=1&b=2", '<script>document.title = "ran"</script>'), ("https://b.example/\"onmouseover=\"document.title='ran'", '" onmouseover="document.title=1'), ("https://c.example/", "Tom &amp; <b>Jerry</b>"), ("javascript:alert(1)", "bad one"), ("file:///etc/passwd", "a file"), ("https://d.example/", b"caf\xe9 \x01"), ("http://e.example/", ""), ("https://f.example/", "Māori 日本語")]
+    start(marks=odd); p = page(); m = re.search(r'<ul class="marks">.*?</ul>', p, re.S)[0]; ok(m.count("<a ") == 6 and "bad one" not in m and "etc/passwd" not in m, "only http and https addresses, six of eight"); ok("<script>" not in p and "<b>" not in p and " onmouseover" not in re.sub(r'"[^"]*"', '""', m) and tabs()[0]["title"] == "Start Page", "titles and addresses with HTML in them are words"); print("      " + " | ".join(re.findall(r'<a [^>]*>(.*?)</a>', m)))
+    ok("Māori 日本語" in m and "&lt;b&gt;Jerry" in m and ">http://e.example/<" in m and "All bookmarks" not in p, "other alphabets, a title that's missing"); end()
+    start(marks=[(f"https://place.example/{i}", n) for i, n in enumerate(names)]); p = page(); ok([n for n in names if f">{n}<" in p] == names[:12] and "All bookmarks are in the menu." in p, "fourteen: the first twelve, and where the others are"); end()
+    start(SITE + "/one", marks=[(SITE + "/two", "Two")]); key("ctrl+d"); key("ctrl+t"); time.sleep(1); settled(); p = page(); ok(re.findall(r'<a [^>]*title="(\w+)"', p[p.index("marks"):])[:2] == ["Two", "one"], "bookmarked a moment ago: it's on the next new tab")
+    end()
+    start(marks=[(SITE + "/two", "Two")]); v = widgets("WebKitWebView")[0]; a = re.search(r"g4-start:page", tabs()[0]["uri"]); ok(bool(a), "its address: " + tabs()[0]["uri"]); at = lambda: [float(n) for n in page("var r = document.querySelector('.marks a').getBoundingClientRect(); (r.x + r.width / 2) + ' ' + (r.y + r.height / 2)").split()]
+    px, py = at(); x("mousemove", int(v["x"] + px), int(v["y"] + py)); time.sleep(.3); x("click", 2); time.sleep(1.2); settled(); ok([t["title"] for t in tabs()] == ["Start Page", "two"] and tabs()[0]["front"], "a middle click on its link: a new tab"); v = widgets("WebKitWebView")[0]
+    x("mousemove", int(v["x"] + px), int(v["y"] + py)); time.sleep(.3); x("click", 1); time.sleep(1.2); settled(); ok(tabs()[0]["title"] == "two", "its link opens the page"); key("alt+Left"); ok(until(lambda: tabs()[0]["title"] == "Start Page", 8) and "marks" in page() and address()["text"] == "", "Back: the start page, with the bookmarks"); key("ctrl+r"); time.sleep(1); settled(); ok("marks" in page(), "loaded again: the same"); end()
+    os.makedirs(CONF, exist_ok=True); start(marks=[(SECRET, "Secret")]); end(); open(CONF + "/start.html", "w").write("<!DOCTYPE html><title>My own</title><!-- bookmarks -->"); start(keep=True); ok(tabs()[0]["title"] == "My own" and tabs()[0]["uri"].startswith("file://") and "Secret" not in page() and address()["text"] == "", "somebody's own start.html: left as it is"); end(); os.unlink(CONF + "/start.html")
+
+    for program, what in (("g4-browser", "a website that wants to see it"), ("not-isolated", "the same if WebKit didn't keep the scheme apart")):
+        print("-- " + what, flush=True); Site.pages["hostile"] = HOSTILE; Site.told.clear(); start(SITE + "/hostile", marks=[(SECRET, "Secret")], program=program); until(lambda: "done" in Site.told, 20); before = now()["served"]
+        v = widgets("WebKitWebView")[0]
+        for row in range(4):
+            x("mousemove", v["x"] + 40, v["y"] + 40 * row + 20); time.sleep(.2); x("click", 1); time.sleep(2.2)
+            for t in tabs()[1:]: key("ctrl+w") if t["front"] and t["title"] != "hostile" else None
+        told = [t for t in Site.told if t != "done"]; print("      " + ", ".join(sorted(t[:40] for t in told)), flush=True)
+        ok(len(told) >= 6 and not any("Secret" in t or "secret" in t for t in told), f"{len(told)} ways: it never had the list")
+        if program == "g4-browser": ok(now()["served"] == 0, "and the Browser wasn't even asked for the page"); t = tabs(); ok(not any("g4-start" in i["uri"] for i in t), f"nor did its links and windows lead there: {[(i['uri'], i['title']) for i in t]}")
+        end()
+
+    print("-- how long a new tab takes, from asking for the page until it's there", flush=True); took = {}
+    for what in ("the file, as before", "no bookmarks", "twelve bookmarks") * 3:
+        open(T + "/log", "w").close(); start(SITE + "/first", ini="", marks=[(f"https://place.example/{i}", n) for i, n in enumerate(names)] if what.startswith("tw") else None, G_MESSAGES_DEBUG="all")
+        if what.startswith("the file"): end(); shutil.copy(ROOT + "/browser/start.html", CONF + "/start.html"); open(T + "/log", "w").close(); start(SITE + "/first", keep=True, G_MESSAGES_DEBUG="all")
+        for _ in range(6): key("ctrl+t"); time.sleep(1.2)
+        end(); t = {}
+        for l in open(T + "/log", errors="replace"):
+            m = re.search(r"(\d+):(\d+):([\d.]+): (begins to load|has loaded): (\S+start\S*)", l)
+            if m: t.setdefault(m[4], []).append(int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]))
+        took.setdefault(what, []).extend(round((b - a) * 1000) for a, b in zip(t.get("begins to load", []), t.get("has loaded", [])))
+    mid = {w: sorted(v)[len(v) // 2] if v else 9999 for w, v in took.items()}
+    for w, v in took.items(): print(f"      {w}: {mid[w]} ms in the middle of {len(v)}, {min(v)} to {max(v)}")
+    ok(mid["twelve bookmarks"] <= mid["the file, as before"] * 1.1 + 10, "with the bookmarks it's there as soon as the file was")
+
+    print("-- blank tabs", flush=True); start(marks=[(SECRET, "Secret")]); key("ctrl+comma"); until(lambda: widgets("GtkCheckButton", "New tabs are blank")); time.sleep(.6); click(widgets("GtkCheckButton", "New tabs are blank")[0], dx=20); ok(setting("new-tabs") == "blank", "chosen in the settings"); key("Escape"); time.sleep(.4)
+    key("ctrl+t"); time.sleep(1.2); t = tabs()[-1]; ok(t["uri"] == "g4-start:blank" and t["tab"] == "New tab" and address()["text"] == "" and address()["focus"] and "Secret" not in page(), f"a new tab: {t}"); end()
+    start(keep=True); ok(tabs()[0]["title"] == "Start Page", "the next start opens the start page all the same"); key("ctrl+t"); time.sleep(1); ok(tabs()[-1]["uri"] == "g4-start:blank", "and a new tab is blank"); end()
+
+
+PARTS = [opens_with, bookmarks]
+
+
+NAMES = ["Stuff", "MetService: Wellington weather", "Trade Me", "The Guardian", "Low End Mac", "A forum for PowerPC Macs", "Gentoo Wiki", "National Library of New Zealand", "Radio New Zealand", "Papers Past", "Te Papa", "Macintosh Garden", "Kernel.org", "Thingiverse"]
 
 
 def pictures():
     for dark in (False, True):
         look(dark); d = "dark" if dark else "light"
         start(SITE + "/front", ini=f"[start]\nopens-with=home\nhome={SITE.replace('127.0.0.1', 'localhost')}/\n"); key("ctrl+comma"); time.sleep(2); picture(f"settings-{d}"); end()
+        for n in (0, 5, 14): start(marks=[(f"https://place.example/{i}", t) for i, t in enumerate(NAMES[:n])]); picture(f"start-page-{n}-{d}"); end()
+        start(ini="[start]\nnew-tabs=blank\n"); key("ctrl+t"); time.sleep(1); picture(f"blank-tab-{d}"); end()
 
 
 try:
     for d in (H + "/.cache", CONF, DATA, T + "/share/themes"): os.makedirs(d)
     shutil.copytree(ROOT + "/branding/desktop/theme", T + "/share/themes/G4"); open(T + "/spy.c", "w").write(SPY); shutil.copy(ROOT + "/browser/start.html", T + "/start.html")
     flags = shlex.split(subprocess.run("pkg-config --cflags --libs webkit2gtk-4.1 libxml-2.0", shell=True, capture_output=True, text=True).stdout)
-    subprocess.run(["cc", "-O1", "-std=gnu11", "-w", f'-DANSWER="{ANSWER}"', f'-DFILTERS="{T}/none"', f'-DDEFAULT_START="file://{T}/start.html"', "-I", ROOT + "/browser", "-o", T + "/g4-browser", T + "/spy.c", ROOT + "/browser/reader.c", *flags, "-lm"], check=True)
+    for name, more in (("g4-browser", []),) if PICTURES else (("g4-browser", []), ("not-isolated", ["-DNOT_ISOLATED"])): subprocess.run(["cc", "-O1", "-std=gnu11", "-w", f'-DANSWER="{ANSWER}"', f'-DFILTERS="{T}/none"', f'-DSTART_FILE="{T}/start.html"', *more, "-I", ROOT + "/browser", "-o", f"{T}/{name}", T + "/spy.c", ROOT + "/browser/reader.c", *flags, "-lm"], check=True)
     shutil.copytree(ROOT + "/apps/wm", T + "/wm"); subprocess.run("make -s clean; make -s -j2 CFLAGS=-O1", shell=True, cwd=T + "/wm", check=True, capture_output=True)
     open(T + "/fonts.conf", "w").write(f'<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>{SHARE}/fonts/inter</dir><cachedir>{T}/fccache</cachedir></fontconfig>')
     env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}; env.update(HOME=H, XDG_DATA_DIRS=f"{T}/share:{SHARE}:/usr/local/share:/usr/share", FONTCONFIG_FILE=T + "/fonts.conf", WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS="1", NO_AT_BRIDGE="1", GSETTINGS_BACKEND="memory", LC_ALL="C.UTF-8")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site); server.daemon_threads = True; threading.Thread(target=server.serve_forever, daemon=True).start(); SITE = f"http://127.0.0.1:{server.server_port}"
     look(False); wm = subprocess.Popen([T + "/wm/g4-wm"], env=env, stdout=open(T + "/wm.log", "w"), stderr=subprocess.STDOUT); time.sleep(2)
     if PICTURES: os.makedirs(PICTURES, exist_ok=True); pictures(); raise SystemExit
-    for part in PARTS: part()
+    for part in PARTS:
+        if not sys.argv[1:] or part.__name__ in sys.argv[1:]: part()
 finally:
     for p in (browser, wm):
         if p and p.poll() is None: p.kill()

@@ -184,7 +184,7 @@ static void tab_waits(WebKitWebView *v)
 	const char *uri = g_object_get_data(G_OBJECT(v), "first-page"), *host = uri ? strstr(uri, "://") : NULL;
 	rest_of(v)->waiting = TRUE;
 	if (label && uri)
-		gtk_label_set_text(GTK_LABEL(label), !strcmp(uri, START_PAGE) ? "New tab" : host && host[3] != '/' ? host + 3 : uri);
+		gtk_label_set_text(GTK_LABEL(label), own_page(uri) ? "New tab" : host && host[3] != '/' ? host + 3 : uri);
 	tab_dim(v, TRUE);
 	if (!tabs_next_soon)
 		tabs_next_soon = g_timeout_add(500, tabs_next, NULL);

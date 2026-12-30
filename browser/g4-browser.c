@@ -32,9 +32,11 @@ static void page_found(int pid);
 #include <unistd.h>
 
 #define APP_ID "org.g4linux.Browser"
-#ifndef DEFAULT_START
-#define DEFAULT_START "file:///usr/share/g4-browser/start.html"
+#ifndef START_FILE
+#define START_FILE "/usr/share/g4-browser/start.html"
 #endif
+#define DEFAULT_START "g4-start:page"    /* START_FILE, with the bookmarks in it: startpage.h */
+#define BLANK_PAGE "g4-start:blank"
 #define SEARCH "https://html.duckduckgo.com/html/?q="
 #ifndef FILTERS
 #define FILTERS "/usr/share/g4-browser/filters"   /* the blocker's lists, compiled */
@@ -69,6 +71,14 @@ static WebKitCookieManager *cookie_manager;
 static gboolean javascript = TRUE;
 static gboolean jit_forced_off;   /* /etc/g4linux/browser-no-jit: turned off for this Mac */
 static char *START_PAGE;   /* the person's own start page, or ours */
+
+static gboolean tabs_blank;   /* new tabs have BLANK_PAGE, not the start page */
+
+/* A page of the Browser's own that a new tab may have: its address is nobody's business. */
+static gboolean own_page(const char *uri)
+{
+	return uri && (!strcmp(uri, START_PAGE) || !strcmp(uri, BLANK_PAGE));
+}
 
 static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *related, gboolean focus);
 static void update_chrome(Browser *b);
@@ -880,7 +890,7 @@ static void update_chrome(Browser *b)
 	gboolean in_reader = reading(uri);
 	const char *shown = in_reader ? uri + strlen(READER) : uri;
 	if (!gtk_widget_has_focus(GTK_WIDGET(b->address)))
-		gtk_entry_set_text(b->address, shown && strcmp(shown, START_PAGE) ? shown : "");
+		gtk_entry_set_text(b->address, shown && !own_page(shown) ? shown : "");
 	/* Reader's button, where the page looks like an article (lit while Reader shows it). */
 	int reader = in_reader ? 2 : g_object_get_data(G_OBJECT(v), "readable") ? 1 : 0;
 	if (reader != b->reader_shows) {
@@ -918,7 +928,7 @@ static void tab_title(WebKitWebView *v)
 	GtkWidget *label = g_object_get_data(G_OBJECT(v), "label");
 	const char *t = webkit_web_view_get_title(v);
 	const char *u = webkit_web_view_get_uri(v);
-	const char *text = t && *t ? t : u && strcmp(u, START_PAGE) ? u : "New tab";
+	const char *text = t && *t ? t : u && !own_page(u) ? u : "New tab";
 	if (strcmp(text, gtk_label_get_text(GTK_LABEL(label)))) {   /* (setting it lays the window out again) */
 		gtk_label_set_text(GTK_LABEL(label), text);
 		gtk_widget_set_tooltip_text(label, t);
@@ -1311,10 +1321,11 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 	gtk_notebook_set_show_tabs(b->tabs, gtk_notebook_get_n_pages(b->tabs) > 1);
 	if (focus)
 		gtk_notebook_set_current_page(b->tabs, n);
+	const char *first = uri ? uri : tabs_blank ? BLANK_PAGE : START_PAGE;
 	if (!related)
-		g_object_set_data_full(G_OBJECT(v), "first-page", g_strdup(uri ? uri : START_PAGE), g_free);
+		g_object_set_data_full(G_OBJECT(v), "first-page", g_strdup(first), g_free);
 	if (!related && b->drawn && v == current_view(b))
-		load_in(v, uri ? uri : START_PAGE);
+		load_in(v, first);
 	else if (!related && b->drawn)
 		tab_waits(v);
 	if (!uri && !related)
@@ -2169,6 +2180,7 @@ static void setup(GApplication *app, gpointer data)
 	webkit_security_manager_register_uri_scheme_as_display_isolated(
 		webkit_web_context_get_security_manager(context), "g4-reader");
 	kept = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)g_bytes_unref);
+	start_page_ready(context);
 	g_autoptr(GtkCssProvider) css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, "entry.reading image.left { color: @theme_selected_bg_color; }"
 		".g4-settings .note { font-size: 9pt; opacity: .75; } .g4-settings scale { padding: 4px 12px 0 0; }", -1, NULL);
@@ -2200,11 +2212,12 @@ static void setup(GApplication *app, gpointer data)
 static void activate(GtkApplication *app, gpointer data)
 {
 	(void)data;
-	g_autofree char *home = gtk_application_get_windows(app) ? NULL : home_page();   /* (the first window of a start) */
+	gboolean first = !gtk_application_get_windows(app);
+	g_autofree char *home = first ? home_page() : NULL;      /* (for the first window of a start) */
 	Browser *b = new_window(app);
-	WebKitWebView *v = new_tab(b, home, NULL, TRUE);
-	if (home)      /* (the page has the keyboard, as with an address on the command line) */
-		gtk_widget_grab_focus(GTK_WIDGET(v));
+	WebKitWebView *v = new_tab(b, home ? home : first ? START_PAGE : NULL, NULL, TRUE);
+	/* (A page of their own has the keyboard, as with an address on the command line.) */
+	gtk_widget_grab_focus(home ? GTK_WIDGET(v) : GTK_WIDGET(b->address));
 }
 
 static void open_uris(GApplication *app, GFile **files, int n, const char *hint, gpointer data)

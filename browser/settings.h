@@ -16,7 +16,7 @@ static struct {
 	gint64 used, free;             /* bytes, on the disk; -1: not counted yet */
 	guint write_soon;
 	Browser *browser;              /* whose window it belongs to */
-	GtkWidget *start, *own, *home, *here, *home_note;
+	GtkWidget *start, *own, *home, *here, *home_note, *blank;
 	guint home_soon;               /* what's typed is written once there's a pause */
 	gboolean showing;              /* the controls are being set, not used */
 } prefs;
@@ -66,7 +66,7 @@ static const char *page_here(void)
 	const char *uri = v ? webkit_web_view_get_uri(v) : NULL;
 	if (reading(uri))
 		uri += strlen(READER);
-	return uri && (worth_keeping(uri) || (g_str_has_prefix(uri, "file://") && strcmp(uri, START_PAGE))) ? uri : NULL;
+	return uri && (worth_keeping(uri) || (g_str_has_prefix(uri, "file://") && !own_page(uri))) ? uri : NULL;
 }
 
 static void show_home(void)
@@ -112,6 +112,12 @@ static void on_here(GtkButton *b, gpointer unused)
 	gtk_entry_set_text(GTK_ENTRY(prefs.home), uri);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(prefs.own), TRUE);
 	show_home();
+}
+
+static void on_blank(GtkToggleButton *t, gpointer unused)
+{
+	tabs_blank = gtk_toggle_button_get_active(t);
+	start_choose("new-tabs", tabs_blank ? "blank" : "start");
 }
 
 /* (Another page may be in front by now.) */
@@ -367,6 +373,11 @@ static int add_start(GtkWidget *g, int row)
 	gtk_grid_attach(GTK_GRID(g), prefs.here, 2, row++, 1, 1);
 	gtk_widget_set_margin_top(prefs.home_note, 2);
 	gtk_grid_attach(GTK_GRID(g), prefs.home_note, 1, row++, 2, 1);
+	prefs.blank = gtk_check_button_new_with_label("New tabs are blank");
+	gtk_widget_set_halign(prefs.blank, GTK_ALIGN_START);
+	gtk_widget_set_margin_top(prefs.blank, 4);
+	gtk_grid_attach(GTK_GRID(g), prefs.blank, 1, row++, 2, 1);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(prefs.blank), tabs_blank);
 
 	g_autofree char *with = start_choice("opens-with"), *typed = start_choice("home");
 	prefs.showing = TRUE;
@@ -377,6 +388,7 @@ static int add_start(GtkWidget *g, int row)
 	g_signal_connect(prefs.own, "toggled", G_CALLBACK(on_opens_with), NULL);
 	g_signal_connect(prefs.home, "changed", G_CALLBACK(on_home), NULL);
 	g_signal_connect(prefs.here, "clicked", G_CALLBACK(on_here), NULL);
+	g_signal_connect(prefs.blank, "toggled", G_CALLBACK(on_blank), NULL);
 	g_signal_connect(prefs.window, "notify::is-active", G_CALLBACK(on_settings_active), NULL);
 	return row;
 }
