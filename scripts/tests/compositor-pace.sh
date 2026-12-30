@@ -30,13 +30,14 @@ static struct { int ones, twos, changes, ups, late; } got;
 /* A movement of N pictures of this kind, SHARE of the screen, each taking COST(i) seconds from its beginning,
  * begun as the last was shown (what moves is always ahead); then a pause. */
 static double cost_a, cost_b; static int cost_from; static int noisy;
+static double share_to;                  /* (its last picture's share, if it grows or shrinks on the way: slowly at first) */
 static double cost(int i) { double c = i >= cost_from ? cost_b : cost_a; return noisy ? c * (0.6 + 0.9 * (rand() % 1000) / 1000.0) : c; }
-static void movement(int kind, double share, int n)
+static void movement(int kind, double from, int n)
 {
 	double shown = T; int was = 0;
 	memset(&got, 0, sizeof got);
 	for (int i = 0; i < n; i++) {
-		double c = cost(i);
+		double p = i / (n - 1.0), wide = sqrt(from) + (sqrt(share_to) - sqrt(from)) * p * p * (3 - 2 * p), share = share_to > 0 ? wide * wide : from, c = share_to > 0 ? cost_a + cost_b * share : cost(i);
 		int every = pace_every(kind, share, T + 0.0003);
 		if (every == 1) got.ones++; else got.twos++;
 		if (was && every != was) { got.changes++; if (every < was) got.ups++; }
@@ -110,6 +111,14 @@ int main(void)
 	for (int i = 0; i < 40; i++) { pace_streamed(T); T += 1 / 10.0; }
 	movement(M_DRAG, 0.4, 40);
 	check(got.twos == 0, "letters typed or a small thing blinking (10 a second) isn't a film");
+	fresh(); cost_a = 0.0017; cost_b = 0.012;
+	int slow = 0;
+	for (int k = 0; k < 12; k++) {       /* (into the Dock: from a third of the screen to the size of an icon; and out of it) */
+		share_to = k % 2 ? 0.35 : 0.002; movement(M_EFFECT, k % 2 ? 0.002 : 0.35, 19);
+		if (k > 1) slow += got.twos;
+	}
+	share_to = 0;
+	check(slow == 0, "a window shrunk straight into the Dock and back, 2 to 6 ms a picture: every refresh, to its end");
 	R = refresh_len = 1 / 85.0; fresh(); cost_a = 0.009;
 	movement(M_DRAG, 0.4, 40); movement(M_DRAG, 0.4, 40);
 	check(got.ones == 0, "a screen at 85 a second, 9 ms a picture: every second one");
