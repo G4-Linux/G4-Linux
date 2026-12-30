@@ -115,18 +115,21 @@ static Event *ev(Worker *w, EventKind k)
 	return e;
 }
 
+#define ALL_WELL -1              /* (MAIL_ERR_NET, a server that can't be reached, is 0) */
+
+/* CODE: what's wrong, for the window to show, or ALL_WELL. */
 static void status(Worker *w, int code, const char *fmt, ...) G_GNUC_PRINTF(3, 4);
 static void status(Worker *w, int code, const char *fmt, ...)
 {
 	if (g_atomic_int_get(&w->stop))
 		return;                 /* (cut off by quitting: no problem of the server's) */
-	Event *e = ev(w, code ? EV_ERROR : EV_STATUS);
+	Event *e = ev(w, code == ALL_WELL ? EV_STATUS : EV_ERROR);
 	va_list ap;
 	va_start(ap, fmt);
 	e->text = fmt ? g_strdup_vprintf(fmt, ap) : NULL;
 	va_end(ap);
 	e->code = code;
-	if (code)
+	if (code != ALL_WELL)
 		w->troubled = TRUE;
 	post(e);
 }
@@ -211,7 +214,7 @@ static gboolean ensure(Worker *w)
 		return FALSE;
 	w->nudged = nudge;
 	GError *e = NULL;
-	status(w, 0, _("Connecting to %s…"), w->a->imap_host);
+	status(w, ALL_WELL, _("Connecting to %s…"), w->a->imap_host);
 	Imap *im = open_imap(w, &e);
 	if (!im) {
 		if (e->code == MAIL_ERR_CERT) {
@@ -1291,7 +1294,7 @@ static gpointer worker_main(gpointer p)
 		}
 		job_free(j);
 		if (w->im && !w->troubled)
-			status(w, 0, NULL);
+			status(w, ALL_WELL, NULL);
 	}
 	drop(w);
 	store_close(db);
