@@ -1,0 +1,737 @@
+A blur is kept while what's under it stays the same (G4 Linux).
+A layer with a CSS filter is painted again whenever anything in its place on the page has changed, and its filter is worked out again each
+time: WebKit keeps the picture the filter starts from, but not what it makes of it. Behind a video, a blurred still picture cost a whole
+blur for every picture of the video, though nothing in it had changed and it couldn't even be seen. So did an empty box with a blur.
+
+Now what a blur or a shadow (any filter that moves pixels, but not one from an SVG document) has made is kept, and drawn again as long as it
+would come out the same:
+- Still pictures, and up to 24 boxes with nothing in them but loaded pictures that don't move: that's known without painting them. All that
+  changes how one of them looks asks for a repaint (RenderObject::repaint(), issueRepaint(), repaintUsingContainer()), and then the filters
+  above it forget what they've kept. Also compared are the boxes' places and sizes, their pictures, and the layer's place on the page.
+- Every other layer (text, canvas, video, animation, form controls, a selection ...) is painted without its filter as before, and then each
+  pixel is compared with a copy. Only if all are the same is the kept result drawn. Where they aren't, it's not tried again for 2 paints,
+  then 4, up to 32.
+A layer that nothing has been painted into needs no filter at all. A kept result takes 8 MB at most with the copy, all of them in a process
+16 MB together, and each is let go 5 seconds after it was drawn last: so they go when the page is hidden, too.
+
+RenderLayerFilters::m_dirtySourceRect, made for this, can't be used: RenderView::setHasSoftwareFilters() isn't called by anybody any more, so
+the repaints of what's in the layer no longer arrive there.
+
+And a blur is worked out only for the part that's painted, and what lies as far around it as the blur reaches: it was twice as far. The part
+that's seen is the same.
+
+No switch. Test: scripts/tests/browser-blurred-picture.py
+
+--- a/Source/WebCore/platform/graphics/GraphicsContextSwitcher.h
++++ b/Source/WebCore/platform/graphics/GraphicsContextSwitcher.h
+@@ -35,6 +35,7 @@
+ class Filter;
+ class FilterResults;
+ class GraphicsContext;
++class ImageBuffer;
+ 
+ class GraphicsContextSwitcher {
+     WTF_MAKE_TZONE_ALLOCATED(GraphicsContextSwitcher);
+@@ -50,6 +51,9 @@
+     virtual void beginClipAndDrawSourceImage(GraphicsContext& destinationContext, const FloatRect& repaintRect, const FloatRect& clipRect, NOESCAPE const Function<void(GraphicsContext&)>& applyAdditionalDestinationClip = { }) = 0;
+     virtual void endClipAndDrawSourceImage(GraphicsContext& destinationContext, const DestinationColorSpace&) = 0;
+ 
++    // The same without the filter and without drawing anything: the source image goes to the caller. Null if there's none, then nothing has been ended.
++    virtual ImageBuffer* endClipAndTakeSourceImage(GraphicsContext&, const DestinationColorSpace&) { return nullptr; }
++
+     virtual void beginDrawSourceImage(GraphicsContext& destinationContext, float opacity = 1.f) = 0;
+     virtual void endDrawSourceImage(GraphicsContext& destinationContext, const DestinationColorSpace&) = 0;
+ 
+--- a/Source/WebCore/platform/graphics/ImageBufferContextSwitcher.cpp
++++ b/Source/WebCore/platform/graphics/ImageBufferContextSwitcher.cpp
+@@ -80,6 +80,20 @@
+     endDrawSourceImage(destinationContext, colorSpace);
+ }
+ 
++ImageBuffer* ImageBufferContextSwitcher::endClipAndTakeSourceImage(GraphicsContext& destinationContext, const DestinationColorSpace& colorSpace)
++{
++    if (!m_filter || !m_sourceImage)
++        return nullptr;
++
++    drawingContext(destinationContext)->restore();
++#if USE(CAIRO)
++    m_sourceImage->transformToColorSpace(colorSpace);
++#else
++    UNUSED_PARAM(colorSpace);
++#endif
++    return m_sourceImage.get();
++}
++
+ void ImageBufferContextSwitcher::endDrawSourceImage(GraphicsContext& destinationContext, const DestinationColorSpace& colorSpace)
+ {
+     if (!m_filter) {
+--- a/Source/WebCore/platform/graphics/ImageBufferContextSwitcher.h
++++ b/Source/WebCore/platform/graphics/ImageBufferContextSwitcher.h
+@@ -44,6 +44,7 @@
+ 
+     void beginClipAndDrawSourceImage(GraphicsContext& destinationContext, const FloatRect& repaintRect, const FloatRect& clipRect, NOESCAPE const Function<void(GraphicsContext&)>& applyAdditionalDestinationClip) override;
+     void endClipAndDrawSourceImage(GraphicsContext& destinationContext, const DestinationColorSpace&) override;
++    ImageBuffer* endClipAndTakeSourceImage(GraphicsContext& destinationContext, const DestinationColorSpace&) override;
+ 
+     void beginDrawSourceImage(GraphicsContext&, float = 1.f) override { }
+     void endDrawSourceImage(GraphicsContext& destinationContext, const DestinationColorSpace&) override;
+--- a/Source/WebCore/rendering/RenderLayer.cpp
++++ b/Source/WebCore/rendering/RenderLayer.cpp
+@@ -3661,7 +3661,7 @@
+     return &ensureLayerFilters();
+ }
+ 
+-GraphicsContext* RenderLayer::setupFilters(GraphicsContext& destinationContext, LayerPaintingInfo& paintingInfo, OptionSet<PaintLayerFlag>& paintFlags, const LayoutSize& offsetFromRoot, const ClipRect& backgroundRect)
++GraphicsContext* RenderLayer::setupFilters(GraphicsContext& destinationContext, LayerPaintingInfo& paintingInfo, OptionSet<PaintLayerFlag>& paintFlags, const LayoutSize& offsetFromRoot, const ClipRect& backgroundRect, bool isPaintedAsUsual)
+ {
+     auto* paintingFilters = filtersForPainting(destinationContext, paintFlags, paintingInfo.paintBehavior);
+     if (!paintingFilters)
+@@ -3700,7 +3700,7 @@
+     }
+ 
+     GraphicsContext* filterContext = paintingFilters->beginFilterEffect(renderer(), destinationContext, enclosingIntRect(rootRelativeBounds), enclosingIntRect(paintingInfo.paintDirtyRect), enclosingIntRect(filterRepaintRect),
+-        backgroundRect.rect(), applyAdditionalDestinationClip);
++        backgroundRect.rect(), applyAdditionalDestinationClip, isPaintedAsUsual ? std::optional { offsetFromRoot + paintingInfo.subpixelOffset } : std::nullopt);
+     if (!filterContext)
+         return nullptr;
+ 
+@@ -3958,8 +3958,13 @@
+             }
+         }
+ 
++        // What a filter has made of a picture that hasn't changed is drawn again, and nothing is painted into the layer then.
++        bool isPaintedAsUsual = shouldPaintContent && isPaintingCompositedBackground && isPaintingCompositedForeground && !selectionOnly && !selectionAndBackgroundsOnly
++            && (paintBehavior - PaintBehavior::DrawsHDRContent).isEmpty() && !paintingInfo.subtreePaintRoot;
++
+         LayerPaintingInfo localPaintingInfo(paintingInfo);
+-        GraphicsContext* filterContext = setupFilters(context, localPaintingInfo, localPaintFlags, columnAwareOffsetFromRoot, backgroundRect);
++        GraphicsContext* filterContext = setupFilters(context, localPaintingInfo, localPaintFlags, columnAwareOffsetFromRoot, backgroundRect, isPaintedAsUsual);
++        bool paintsIntoLayer = !filterContext || !m_filters->drawsKeptResult();
+         GraphicsContext& currentContext = filterContext ? *filterContext : context;
+ 
+         if (filterContext)
+@@ -3976,7 +3981,7 @@
+             performOverlapTests(*localPaintingInfo.overlapTestRequests, localPaintingInfo.rootLayer, this);
+ 
+         LayoutRect paintDirtyRect = localPaintingInfo.paintDirtyRect;
+-        if (shouldPaintContent || shouldPaintOutline || isPaintingOverlayScrollbars || isCollectingEventRegion || isCollectingAccessibilityRegion) {
++        if (paintsIntoLayer && (shouldPaintContent || shouldPaintOutline || isPaintingOverlayScrollbars || isCollectingEventRegion || isCollectingAccessibilityRegion)) {
+             // Collect the fragments. This will compute the clip rectangles and paint offsets for each layer fragment, as well as whether or not the content of each
+             // fragment should paint.
+             auto clipRectOptions = isPaintingOverflowContents ? clipRectOptionsForPaintingOverflowContents : clipRectDefaultOptions;
+@@ -3995,7 +4000,7 @@
+         }
+ 
+         // Now walk the sorted list of children with negative z-indices.
+-        if (shouldPaintNegativeZIndexChildren)
++        if (shouldPaintNegativeZIndexChildren && paintsIntoLayer)
+             paintList(negativeZOrderLayers(), currentContext, paintingInfo, localPaintFlags);
+         
+         if (isPaintingCompositedForeground && shouldPaintContent)
+@@ -4010,7 +4015,7 @@
+         if (shouldPaintOutline)
+             paintOutlineForFragments(layerFragments, currentContext, localPaintingInfo, paintBehavior, subtreePaintRootForRenderer);
+ 
+-        if (isPaintingCompositedForeground) {
++        if (isPaintingCompositedForeground && paintsIntoLayer) {
+             // Paint any child layers that have overflow.
+             paintList(normalFlowLayers(), currentContext, paintingInfo, localPaintFlags);
+ 
+--- a/Source/WebCore/rendering/RenderLayer.h
++++ b/Source/WebCore/rendering/RenderLayer.h
+@@ -862,6 +862,7 @@
+     inline bool hasFilter() const;
+     bool hasFilterOutsets() const { return !filterOutsets().isZero(); }
+     IntOutsets filterOutsets() const;
++    RenderLayerFilters* filters() const { return m_filters.get(); }
+     inline bool hasBackdropFilter() const;
+ 
+     bool hasBackdropFilterDescendantsWithoutRoot() const { return m_hasBackdropFilterDescendantsWithoutRoot; }
+@@ -1217,7 +1218,7 @@
+ 
+     bool shouldHaveFiltersForPainting(GraphicsContext&, OptionSet<PaintLayerFlag>, OptionSet<PaintBehavior>) const;
+     RenderLayerFilters* filtersForPainting(GraphicsContext&, OptionSet<PaintLayerFlag>, OptionSet<PaintBehavior>);
+-    GraphicsContext* setupFilters(GraphicsContext& destinationContext, LayerPaintingInfo&, OptionSet<PaintLayerFlag>&, const LayoutSize& offsetFromRoot, const ClipRect& backgroundRect);
++    GraphicsContext* setupFilters(GraphicsContext& destinationContext, LayerPaintingInfo&, OptionSet<PaintLayerFlag>&, const LayoutSize& offsetFromRoot, const ClipRect& backgroundRect, bool isPaintedAsUsual);
+     void applyFilters(GraphicsContext& originalContext, const LayerPaintingInfo&, OptionSet<PaintBehavior>, const ClipRect& backgroundRect);
+ 
+     void paintLayer(GraphicsContext&, const LayerPaintingInfo&, OptionSet<PaintLayerFlag>);
+--- a/Source/WebCore/rendering/RenderLayerFilters.cpp
++++ b/Source/WebCore/rendering/RenderLayerFilters.cpp
+@@ -31,15 +31,26 @@
+ #include "config.h"
+ #include "RenderLayerFilters.h"
+ 
++#include "BitmapImage.h"
+ #include "CSSFilterRenderer.h"
++#include "CachedImage.h"
+ #include "CachedSVGDocument.h"
+ #include "CachedSVGDocumentReference.h"
+ #include "ContainerNodeInlines.h"
++#include "FilterImage.h"
++#include "FilterResults.h"
++#include "GraphicsContext.h"
+ #include "GraphicsContextSwitcher.h"
++#include "ImageBuffer.h"
+ #include "LegacyRenderSVGResourceFilter.h"
+ #include "Logging.h"
++#include "NativeImage.h"
+ #include "ReferenceFilterOperation.h"
++#include "RenderImage.h"
++#include "RenderInline.h"
++#include "RenderElementStyleInlines.h"
+ #include "RenderObjectInlines.h"
++#include "RenderText.h"
+ #include "RenderSVGShape.h"
+ #include "RenderStyle+GettersInlines.h"
+ #include <wtf/NeverDestroyed.h>
+@@ -49,6 +60,19 @@
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(RenderLayerFilters);
+ 
++struct RenderLayerFilters::KeptResult {
++    WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(KeptResult);
++
++    RefPtr<ImageBuffer> image; // Null if there's nothing to be seen.
++    FloatRect imageRect;
++    RefPtr<CSSFilterRenderer> filter;
++    LayoutRect shownRect; // Further out it's not complete.
++    bool isOfStillPicture; // As m_stillPicture says.
++    Vector<uint8_t> sourcePixels; // What it was made from, if that isn't a still picture.
++
++    size_t cost() const { return (image ? image->memoryCost() : 0) + sourcePixels.size(); }
++};
++
+ Ref<RenderLayerFilters> RenderLayerFilters::create(RenderLayer& layer, FloatSize scale)
+ {
+     return adoptRef(*new RenderLayerFilters(layer, scale));
+@@ -57,14 +81,24 @@
+ RenderLayerFilters::RenderLayerFilters(RenderLayer& layer, FloatSize scale)
+     : m_layer(&layer)
+     , m_filterScale(scale)
++    , m_keptResultTimer(*this, &RenderLayerFilters::keptResultTimerFired, 5_s)
+ {
+ }
+ 
+ RenderLayerFilters::~RenderLayerFilters()
+ {
+     removeReferenceFilterClients();
++    setStillPicture(std::nullopt);
++    forgetKeptResult();
+ }
+ 
++void RenderLayerFilters::detachFromLayer()
++{
++    m_layer = nullptr;
++    setStillPicture(std::nullopt);
++    forgetKeptResult();
++}
++
+ bool RenderLayerFilters::hasFilterThatMovesPixels() const
+ {
+     return m_filter && m_filter->hasFilterThatMovesPixels();
+@@ -77,7 +111,7 @@
+ 
+ bool RenderLayerFilters::hasSourceImage() const
+ {
+-    return m_targetSwitcher && m_targetSwitcher->hasSourceImage();
++    return m_drawsKeptResult || (m_targetSwitcher && m_targetSwitcher->hasSourceImage());
+ }
+ 
+ void RenderLayerFilters::notifyFinished(CachedResource&, const NetworkLoadMetrics&, LoadWillContinueInAnotherProcess)
+@@ -157,14 +191,221 @@
+     return CSSFilterRenderer::calculateOutsets(renderer, filter, targetBoundingBox);
+ }
+ 
+-GraphicsContext* RenderLayerFilters::beginFilterEffect(RenderElement& renderer, GraphicsContext& context, const LayoutRect& filterBoxRect, const LayoutRect& dirtyRect, const LayoutRect& layerRepaintRect, const LayoutRect& clipRect, NOESCAPE const Function<void(GraphicsContext&)>& applyAdditionalDestinationClip)
++// One is as large as a large window at most, and all together as large as two.
++static constexpr size_t maximumCostOfKeptResult = 8 * MB;
++static constexpr size_t maximumCostOfAllKeptResults = 16 * MB;
++
++// All its pixels, or none if they can't be got at.
++static std::span<const uint8_t> pixelsOf(const ImageBuffer& image)
++{
++#if USE(CAIRO)
++    // The surface is the image's own, so it's still there afterwards.
++    RefPtr nativeImage = const_cast<ImageBuffer&>(image).createNativeImageReference();
++    auto* surface = nativeImage ? nativeImage->platformImage().get() : nullptr;
++    if (!surface || cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE || cairo_surface_get_reference_count(surface) < 2)
++        return { };
++    cairo_surface_flush(surface);
++    if (auto* pixels = cairo_image_surface_get_data(surface))
++        return unsafeMakeSpan(pixels, static_cast<size_t>(cairo_image_surface_get_stride(surface)) * cairo_image_surface_get_height(surface));
++#else
++    UNUSED_PARAM(image);
++#endif
++    return { };
++}
++
++static Vector<uint8_t> copyPixels(const ImageBuffer& image, size_t maximumSize)
++{
++    auto pixels = pixelsOf(image);
++    Vector<uint8_t> copy;
++    if (pixels.size() > maximumSize || !copy.tryAppend(pixels))
++        return { };
++    return copy;
++}
++
++static bool hasNothingToSee(const ImageBuffer& image)
++{
++    auto pixels = pixelsOf(image);
++    return !pixels.empty() && !pixels[0] && !memcmp(pixels.data(), pixels.subspan(1).data(), pixels.size() - 1);
++}
++
++unsigned RenderLayerFilters::s_stillPictures = 0;
++
++static Vector<RenderLayerFilters*>& filtersWithKeptResult()
++{
++    static NeverDestroyed<Vector<RenderLayerFilters*>> filters;
++    return filters;
++}
++
++bool RenderLayerFilters::collectPartsOfStillPicture(const RenderElement& renderer, Vector<StillPicture::Part>& parts)
++{
++    // A few boxes around a picture are what this is for, not whole parts of a page.
++    if (parts.size() >= 24)
++        return false;
++
++    auto isStill = [](CachedImage* image) {
++        return image && image->isLoaded() && !image->errorOccurred() && image->image() && image->image()->isBitmapImage() && !image->image()->isAnimated();
++    };
++
++    StillPicture::Part part { &renderer, nullptr, { } };
++    switch (renderer.type()) {
++    case RenderObject::Type::BlockFlow:
++    case RenderObject::Type::FlexibleBox:
++    case RenderObject::Type::Grid:
++        break;
++    case RenderObject::Type::Inline:
++        part.rect = downcast<RenderInline>(renderer).linesBoundingBox();
++        break;
++    case RenderObject::Type::Image:
++        part.image = downcast<RenderImage>(renderer).cachedImage();
++        if (!isStill(downcast<RenderImage>(renderer).cachedImage()))
++            return false;
++        break;
++    default:
++        return false;
++    }
++
++    if (auto* box = dynamicDowncast<RenderBox>(renderer))
++        part.rect = box->frameRect();
++
++    // The background of these two is painted by others.
++    if (renderer.isDocumentElementRenderer() || renderer.isBody())
++        return false;
++
++    auto& style = renderer.style();
++    if (renderer.selectionState() != RenderObject::HighlightState::None || renderer.hasReflection() || renderer.hasMask() || style.hasBorderImage() || style.hasUsedAppearance())
++        return false;
++    if (Style::hasImageWithAttachment(style.backgroundLayers(), FillAttachment::FixedBackground))
++        return false;
++    for (auto& layer : style.backgroundLayers().usedValues()) {
++        if (RefPtr image = layer.image().tryStyleImage(); image && !isStill(image->cachedImage()))
++            return false;
++    }
++
++    parts.append(part);
++    for (CheckedPtr child = renderer.firstChild(); child; child = child->nextSibling()) {
++        if (CheckedPtr text = dynamicDowncast<RenderText>(*child)) {
++            if (!text->containsOnlyCollapsibleWhitespace() || text->selectionState() != RenderObject::HighlightState::None)
++                return false;
++            continue;
++        }
++        CheckedPtr element = dynamicDowncast<RenderElement>(*child);
++        if (!element || !collectPartsOfStillPicture(*element, parts))
++            return false;
++    }
++    return true;
++}
++
++void RenderLayerFilters::stillPictureMayHaveChanged(const RenderObject& renderer)
++{
++    for (CheckedPtr layer = renderer.enclosingLayer(); layer; layer = layer->parent()) {
++        if (RefPtr filters = layer->filters())
++            filters->setStillPicture(std::nullopt);
++    }
++}
++
++void RenderLayerFilters::setStillPicture(std::optional<StillPicture>&& stillPicture)
++{
++    s_stillPictures += stillPicture.has_value();
++    s_stillPictures -= m_stillPicture.has_value();
++    if (m_keptResult && m_keptResult->isOfStillPicture && m_stillPicture != stillPicture)
++        forgetKeptResult();
++    m_stillPicture = WTF::move(stillPicture);
++}
++
++void RenderLayerFilters::forgetKeptResult()
++{
++    if (!m_keptResult)
++        return;
++    m_keptResult = nullptr;
++    filtersWithKeptResult().removeFirst(this);
++}
++
++void RenderLayerFilters::keepResult(RefPtr<ImageBuffer>&& image, const FloatRect& imageRect, const ImageBuffer& sourceImage)
++{
++    forgetKeptResult();
++    if (m_keeping == Keeping::Nothing)
++        return;
++
++    Vector<uint8_t> sourcePixels;
++    if (m_keeping == Keeping::WithSourcePixels) {
++        sourcePixels = copyPixels(sourceImage, maximumCostOfKeptResult);
++        if (sourcePixels.isEmpty())
++            return;
++    }
++    auto result = makeUnique<KeptResult>(WTF::move(image), imageRect, m_filter, m_shownRect, m_keeping == Keeping::StillPicture, WTF::move(sourcePixels));
++    if (result->image == &sourceImage || result->cost() > maximumCostOfKeptResult)
++        return;
++
++    auto& filters = filtersWithKeptResult();
++    size_t cost = result->cost();
++    for (auto* other : filters)
++        cost += other->m_keptResult->cost();
++    while (cost > maximumCostOfAllKeptResults) {
++        cost -= filters.first()->m_keptResult->cost();
++        filters.first()->forgetKeptResult();
++    }
++    m_keptResult = WTF::move(result);
++    filters.append(this);
++    // Nothing will be painted into the source image for now.
++    if (m_keptResult->isOfStillPicture)
++        m_targetSwitcher = nullptr;
++    m_keptResultTimer.restart();
++}
++
++void RenderLayerFilters::keptResultTimerFired()
+ {
++    setStillPicture(std::nullopt);
++    forgetKeptResult();
++}
++
++// Blurs, and nothing else that needs pixels from further away.
++static bool isBlur(const Style::Filter& filter)
++{
++    return std::ranges::all_of(filter, [](auto& value) {
++        Ref operation = value.value;
++        return operation->type() == FilterOperation::Type::Blur || (!operation->movesPixels() && operation->type() != FilterOperation::Type::Reference);
++    });
++}
++
++GraphicsContext* RenderLayerFilters::beginFilterEffect(RenderElement& renderer, GraphicsContext& context, const LayoutRect& filterBoxRect, const LayoutRect& dirtyRect, const LayoutRect& layerRepaintRect, const LayoutRect& clipRect, NOESCAPE const Function<void(GraphicsContext&)>& applyAdditionalDestinationClip, std::optional<LayoutSize> positionIfPaintedAsUsual)
++{
++    m_drawsKeptResult = false;
++    m_keeping = Keeping::Nothing;
+     auto preferredFilterRenderingModes = renderer.page().preferredFilterRenderingModes(context);
+     auto outsets = calculateOutsets(renderer, filterBoxRect);
+ 
+-    auto dirtyFilterRegion = dirtyRect;
+-    auto filterRegion = dirtyRect;
++    auto shownRect = filterBoxRect;
++    shownRect.expand(toLayoutBoxExtent(outsets));
++    shownRect.intersect(dirtyRect);
++    auto paintedRect = dirtyRect;
++    m_takesSourceImage = context.hasPlatformContext() && renderer.style().filter().hasFilterThatMovesPixels() && !renderer.style().filter().hasReferenceFilter();
++    const bool canKeepResult = m_takesSourceImage && m_dirtySourceRect.isEmpty() && m_filter;
++    StillPicture stillPicture { filterBoxRect, positionIfPaintedAsUsual.value_or(LayoutSize { }), { } };
++    const bool isStillPicture = positionIfPaintedAsUsual && canKeepResult && !shownRect.isEmpty() && !renderer.enclosingFragmentedFlow() && collectPartsOfStillPicture(renderer, stillPicture.parts);
++    if (isStillPicture) {
++        if (m_keptResult && (!m_keptResult->isOfStillPicture || m_keptResult->filter != m_filter || m_preferredFilterRenderingModes != preferredFilterRenderingModes))
++            forgetKeptResult();
++        if (m_stillPicture == stillPicture) {
++            if (m_keptResult && m_keptResult->shownRect.contains(shownRect)) {
++                m_drawsKeptResult = true;
++                m_repaintRect = dirtyRect;
++                return &context;
++            }
++            m_keeping = Keeping::StillPicture;
++            // Where parts of it are painted in turn, one result does for all of them.
++            auto allShownRect = unionRect(shownRect, m_shownRect);
++            if (allShownRect.width().toFloat() * allShownRect.height().toFloat() * 4 <= maximumCostOfKeptResult)
++                shownRect = paintedRect = allShownRect;
++        }
++        setStillPicture(WTF::move(stillPicture));
++        m_keptResultTimer.restart();
++    } else
++        setStillPicture(std::nullopt);
++    m_shownRect = shownRect;
+ 
++    auto dirtyFilterRegion = paintedRect;
++    auto filterRegion = paintedRect;
++
+     if (auto* shape = dynamicDowncast<RenderSVGShape>(renderer)) {
+         // In LBSE, the filter region will be recomputed in createReferenceFilter().
+         // FIXME: The LBSE filter geometry is not correct.
+@@ -182,8 +423,15 @@
+             return nullptr;
+         filterRegion = dirtyFilterRegion;
+ 
+-        if (!outsets.isZero())
++        if (!outsets.isZero()) {
+             filterRegion.expand(toLayoutBoxExtent(outsets));
++            // What a blur makes of the pixels outside of paintedRect isn't seen, and those within it need nothing from further away than the outsets.
++            if (m_filterScale == FloatSize { 1, 1 } && isBlur(renderer.style().filter())) {
++                auto neededRegion = paintedRect;
++                neededRegion.expand(toLayoutBoxExtent(outsets));
++                filterRegion.intersect(neededRegion);
++            }
++        }
+     }
+ 
+     if (filterRegion.isEmpty())
+@@ -211,16 +459,31 @@
+ 
+     m_preferredFilterRenderingModes = preferredFilterRenderingModes;
+ 
+-    if (!m_filter)
++    if (m_keptResult && !m_keptResult->isOfStillPicture && (hasUpdatedBackingStore || !canKeepResult))
++        forgetKeptResult();
++    if (hasUpdatedBackingStore)
++        m_nextPaintsWithoutLooking = 2;
++
++    if (!m_filter) {
++        m_keeping = Keeping::Nothing;
+         return nullptr;
++    }
+ 
++    // Where every paint brings something new, it's not worth looking for a while.
++    if (m_keeping == Keeping::Nothing && !hasUpdatedBackingStore && canKeepResult && !isStillPicture) {
++        if (m_keptResult || !m_paintsWithoutLooking)
++            m_keeping = Keeping::WithSourcePixels;
++        else
++            --m_paintsWithoutLooking;
++    }
++
+     Ref filter = *m_filter;
+     if (!filter->hasFilterThatMovesPixels())
+         m_repaintRect = dirtyRect;
+     else if (hasUpdatedBackingStore || !hasSourceImage())
+         m_repaintRect = filterRegion;
+     else {
+-        m_repaintRect = dirtyRect;
++        m_repaintRect = paintedRect;
+         m_repaintRect.unite(layerRepaintRect);
+         m_repaintRect.intersect(filterRegion);
+     }
+@@ -233,6 +496,7 @@
+             sourceImageRect = renderer.objectBoundingBox();
+         else
+             sourceImageRect = dirtyFilterRegion;
++        m_sourceImageRect = sourceImageRect;
+         m_targetSwitcher = GraphicsContextSwitcher::create(context, sourceImageRect, DestinationColorSpace::SRGB(), { WTF::move(filter) });
+     }
+ 
+@@ -244,13 +508,63 @@
+     return m_targetSwitcher->drawingContext(context);
+ }
+ 
++// As GraphicsContext::drawFilteredImageBuffer() does it.
++static void drawResult(GraphicsContext& context, const Filter& filter, ImageBuffer& image, const FloatRect& imageRect)
++{
++    context.scale({ 1 / filter.filterScale().width(), 1 / filter.filterScale().height() });
++    context.drawImageBuffer(image, imageRect);
++    context.scale(filter.filterScale());
++}
++
+ void RenderLayerFilters::applyFilterEffect(GraphicsContext& destinationContext)
+ {
+     LOG_WITH_STREAM(Filters, stream << "\nRenderLayerFilters " << this << " applyFilterEffect");
+ 
++    if (m_drawsKeptResult) {
++        if (m_keptResult->image)
++            drawResult(destinationContext, Ref { *m_keptResult->filter }, Ref { *m_keptResult->image }, m_keptResult->imageRect);
++        m_keptResultTimer.restart();
++        return;
++    }
++
+     ASSERT(m_targetSwitcher);
+-    m_targetSwitcher->endClipAndDrawSourceImage(destinationContext, DestinationColorSpace::SRGB());
++    RefPtr sourceImage = m_takesSourceImage ? m_targetSwitcher->endClipAndTakeSourceImage(destinationContext, DestinationColorSpace::SRGB()) : nullptr;
++    if (!sourceImage) {
++        m_targetSwitcher->endClipAndDrawSourceImage(destinationContext, DestinationColorSpace::SRGB());
++        return;
++    }
+ 
++    // Of nothing at all, as in a box whose picture is still to come, these filters make nothing.
++    if (hasNothingToSee(*sourceImage)) {
++        if (m_keeping == Keeping::WithSourcePixels)
++            m_keeping = Keeping::Nothing;
++        keepResult(nullptr, { }, *sourceImage);
++        return;
++    }
++
++    if (m_keptResult && !m_keptResult->isOfStillPicture) {
++        if (equalSpans(pixelsOf(*sourceImage), m_keptResult->sourcePixels.span())) {
++            m_nextPaintsWithoutLooking = 2;
++            drawResult(destinationContext, Ref { *m_keptResult->filter }, Ref { *m_keptResult->image }, m_keptResult->imageRect);
++            m_keptResultTimer.restart();
++            return;
++        }
++        m_paintsWithoutLooking = m_nextPaintsWithoutLooking;
++        m_nextPaintsWithoutLooking = std::min(2 * m_nextPaintsWithoutLooking, 32u);
++        m_keeping = Keeping::Nothing;
++    }
++
++    Ref<Filter> filter = *m_filter;
++    FilterResults results;
++    RefPtr filterImage = filter->apply(sourceImage.get(), m_sourceImageRect, results);
++    RefPtr image = filterImage ? filter->filterResultBuffer(*filterImage) : nullptr;
++    if (!image) {
++        forgetKeptResult();
++        return;
++    }
++    drawResult(destinationContext, filter, *image, filterImage->absoluteImageRect());
++    keepResult(WTF::move(image), filterImage->absoluteImageRect(), *sourceImage);
++
+     LOG_WITH_STREAM(Filters, stream << "RenderLayerFilters " << this << " applyFilterEffect done\n");
+ }
+ 
+--- a/Source/WebCore/rendering/RenderLayerFilters.h
++++ b/Source/WebCore/rendering/RenderLayerFilters.h
+@@ -34,6 +34,7 @@
+ #include "CachedSVGDocumentClient.h"
+ #include "FilterRenderingMode.h"
+ #include "RenderLayer.h"
++#include "Timer.h"
+ #include <wtf/InlineWeakPtr.h>
+ #include <wtf/TZoneMalloc.h>
+ 
+@@ -44,6 +45,7 @@
+ class Element;
+ class FilterOperations;
+ class GraphicsContextSwitcher;
++class ImageBuffer;
+ 
+ class RenderLayerFilters final : public RefCounted<RenderLayerFilters>, private CachedSVGDocumentClient {
+     WTF_MAKE_TZONE_ALLOCATED(RenderLayerFilters);
+@@ -51,7 +53,7 @@
+     static Ref<RenderLayerFilters> create(RenderLayer&, FloatSize scale);
+     virtual ~RenderLayerFilters();
+ 
+-    void detachFromLayer() { m_layer = nullptr; }
++    void detachFromLayer();
+ 
+     // CachedResourceClient.
+     void ref() const final { RefCounted::ref(); }
+@@ -76,15 +78,54 @@
+     // Per render
+     LayoutRect repaintRect() const { return m_repaintRect; }
+ 
+-    GraphicsContext* beginFilterEffect(RenderElement&, GraphicsContext&, const LayoutRect& filterBoxRect, const LayoutRect& dirtyRect, const LayoutRect& layerRepaintRect, const LayoutRect& clipRect, NOESCAPE const Function<void(GraphicsContext&)>& applyAdditionalDestinationClip = { });
++    GraphicsContext* beginFilterEffect(RenderElement&, GraphicsContext&, const LayoutRect& filterBoxRect, const LayoutRect& dirtyRect, const LayoutRect& layerRepaintRect, const LayoutRect& clipRect, NOESCAPE const Function<void(GraphicsContext&)>& applyAdditionalDestinationClip = { }, std::optional<LayoutSize> positionIfPaintedAsUsual = std::nullopt);
+     void applyFilterEffect(GraphicsContext& destinationContext);
+ 
++    // (G4 Linux) A layer is painted again whenever something else in its place has changed, a video in front of it for example. What a blur or a
++    // shadow made of it is kept, and drawn again as long as it would come out the same.
++    //
++    // Of a picture that lies still, and of boxes with nothing but such pictures in them, that's known without painting them: whatever changes how
++    // one of them looks tells willRepaint(). Any other layer is painted without its filter, and then every pixel is compared.
++    static void willRepaint(const RenderObject& renderer)
++    {
++        if (s_stillPictures) [[unlikely]]
++            stillPictureMayHaveChanged(renderer);
++    }
++    bool drawsKeptResult() const { return m_drawsKeptResult; } // In this paint, and nothing must be painted into the layer.
++
+ private:
+     explicit RenderLayerFilters(RenderLayer&, FloatSize scale);
+ 
+     void notifyFinished(CachedResource&, const NetworkLoadMetrics&, LoadWillContinueInAnotherProcess) final;
+     void resetDirtySourceRect() { m_dirtySourceRect = LayoutRect(); }
+ 
++    struct StillPicture {
++        LayoutRect filterBoxRect;
++        LayoutSize position;
++
++        struct Part {
++            const void* renderer;
++            const void* image;
++            LayoutRect rect;
++
++            bool operator==(const Part&) const = default;
++        };
++        Vector<Part> parts;
++
++        bool operator==(const StillPicture&) const = default;
++    };
++
++    struct KeptResult;
++
++    enum class Keeping : uint8_t { Nothing, StillPicture, WithSourcePixels };
++
++    static bool collectPartsOfStillPicture(const RenderElement&, Vector<StillPicture::Part>&);
++    static void stillPictureMayHaveChanged(const RenderObject&);
++    void setStillPicture(std::optional<StillPicture>&&);
++    void keepResult(RefPtr<ImageBuffer>&&, const FloatRect& imageRect, const ImageBuffer& sourceImage);
++    void forgetKeptResult();
++    void keptResultTimerFired();
++
+     InlineWeakPtr<RenderLayer> m_layer;
+     Vector<Ref<Element>> m_internalSVGReferences;
+     Vector<CachedResourceHandle<CachedSVGDocument>> m_externalSVGReferences;
+@@ -98,6 +139,18 @@
+ 
+     RefPtr<CSSFilterRenderer> m_filter;
+     std::unique_ptr<GraphicsContextSwitcher> m_targetSwitcher;
++    FloatRect m_sourceImageRect;
++
++    static unsigned s_stillPictures;
++    std::optional<StillPicture> m_stillPicture; // As it was painted the last time, if it hasn't changed since.
++    std::unique_ptr<KeptResult> m_keptResult;
++    LayoutRect m_shownRect;
++    Keeping m_keeping { Keeping::Nothing };
++    bool m_drawsKeptResult { false };
++    bool m_takesSourceImage { false };
++    unsigned m_paintsWithoutLooking { 0 };
++    unsigned m_nextPaintsWithoutLooking { 2 };
++    DeferrableOneShotTimer m_keptResultTimer;
+ };
+ 
+ } // namespace WebCore
+--- a/Source/WebCore/rendering/RenderObject.cpp
++++ b/Source/WebCore/rendering/RenderObject.cpp
+@@ -30,6 +30,7 @@
+ #include "AXObjectCache.h"
+ #include "AXUtilities.h"
+ #include "BoundaryPointInlines.h"
++#include "CSSFilterRenderer.h"
+ #include "ContainerNodeInlines.h"
+ #include "DocumentView.h"
+ #include "EditingInlines.h"
+@@ -65,6 +66,7 @@
+ #include "RenderLayer.h"
+ #include "RenderLayerBacking.h"
+ #include "RenderLayerCompositor.h"
++#include "RenderLayerFilters.h"
+ #include "RenderLayerScrollableArea.h"
+ #include "RenderLineBreak.h"
+ #include "RenderMultiColumnFlow.h"
+@@ -978,6 +980,8 @@
+ 
+ void RenderObject::repaintUsingContainer(SingleThreadWeakPtr<const RenderLayerModelObject>&& repaintContainer, const LayoutRect& r, bool shouldClipToLayer) const
+ {
++    RenderLayerFilters::willRepaint(*this);
++
+     if (r.isEmpty())
+         return;
+ 
+@@ -1032,6 +1036,8 @@
+ 
+ void RenderObject::issueRepaint(std::optional<LayoutRect> partialRepaintRect, ClipRepaintToLayer clipRepaintToLayer, ForceRepaint forceRepaint, std::optional<LayoutBoxExtent> additionalRepaintOutsets) const
+ {
++    RenderLayerFilters::willRepaint(*this);
++
+     auto repaintContainer = containerForRepaint();
+     if (!repaintContainer.renderer)
+         repaintContainer = { fullRepaintIsScheduled(*this), &view() };
+@@ -1053,6 +1059,8 @@
+ 
+ void RenderObject::repaint(ForceRepaint forceRepaint) const
+ {
++    RenderLayerFilters::willRepaint(*this);
++
+     if (view().frameView().layoutContext().repaintsBlocked())
+         return;
+ 
