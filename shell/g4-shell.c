@@ -6225,6 +6225,7 @@ static void update_active(void)
 		gm_front(a);
 		cc_front(a);
 		dockhide_front(a);
+		hotcorners_front(a);
 	} else {
 		/* Nothing in front: only the G4 menu. */
 		last_active = None;
@@ -6232,6 +6233,7 @@ static void update_active(void)
 		gm_front(None);
 		cc_front(None);
 		dockhide_front(None);
+		hotcorners_front(None);
 	}
 }
 
@@ -6245,11 +6247,11 @@ static gboolean later(gpointer u)
 	 * in front, and the Dock's windows are as they were */
 	if (list_changed) {
 		list_changed = FALSE;
-		hotcorners_raise();
 		dockhide_raise();
 		update_windows();
 	}
 	update_active();
+	hotcorners_stack();
 	return FALSE;
 }
 
