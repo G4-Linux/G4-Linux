@@ -1,0 +1,2 @@
+# (from /etc/resolv.conf.tail) A question that gets lost is asked again after 1 second, not 5.
+options timeout:1 attempts:3

@@ -63,6 +63,7 @@ major-update/stop.sh           part   -    major-update-e2e.sh
 migrate-keeps.sh               quick  60   installer/g4-migrate
 modules-list.sh                quick  60   branding/system/g4-setup,installer/g4-install
 old-kernels.sh                 quick  60   branding/system/g4-setup
+name-lookups.py                quick  60   branding/system/resolv.conf.tail,branding/system/g4-setup
 owners-settings.sh             quick  60   branding/system/g4-setup,branding/system/known-defaults
 package-updates.sh             quick  60   overlay/g4linux
 release-index-test.py          hand   -    forge/release-index.py     # the packages of 2026.12.0 beside it
