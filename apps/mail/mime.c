@@ -127,7 +127,8 @@ char *charset_to_utf8(const char *bytes, gssize len, const char *charset)
 	char *out = NULL, *clean = NULL;
 	/* a NUL that got into a text (a broken program's, or disk's) isn't its end. In UTF-16 and UTF-32 they belong there */
 	if (len && memchr(bytes, 0, len) && g_ascii_strncasecmp(use, "utf-16", 6) && g_ascii_strncasecmp(use, "utf16", 5) &&
-	    g_ascii_strncasecmp(use, "utf-32", 6) && g_ascii_strncasecmp(use, "ucs", 3) && g_ascii_strncasecmp(use, "iso-10646", 9)) {
+	    g_ascii_strncasecmp(use, "utf-32", 6) && g_ascii_strncasecmp(use, "ucs", 3) && g_ascii_strncasecmp(use, "iso-10646", 9) &&
+	    g_ascii_strncasecmp(use, "unicode", 7) && g_ascii_strncasecmp(use, "csunicode", 9)) {
 		clean = g_malloc(len + 1);
 		memcpy(clean, bytes, len);
 		len = drop_nuls(clean, len);

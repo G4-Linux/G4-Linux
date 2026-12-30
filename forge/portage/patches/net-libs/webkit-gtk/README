@@ -425,6 +425,10 @@ Tools: overlay/.shchk/jsperf (not published).
              pictures that no other is built on. The smoothing needs our patch 0001 for gst-plugins-libav (its property
              skip-loop-filter); without it that part does nothing. Two processors: as before. No switch.
              scripts/tests/browser-film-shown.py.
+0301         from WebKit 2.54 (89f18277fe74, June 2026; WebKit bug 314863): with a service worker or a shared worker in the page's
+             process the window ended that process when a frame from another site went that had looked at navigator.locks, or asked
+             for a lock: it took the message for one a page may not send. Now it looks first at what the process has loaded.
+             The function is the same as in 2.54.5. No switch.
 
 Styles, tested
 --------------
