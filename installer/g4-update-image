@@ -4,7 +4,10 @@
 
   g4-update-image fits LIST PACKAGES        whether this Mac is in the state the image was made for, and has the room
   g4-update-image apply LIST DATA PACKAGES  puts it in place, if it is
-  g4-update-image finish                    after a power cut: finishes what had begun, or takes it back
+  g4-update-image finish                    after a power cut, at the next start: finishes what had begun, or takes it back
+  g4-update-image waits                     whether one waits for the next start (0: nothing else may be installed until then). One that is still
+                                            there after a start is dealt with now: whatever is wrong with it, it's in nobody's way for good
+  g4-update-image again PACKAGES            of one that couldn't be finished: what Portage has to install once more, though it's there
 
 For a Mac with more packages Portage itself is asked, which takes a minute or two: G4_EMERGE has g4-update's options for it. "fits" says then what the
 answer was for, and "apply" takes that as G4_ASKED: Portage isn't asked twice, and if something changed in between it's its work.
@@ -22,6 +25,9 @@ What it does, in this order:
      then a power cut leaves the old system, and "finish" clears up.
   3. Writes down every step that's left (the journal: renames, removals, the database's entries), and takes them. After
      a power cut "finish" goes on from there: each step can be taken twice. (g4-update-boot runs it at the next start.)
+     Should that not be possible (the journal is damaged, a step fails), it's left to Portage: the files come before the
+     database's entries, so what has an old entry is still to be updated for Portage, and "again" names the rest.
+     Only a full disk isn't a reason: then it waits for room, at each start and whenever an update is asked for.
   4. Makes the system's lists again (libraries, icons, GRUB's menu...), each once, then what g4-update does after any
      update: G4 Linux's settings, those a release moves, and which update this Mac has now.
 
@@ -45,6 +51,7 @@ FORMAT = 1
 VDB = "/var/db/pkg"
 HOME = "/var/lib/g4linux/image"                     # the new files, the journal
 COUNTER = "/var/cache/edb/counter"
+AGAIN = "/var/lib/g4linux/image-packages"            # of one that couldn't be finished: its packages, for Portage
 REMEMBERED = "/var/lib/portage/config"              # which new settings files Portage has shown already
 KERNELS = ("sys-kernel/g4linux-kernel", "sys-kernel/g4linux-kernel-smp")
 CHOICES = ("make.conf", "profile", "sets", "package.use", "package.mask", "package.unmask", "package.accept_keywords")     # of /etc/portage: what decides which packages
@@ -191,6 +198,9 @@ class Plan:
             raise Not(f"this Mac has update {has}, the image is for {d['from']}")
         if word("/var/lib/portage/preserved_libs_registry") not in ("", "{}"):
             raise Not("Portage keeps old libraries here")
+        # If it's cut off, the next start has to finish it: by the service that does, as it knows of images, and is asked at a start.
+        if "g4-update-image finish" not in word("/etc/init.d/g4-update-boot") or not os.path.exists("/etc/runlevels/boot/g4-update-boot"):
+            raise Not("this Mac's start-up wouldn't finish one that is cut off")
         self.installed = {}
         for cat in os.listdir(VDB):
             if os.path.isdir(f"{VDB}/{cat}"):
@@ -519,6 +529,9 @@ def stage(plan, data):
         elif name[0] == "s":
             os.link(f"{HOME}/new/{e['of']}", f"{HOME}/new/{name}")
 
+    with open(HOME + "/packages", "w") as f:            # (for give_up, beside the journal: that one may be what's damaged)
+        f.write("".join(f"{e['package']}\n" for e in d["entries"]))
+
     # The database's entries, and what Portage counts and remembers.
     steps = plan.steps
     olds = [p["old"] for p in d["packages"] + d["gone"] if p["old"]]
@@ -534,14 +547,27 @@ def stage(plan, data):
 
 # ---- 3. The journal ----
 def write_journal(j):
+    text = json.dumps(j)
     with open(HOME + "/journal.new", "w") as f:
-        json.dump(j, f)
+        f.write(f"{text}\n{hashlib.sha256(text.encode()).hexdigest()}\n")
         f.flush()
         os.fsync(f.fileno())
     os.rename(HOME + "/journal.new", HOME + "/journal")
     fd = os.open(HOME, os.O_RDONLY)
     os.fsync(fd)
     os.close(fd)
+
+
+def read_journal():
+    with open(HOME + "/journal") as f:
+        text, _, sums = f.read().partition("\n")
+    if sums.strip() != hashlib.sha256(text.encode()).hexdigest():
+        raise ValueError("what is still to be done can't be read")
+    return json.loads(text)
+
+
+def this_start():
+    return word("/proc/sys/kernel/random/boot_id")
 
 
 def clear():
@@ -612,8 +638,7 @@ def unentry(cpv):
 
 
 def go_on():
-    with open(HOME + "/journal") as f:
-        j = json.load(f)
+    j = read_journal()
     if j["state"] == "steps":
         for step in j["steps"]:
             try:
@@ -635,6 +660,68 @@ def go_on():
     flush()
     os.rename(HOME, HOME + ".done")
     clear()
+
+
+def finish():
+    """What a start does about one that was cut off."""
+    if not look(HOME) and not look(HOME + ".done"):
+        return
+    lock = portage_lock()                               # (while one is being put in place, there's nothing to finish)
+    try:
+        begun, only = look(HOME + "/journal"), look(HOME)
+        clear()
+        if begun:
+            try:
+                go_on()
+                print("The update that was cut off is finished.")
+            except Exception as e:
+                if isinstance(e, OSError) and e.errno in (errno.ENOSPC, errno.EDQUOT):
+                    raise
+                give_up(e)
+        elif only:
+            print("An update that had only begun was taken back.")
+    finally:
+        unlock(lock)
+
+
+def give_up(why):
+    """It can't be finished: from here on it's Portage's, as an update that never was an image."""
+    try:
+        with open("/var/log/g4-update.log", "a") as f:
+            f.write(f"(an update as one image couldn't be finished: {type(why).__name__}: {why})\n")
+    except OSError:
+        pass
+    replace(AGAIN, "".join(f"{l}\n" for l in word(HOME + "/packages").splitlines() if re.fullmatch(r"[\w+.-]+/[\w+.-]+", l)))
+    try:
+        os.unlink(HOME + "/journal")                    # (first: without it, whatever is left is only cleared away)
+    except OSError:
+        os.rename(HOME, HOME + ".done")
+    clear()
+    print("The update that was cut off can't be finished this way: Software Update does it package by package.")
+
+
+def again(index):
+    """Those of its packages that Portage takes for done: they have the build that the release's list names. (The others it updates itself.)"""
+    names, built = set(word(AGAIN).split()), {}
+    for b in word(index).split("\n\n"):
+        e = dict(l.split(": ", 1) for l in b.splitlines() if ": " in l)
+        built[e.get("CPV")] = e.get("BUILD_TIME")
+    return sorted(f"={c}" for c in names if built.get(c) and word(f"{VDB}/{c}/BUILD_TIME") == built[c])
+
+
+def waits():
+    """Whether one waits for the next start. If a start has been and it's still there (g4-update-boot didn't run, or there was no room), it's dealt with here."""
+    if not look(HOME):
+        return False
+    try:
+        here = read_journal()["start"] == this_start() != ""
+    except (OSError, ValueError, KeyError, TypeError):
+        here = False
+    if not here:
+        finish()
+        return False
+    unlock(portage_lock())                              # (Not: it's being put in place at this moment)
+    return True
 
 
 # ---- 4. The system's lists ----
@@ -744,7 +831,7 @@ def apply(where, data, index):
             flush()
         except OSError as e:
             raise Cannot(e.strerror or str(e))
-        write_journal({"format": FORMAT, "release": image["release"], "revision": image["revision"], "again": image["again"], "kernel": image["kernel"],
+        write_journal({"format": FORMAT, "start": this_start(), "release": image["release"], "revision": image["revision"], "again": image["again"], "kernel": image["kernel"],
                        "state": "steps", "steps": plan.steps, "lists": image["hooks"]})
         go_on()
     except BaseException:
@@ -756,18 +843,12 @@ def apply(where, data, index):
 
 def main(args):
     if args == ["finish"]:
-        if not look(HOME) and not look(HOME + ".done"):
-            return 0
-        lock = portage_lock()                           # (while one is being put in place, there's nothing to finish)
-        begun, only = look(HOME + "/journal"), look(HOME)
-        clear()
-        if not begun:
-            if only:
-                print("An update that had only begun was taken back.")
-            return 0
-        go_on()
-        unlock(lock)
-        print("The update that was cut off is finished.")
+        finish()
+        return 0
+    if args == ["waits"]:
+        return 0 if waits() else 1
+    if len(args) == 2 and args[0] == "again":
+        print("\n".join(again(args[1])))
         return 0
     if len(args) == 3 and args[0] == "fits":
         image = read_list(args[1])

@@ -248,11 +248,24 @@ brings_said() {
 # says so: 1, for the image beside the release's packages, or the folder or address it's in. 0: never.) It is for a Mac in exactly
 # the state it was made for. Anything else, and anything about it that isn't right or sure: 1, and it's the packages, as ever
 # (why is in the log). Otherwise the update is in place, with all that comes after one.
+# One that was cut off as its files change places, by whatever, waits for the next start, which finishes it (g4-update-boot): until then nothing is begun
+# here. After that start it's in nobody's way: finished, or left to the packages, as below. (System Settings knows the first words: pane-update.c.)
+half_way() {
+	[ -d /var/lib/g4linux/image ] || return 0
+	# (What it says goes to the file that's named, if one is. Not by a redirection of all of this: "fail" ends the program, and would wait for ever.)
+	if [ -n "${1:-}" ]; then "$LIBEXEC/g4-update-image" waits >> "$1"; else "$LIBEXEC/g4-update-image" waits; fi
+	case $? in
+		0) fail "restart the Mac to finish the update." ;;
+		5) fail "there isn't enough room on the disk to finish the update. Make some room, and try again." ;;
+	esac
+	return 0
+}
+AGAIN=/var/lib/g4linux/image-packages     # (of an image that couldn't be finished: its packages)
 image() {
 	local at="${G4_UPDATE_IMAGE:-}" tool="$LIBEXEC/g4-update-image" dir="$CACHE/image" name sum why code=1
 	name="image-$U_VERSION-u$U_REVISION-from-u$(revision)-$("$LIBEXEC/g4-kernel-flavour")"
 	sum=$(printf '%s\n' $U_IMAGES | awk -F= -v n="$name" '$1 == n { print $2 }')
-	[ -n "$at$sum" ] && [ "$at" != 0 ] && [ -x "$tool" ] || return 1
+	[ -n "$at$sum" ] && [ "$at" != 0 ] && [ -x "$tool" ] && [ ! -e "$AGAIN" ] || return 1
 	case "$at" in ""|1) at=$U_BINHOST ;; /*) at="file://$at" ;; esac
 	rm -rf "${dir:?}"; mkdir -p "$dir" || return 1
 	why=$({ fetch "$at/$name.list" "$dir/$name.list" && fetch "$at/$name.list.sig" "$dir/$name.list.sig"; } 2>&1) &&
@@ -263,7 +276,8 @@ image() {
 		say "Installing it..." && { why=$("$tool" apply "$dir/$name.list" "$dir/$name.data" "$CACHE/index/Packages" 2>&1); code=$?; }
 	rm -rf "${dir:?}"
 	[ -z "$why" ] || printf '(%s: %s)\n' "$name" "$why" >> "$LOG"
-	[ "$code" != 5 ] || fail "the update did not finish: restart the Mac, and it does."
+	# (However it ended, killed too: once files have begun to change places, not by Portage. One that hadn't got there is taken back.)
+	half_way "$LOG"
 	return "$code"
 }
 
@@ -330,8 +344,7 @@ if major_busy; then
 	exit 0
 fi
 settle
-# (One that was cut off as it was put in place: finished, or taken back.)
-[ ! -d /var/lib/g4linux/image ] || "$LIBEXEC/g4-update-image" finish || fail "an update that was cut off can't be finished now: restart the Mac, and it is."
+half_way
 describe || exit $?
 pending || { say "G4 Linux is up to date ($U_THIS_SHOWN)."; [ -n "$U_INSTALL_VERSION" ] && say "$U_INSTALL_NAME is available as a new install: $U_INSTALL_URL"; exit 0; }
 offer
@@ -379,8 +392,12 @@ say "Updating (this downloads only what changed)..."
 if ! image; then
 	[ -d /etc/portage/g4linux-gnupg ] || fail "this machine has no keyring for G4 Linux's signatures (/etc/portage/g4linux-gnupg)."
 	[ ! -x "$LIBEXEC/g4-after-packages" ] || "$LIBEXEC/g4-after-packages" put-off $$
+	# (After an image that couldn't be finished: what looks done of it is installed once more, for whatever didn't come to its place.)
+	again=; [ ! -e "$AGAIN" ] || again=$("$LIBEXEC/g4-update-image" again "$CACHE/index/Packages")
 	emerge --update --deep --newuse --with-bdeps=n $BINARY $KEEP_LOCAL --ask=n --quiet-build=y --color=n @world ||
 		fail "the update did not finish; run it again (what was done is kept)."
+	[ -z "$again" ] || emerge --oneshot $BINARY $KEEP_LOCAL --ask=n --quiet-build=y --color=n $again || fail "the update did not finish; run it again (what was done is kept)."
+	rm -f "$AGAIN"
 	emerge --depclean --with-bdeps=n --ask=n --quiet --color=n >/dev/null 2>&1
 	emerge $BINARY $KEEP_LOCAL --ask=n --quiet --color=n @preserved-rebuild >/dev/null 2>&1
 	after_packages

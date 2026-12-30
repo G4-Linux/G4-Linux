@@ -49,7 +49,7 @@ static struct {
 	GDataInputStream *out;
 	double fraction;
 	guint pulse;
-	gboolean restart_needed, filling;
+	gboolean restart_needed, finish_at_start, filling;
 	gboolean exited, eof;           /* the update: finished, and all it said read */
 	int code;                       /* ...and how it finished */
 	GSubprocess *needs;             /* g4-update --needs, as it works out how much the update is */
@@ -443,6 +443,11 @@ static char *progress_of(const char *line, double *frac)
 		su.restart_needed = TRUE;
 		return NULL;
 	}
+	/* (Cut off as its files changed places: the next start finishes it.) */
+	if (g_str_has_prefix(l, "Software Update: restart the Mac to finish")) {
+		su.finish_at_start = TRUE;
+		return NULL;
+	}
 	if (g_str_has_prefix(l, "Software Update: "))
 		return g_strdup(l + strlen("Software Update: "));
 	return NULL;
@@ -547,7 +552,7 @@ static void update_now(void)
 	}
 	su.state = su.state == S_MAJOR ? S_PREPARING : S_UPDATING;
 	su.fraction = -1;
-	su.restart_needed = FALSE;
+	su.restart_needed = su.finish_at_start = FALSE;
 	su.exited = su.eof = FALSE;
 	g_clear_pointer(&su.last_line, g_free);
 	gtk_label_set_text(GTK_LABEL(su.line), _("Starting…"));
@@ -649,8 +654,10 @@ static void on_restore_item(GtkButton *b, gpointer pop)
 static void on_restart(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
-	if (confirm(_("Restart now?"), _("The new kernel starts when this Mac starts again. Unsaved work in open apps "
-		    "may be lost."), _("Restart")))
+	if (confirm(_("Restart now?"),
+		    su.finish_at_start ? _("The update is finished as this Mac starts again. Unsaved work in open apps may be lost.")
+				       : _("The new kernel starts when this Mac starts again. Unsaved work in open apps may be lost."),
+		    _("Restart")))
 		restart_now();
 }
 
@@ -816,6 +823,11 @@ static void show_state(void)
 						    : _("Updated just now."));
 		break;
 	case S_FAILED:
+		if (su.finish_at_start) {
+			title = g_strdup(_("Restart to finish the update"));
+			detail = g_strdup(_("The update was cut off as it was put in place. Your Mac finishes it as it starts."));
+			break;
+		}
 		title = g_strdup(_("The update didn't finish"));
 		detail = g_strdup_printf(_("%s What was done is kept: try again to finish."),
 					 su.last_line ? su.last_line : _("It stopped."));
@@ -885,7 +897,7 @@ static void show_state(void)
 		gtk_style_context_remove_class(look, "suggested-action");
 	else
 		gtk_style_context_add_class(look, "suggested-action");
-	gtk_widget_set_visible(su.restart, su.state == S_DONE && su.restart_needed);
+	gtk_widget_set_visible(su.restart, (su.state == S_DONE && su.restart_needed) || (su.state == S_FAILED && su.finish_at_start));
 	if (bar && su.fraction < 0 && !su.pulse)
 		su.pulse = g_timeout_add(150, on_pulse, NULL);
 	gtk_widget_set_sensitive(su.auto_check, !live_cd());

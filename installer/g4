@@ -26,6 +26,8 @@ export FEATURES="${FEATURES:-} binpkg-request-signature"
 say() { printf '%s\n' "$*"; }
 die() { printf 'g4: %s\n' "$*" >&2; exit 1; }
 as_root() { [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"; }
+# (An update as one image that was cut off as its files changed places waits for the next start: until then nothing comes or goes. After it nothing waits.)
+no_update_half_way() { ! { [ -d /var/lib/g4linux/image ] && /usr/libexec/g4linux/g4-update-image waits; } || die "restart the Mac first, to finish the update that was cut off"; }
 
 # The repository's list of packages: the copy Portage reads too, checked against the
 # release's signature (g4-update --index, g4-index). Before Software Update has run, an
@@ -174,6 +176,7 @@ for line in sys.stdin:
 	install)
 		[ $# -gt 0 ] || die "install what? (g4 install PACKAGE)"
 		as_root "$cmd" ${watched:+--watched} "$@"
+		no_update_half_way
 		list=$(resolve "$@") || exit 1
 		mapfile -t atoms <<<"$list"
 		# A companion comes with its package's own first installation, not with a later
@@ -191,6 +194,7 @@ for line in sys.stdin:
 	remove)
 		[ $# -gt 0 ] || die "remove what? (g4 remove PACKAGE)"
 		as_root "$cmd" ${watched:+--watched} "$@"
+		no_update_half_way
 		list=$(resolve "$@") || exit 1
 		mapfile -t atoms <<<"$list"
 		# Add-ons from the App Store (g4linux/help, g4linux/mac-look) may go; the core stays.
