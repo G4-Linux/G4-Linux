@@ -179,6 +179,7 @@ gst-film-colours.c             part   -    gst-film-colours.sh
 gst-film-colours.sh            test   300  forge/portage/patches/media-libs/gst-plugins-base
 gst-film-smoothing.sh          test   300  forge/portage/patches/media-plugins/gst-plugins-libav       # the preview's system has to have the patch
 web-connections.sh             test   400  forge/portage/patches      # libsoup from its own source, built for the machine this runs on
+web-connections/kinds.py       part   -    web-connections.sh
 layers-check.sh                part   -    compositor-layers.sh
 nettle-aes-tables.py           hand   -    forge/portage/patches/dev-libs/nettle      # the patch it's to look at
 nettle-vectors.py              hand   -    forge/portage/patches/dev-libs/nettle      # files with published vectors
