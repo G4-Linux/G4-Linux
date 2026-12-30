@@ -25,6 +25,8 @@ Entry dummy_entry = {.dummy = 1, .name = N_("Loading…"), .base = "", .key = ""
 #define ATTRS_LOCAL ATTRS_BASE "," TAGS_ATTR
 #define ATTRS_REMOTE ATTRS_BASE ",standard::icon,standard::content-type,standard::target-uri,trash::orig-path,trash::deletion-date"
 
+#define UNSEEN_S 30        /* loader_unseen: how long news waits */
+
 static GHashTable *loaders;
 static guint next_id = 1;
 void thumbs_alive(guint id, gboolean alive);
@@ -835,10 +837,33 @@ void loader_search_done(guint id, GPtrArray *infos, GError *err)
 	read_done(l, err);
 }
 
+static void on_monitor(GFileMonitor *m, GFile *f, GFile *o, GFileMonitorEvent ev, gpointer p);
+
+static void watch(Loader *l)
+{
+	l->deaf = FALSE;
+	l->monitor = g_file_monitor_directory(l->dir, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
+	if (l->monitor) {
+		g_file_monitor_set_rate_limit(l->monitor, 400);
+		g_signal_connect(l->monitor, "changed", G_CALLBACK(on_monitor), l);
+	}
+}
+
+static void unwatch(Loader *l)
+{
+	if (l->monitor) {
+		g_signal_handlers_disconnect_by_data(l->monitor, l);
+		g_file_monitor_cancel(l->monitor);
+		g_clear_object(&l->monitor);
+	}
+}
+
 static gboolean refresh_now(gpointer p)
 {
 	Loader *l = p;
 	l->refresh_id = 0;
+	if (l->deaf)
+		watch(l);                       /* (before it's read, so that nothing is missed) */
 	if (l->busy)
 		l->again = TRUE;
 	else
@@ -854,9 +879,30 @@ void loader_refresh_soon(Loader *l)
 	}
 	if (l->refresh_id)
 		return;
+	if (l->unseen) {
+		if (l->monitor) {
+			unwatch(l);
+			l->deaf = TRUE;
+		}
+		l->refresh_id = g_timeout_add_seconds(UNSEEN_S, refresh_now, l);
+		return;
+	}
 	/* A big folder that took long to read isn't read again many times a second. */
 	guint ms = CLAMP((guint)(l->took / 1000) * 3, 120, 2000);
 	l->refresh_id = g_timeout_add(ms, refresh_now, l);
+}
+
+/* Nobody sees what's read here for now: after a change the folder isn't watched, and is read again UNSEEN_S later, or as
+ * soon as it's seen. (A log that's written there all the time had it read twice a second.) */
+void loader_unseen(Loader *l, gboolean unseen)
+{
+	if (!l || l->unseen == unseen)
+		return;
+	l->unseen = unseen;
+	if (!unseen && l->refresh_id) {
+		g_source_remove(l->refresh_id);
+		refresh_now(l);
+	}
 }
 
 static void on_monitor(GFileMonitor *m, GFile *f, GFile *o, GFileMonitorEvent ev, gpointer p)
@@ -894,11 +940,7 @@ Loader *loader_new(GFile *dir, GtkTreeStore *store, GtkTreeIter *parent, gboolea
 	l->changed = changed;
 	l->data = data;
 	if (!l->virt)
-		l->monitor = g_file_monitor_directory(dir, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
-	if (l->monitor) {
-		g_file_monitor_set_rate_limit(l->monitor, 400);
-		g_signal_connect(l->monitor, "changed", G_CALLBACK(on_monitor), l);
-	}
+		watch(l);
 	start_read(l);
 	return l;
 }
@@ -915,11 +957,7 @@ void loader_free(Loader *l)
 		g_cancellable_cancel(l->cancel);
 		g_object_unref(l->cancel);
 	}
-	if (l->monitor) {
-		g_signal_handlers_disconnect_by_data(l->monitor, l);
-		g_file_monitor_cancel(l->monitor);
-		g_object_unref(l->monitor);
-	}
+	unwatch(l);
 	if (l->refresh_id)
 		g_source_remove(l->refresh_id);
 	g_hash_table_destroy(l->kids);
