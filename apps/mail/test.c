@@ -1854,6 +1854,16 @@ static int t_apppw(const char *host)
 	sync_stop(g);
 	secret_forget(g->id);
 	wipe_free(clean);
+	/* a server that can't be reached: that's told too, with its code, which is 0 */
+	Account *n = fake_account("n1", "other", "ngaio.test@example.org", host, 1, 1);
+	secret_store(n->id, "matai-normal-pass", NULL);
+	sync_start(n);
+	ev = wait_event(30, EV_ERROR);
+	CHECK(ev && ev->code == MAIL_ERR_NET && ev->text && *ev->text, "a server that can't be reached is told (%s)", ev ? SAID(ev->text) : "nothing said");
+	if (ev)
+		event_free(ev);
+	sync_stop(n);
+	secret_forget(n->id);
 	g_usleep(300000);
 	printf("%d passed, %d failed\n", passes, fails);
 	return fails ? 1 : 0;

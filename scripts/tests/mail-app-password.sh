@@ -128,7 +128,7 @@ for name in sys.argv[2:]:
 sys.exit(bad)
 PY
 	}
-	passwords="kauri|rimu|totara|pohutukawa|wxyz|qrstuv"
+	passwords="kauri|rimu|totara|matai|pohutukawa|wxyz|qrstuv"
 	leaks "$passwords" $D/fake.log; r4=$?
 	leaks "$passwords|ya29\.fake|1//0fake|M\.C5fake|EwBfake|4/0fake|code_verifier|Bearer " $D/debug-apppw.log $D/debug-oauth.log; r5=$?
 	stop > /dev/null
