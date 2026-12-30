@@ -4555,37 +4555,9 @@ static void on_window_menu(GtkWidget *menu, gpointer u)
 
 /* ---- Battery, Wi-Fi, sound ---- */
 
-static double number_in(const char *dir, const char *file)
-{
-	g_autofree char *path = g_build_filename(dir, file, NULL), *s = NULL;
-	return g_file_get_contents(path, &s, NULL, NULL) ? g_ascii_strtod(s, NULL) : -1;
-}
-
 static void read_battery(void)
 {
-	battery = -1;
-	charging = battery_unknown = FALSE;
-	GDir *d = g_dir_open("/sys/class/power_supply", 0, NULL);
-	const char *n;
-	while (d && (n = g_dir_read_name(d))) {
-		g_autofree char *dir = g_build_filename("/sys/class/power_supply", n, NULL);
-		double full = number_in(dir, "energy_full"), now = number_in(dir, "energy_avg"), pc = number_in(dir, "capacity");
-		if (now < 0)
-			now = number_in(dir, "energy_now");
-		if (g4_battery_sys_full_known(n, full) && now >= 0)
-			battery = CLAMP(100 * now / full, 0, 100);
-		else if (full >= 0 && number_in(dir, "present") == 1)
-			battery_unknown = TRUE;
-		else if (pc >= 0)
-			battery = pc;
-		else
-			continue;
-		g_autofree char *path = g_build_filename(dir, "status", NULL), *s = NULL;
-		charging = g_file_get_contents(path, &s, NULL, NULL) && g_str_has_prefix(s, "Charging");
-		break;
-	}
-	if (d)
-		g_dir_close(d);
+	battery_unknown = g4_battery_look(&battery, &charging);
 }
 
 static void read_wifi(void)
@@ -4932,13 +4904,7 @@ static gboolean draw_battery(GtkWidget *w, cairo_t *cr, gpointer u)
 	cairo_fill(cr);
 	if (battery_unknown) {                  /* (a question mark in place of the charge) */
 		ink(w, cr, 1);
-		cairo_set_line_width(cr, 1.3);
-		cairo_new_sub_path(cr);
-		cairo_arc(cr, 11, y + 4.6, 1.9, -G_PI, G_PI * .4);
-		cairo_line_to(cr, 11, y + 7.6);
-		cairo_stroke(cr);
-		cairo_rectangle(cr, 10.3, y + 8.6, 1.4, 1.4);
-		cairo_fill(cr);
+		g4_battery_question(cr, 0, y);
 		return TRUE;
 	}
 	if (battery <= 10 && !charging)
