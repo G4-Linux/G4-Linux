@@ -299,6 +299,7 @@ guide.sh                       test   600  apps/guide
 help-answers.sh                hand   -    help,scripts/g4-remote.mjs,site/api/help # site/node_modules (npm install in site)
 help-app.sh                    test   600  help
 help-ideas.sh                  hand   -    site/lib/ideas.js          # site/node_modules (npm install in site)
+help-pointer.sh                quick  120  help
 help-redirects.py              test   300  help
 help-remote.sh                 hand   -    site/api/help              # site/node_modules, root and the internet
 help-sessions.sh               hand   -    site/api/help              # site/node_modules (npm install in site)
