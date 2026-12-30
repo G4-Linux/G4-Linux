@@ -14,9 +14,9 @@ If Mail can't find the settings, it asks for the incoming (IMAP or POP3) and out
 
 ## IMAP and POP3 {#pop3}
 
-Mail uses **IMAP** if your provider has it. Your mail stays on the server, and looks the same on all your devices.
+Mail uses **IMAP** wherever it finds it. Your mail stays on the server, and looks the same on all your devices.
 
-Some older accounts only have **POP3**. Mail copies new messages to this computer. Your mailboxes, drafts and sent messages are only here, so [back up](backups) this computer. You can also choose POP3 yourself, next to Account Type, when you add an account.
+Some older accounts only have **POP3**. If Mail finds nothing else, it asks you before it uses it. Mail then copies new messages to this computer. Your mailboxes, drafts and sent messages are only here, so [back up](backups) this computer. You can also choose POP3 yourself, next to Account Type, when you add an account.
 
 Messages stay on the server as well. To change that, open Preferences from the Mail menu, click **Accounts** and choose when Mail removes them there. Mail never removes a message from the server before it's safely on this computer.
 

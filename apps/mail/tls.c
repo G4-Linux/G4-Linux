@@ -324,6 +324,12 @@ gboolean conn_woken(Conn *c)
 
 /* ---- Connecting ---- */
 
+static __thread int why_not;
+
+/* Why this thread's last conn_open came to nothing before anybody had answered: ECONNREFUSED (nobody's at that port), ENOENT (there's
+ * no such name), ETIMEDOUT, or another. 0: somebody was there. */
+int conn_why_not(void) { return why_not; }
+
 static int tcp_connect(Conn *c, int timeout_ms, GError **err)
 {
 	struct addrinfo hints = {0}, *res = NULL;
@@ -334,10 +340,13 @@ static int tcp_connect(Conn *c, int timeout_ms, GError **err)
 	g_snprintf(port, sizeof port, "%d", c->port);
 	int r = getaddrinfo(c->host, port, &hints, &res);
 	if (r) {
+		why_not = r == EAI_NONAME || r == EAI_NODATA ? ENOENT : EAGAIN;
 		g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, _("Can’t find the server “%s” (%s)."), c->host, gai_strerror(r));
 		return -1;
 	}
 	int last = ECONNREFUSED;
+	gboolean refused = FALSE, late = FALSE;
+	why_not = 0;
 	for (struct addrinfo *a = res; a; a = a->ai_next) {
 		int fd = socket(a->ai_family, a->ai_socktype | SOCK_CLOEXEC | SOCK_NONBLOCK, a->ai_protocol);
 		if (fd < 0)
@@ -350,6 +359,7 @@ static int tcp_connect(Conn *c, int timeout_ms, GError **err)
 		}
 		if (errno != EINPROGRESS) {
 			last = errno;
+			refused |= last == ECONNREFUSED;
 			close(fd);
 			continue;
 		}
@@ -365,6 +375,7 @@ static int tcp_connect(Conn *c, int timeout_ms, GError **err)
 			}
 			g_error_free(e);
 			last = ETIMEDOUT;
+			late = TRUE;
 			continue;
 		}
 		int soerr = 0;
@@ -375,10 +386,14 @@ static int tcp_connect(Conn *c, int timeout_ms, GError **err)
 			return fd;
 		}
 		last = soerr;
+		refused |= last == ECONNREFUSED;
+		late |= last == ETIMEDOUT;
 		close(fd);
 		c->fd = -1;
 	}
 	freeaddrinfo(res);
+	/* (of several addresses: one that didn't answer in time may have somebody; one that there's no way to doesn't matter) */
+	why_not = late ? ETIMEDOUT : refused ? ECONNREFUSED : last;
 	g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, _("Can’t connect to %s (port %d): %s."), c->host, c->port, g_strerror(last));
 	return -1;
 }

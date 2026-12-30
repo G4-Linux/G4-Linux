@@ -15,7 +15,7 @@ end() { exec 9>&-; [ -z "${srv:-}" ] || kill "$srv" 2> /dev/null; [ -n "${KEEP:-
 trap end EXIT
 CORE="util mime build tls imap pop smtp store popbox account oauth sync"
 SAN=${SAN--fsanitize=address,undefined}
-WRAP=$(printf -- '-Wl,--wrap=%s ' sqlite3_step sqlite3_exec read write open open64 close fsync rename unlink mkdir readdir readdir64 g_rename g_unlink g_get_real_time)
+WRAP=$(printf -- '-Wl,--wrap=%s ' sqlite3_step sqlite3_exec read write open open64 close fsync rename unlink mkdir readdir readdir64 g_rename g_unlink g_get_real_time connect)
 build() {       # build FOLDER [FILE.c]: the program from the source in it (of FILE only, if the rest is built)
 	local f=$1 c=$CORE d='-DMAIL_OAUTH_CONF="/none"'; [ -n "${2:-}" ] && c=${2%.c}
 	# shellcheck disable=SC2046,SC2086
@@ -34,7 +34,7 @@ openssl req -newkey ec $ec -keyout s.key -out s.csr -subj "/CN=localhost"
 openssl x509 -req -in s.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out s.pem -days 3 -extfile <(printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n')
 openssl req -x509 -newkey ec $ec -keyout b.key -out b.pem -days 3 -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost"; } 2> /dev/null
 mkfifo in; python3 "$here/scripts/tests/mail-pop3-server.py" "$D/dir" < in > ports 2> server.err & srv=$!; exec 9> in
-for i in $(seq 50); do [ "$(wc -l < ports)" = 6 ] && break; sleep .1; done
+for i in $(seq 50); do [ "$(wc -l < ports)" = 7 ] && break; sleep .1; done
 export SSL_CERT_FILE=$D/dir/ca.pem ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 LC_ALL=C.UTF-8 GIO_USE_VFS=local
 fresh() { rm -rf --one-file-system "$M/home"; mkdir -p "$M/home/run"; chmod 700 "$M/home/run"; export HOME=$M/home XDG_CONFIG_HOME=$M/home/.config XDG_DATA_HOME=$M/home/.local/share XDG_CACHE_HOME=$M/home/.cache XDG_RUNTIME_DIR=$M/home/run; }
 one() { timeout "${T:-600}" "$1/t" "$2" "$D/dir" ${3:-} < /dev/null > "$D/out" 2> "$D/err"; r=$?; [ -z "${SHOW:-}" ] || cat "$D/err"; cat "$D/err" >> "$D/errs"; return $r; }
@@ -77,18 +77,19 @@ damage	popbox.c	if (whole && files->len && inbox && sent)	if (0)
 damage	popbox.c	if (kept_already(b, sizes, raw, uid)) {	if (1) {
 mail	popbox.c	ok = delete_uid(b, f->id, uid, gone) || disk_error(err);	move_uid(b, f->id, uid, f->id);
 many	popbox.c	if (m->settled && !must &&	if (0 &&
-setup	account.c	CfgServer *in = c.in.ok && a->want != IN_POP ?	CfgServer *in = c.in.ok && !c.pop.ok ?
+setup	account.c	const CfgServer *in = a->want == IN_POP ? &c.pop : &c.in;	const CfgServer *in = c.pop.ok ? &c.pop : &c.in;
+setup	account.c	nobody_at(a->imap_host, 993) && nobody_at(a->imap_host, 143));	1);
+setup	account.c	c->oauth_only |= c->which != 3;	c->oauth_only = TRUE;
 setup	account.c	there = e && e->code == MAIL_ERR_POP3;	there = 0;
 quit	popbox.c	g_ptr_array_sort(go, last_first);	;
 names	popbox.c	v->numbers = only_numbers(count, names);	v->numbers = FALSE;
 names	popbox.c	if (was) {	if (0) {
-listing	popbox.c	*whole = FALSE;	;
+listing	popbox.c	whole = list_files(acct, ".eml", files);	list_files(acct, ".eml", files);
 index	popbox.c	if (whole && files->len) {	if (0) {
 stale	popbox.c	if (!in_it)	if (0)
 hidden	store.c	"UPDATE msgs SET flags=flags & ~1024 WHERE (flags & 1024)!=0;"	""
 short	popbox.c	|| h->told >= TELL_MOST || h->part)	|| h->told >= TELL_MOST)
 clock	popbox.c	(h->at <= v->newest - days || h->day <= v->days - a->pop_days);	1;
-clock	popbox.c	at = MAX(now > NO_CLOCK ? now : 0, came);	at = now;
 alone	popbox.c	flock(h->fd, LOCK_EX | LOCK_NB) != 0 &&	0 &&
 unread	popbox.c	gboolean good = raw && !strcmp(whole, h->whole);	gboolean good = TRUE;
 faults	popbox.c	if (b->copy_uid) {              /* (still to be written down: keep_copy) */	if (0) {
@@ -120,7 +121,7 @@ words() { case $1 in
 	unread) echo "a file with a bad place: Mail goes on, and fetches it again" ;;
 	faults) echo "every call to the store and the disk failing, one after another: nothing is missing afterwards" ;;
 	many) echo "a long list: compared in a time that grows with its length" ;;
-	setup) echo "setting up: IMAP first, POP3 where only that answers" ;;
+	setup) echo "setting up: IMAP first, POP3 only where nobody at all answers for IMAP" ;;
 	esac; }
 for c in ${CASES:-signing bytes cut quit names trouble rules disk damage listing index stale hidden short clock mail twice alone unread many setup faults killed}; do
 	[ "$c" = killed ] && continue

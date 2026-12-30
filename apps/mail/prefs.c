@@ -1292,6 +1292,7 @@ typedef struct {
 	char *log;
 	gboolean ok, no_uidl;
 	GThread *thread;
+	gint stop;                     /* 1: the sheet is gone, and nobody waits for the thread's answer */
 } Setup;
 
 static gboolean setup_done_cb(gpointer u);
@@ -1346,14 +1347,16 @@ static gpointer setup_thread(gpointer u)
 	Account *a = s->a;
 	GString *log = g_string_new(NULL);
 	gboolean ok = TRUE;
+	a->stop = &s->stop;
 	if (!a->imap_host || !*a->imap_host)
 		ok = autoconfig_find(a, log, &s->err);
-	if (ok) {
+	if (ok && !g_atomic_int_get(&s->stop)) {
 		ok = account_try_in(a, s->pass, s->bearer, &s->no_uidl, &s->err);
 		if (!ok && s->err->code == MAIL_ERR_CERT)
 			s->cert = conn_take_cert_problem();
 	}
-	if (ok) {
+	a->stop = NULL;
+	if (ok && !g_atomic_int_get(&s->stop)) {
 		ok = account_try_smtp(a, s->pass, s->bearer, &s->err);
 		if (!ok && s->err->code == MAIL_ERR_CERT)
 			s->cert = conn_take_cert_problem();
@@ -1382,10 +1385,10 @@ static void on_kind_changed(GtkComboBox *c, Setup *s)
 {
 	(void)c;
 	int kind = setup_kind(s);
-	gtk_label_set_text(GTK_LABEL(s->in_caption), kind == IN_POP ? _("Incoming (POP3)") : _("Incoming (IMAP)"));
+	gtk_label_set_text(GTK_LABEL(s->in_caption), kind == IN_POP ? _("Incoming (POP3)") : kind == IN_IMAP ? _("Incoming (IMAP)") : _("Incoming (IMAP or POP3)"));
 	gtk_label_set_text(GTK_LABEL(s->kind_note), kind == IN_POP ? _("New messages are copied to this computer, and your mailboxes are only here.")
 							   : kind == IN_IMAP ? _("Your mail stays on the server, and looks the same on all your devices.")
-									     : _("Mail uses IMAP, or POP3 where there’s nothing else."));
+									     : _("Mail uses IMAP. If it finds only POP3, it asks you first."));
 	/* (the usual port goes with it) */
 	static const char *const PORT[][2] = {{"993", "995"}, {"143", "110"}};
 	for (int i = 0; i < 2 && kind != IN_ANY; i++)
@@ -1396,9 +1399,6 @@ static void on_kind_changed(GtkComboBox *c, Setup *s)
 static void show_manual(Setup *s, Account *a)
 {
 	s->manual_shown = TRUE;
-	/* (what was found or tried is shown as what it is) */
-	if (a && a->pop && gtk_widget_get_visible(s->kind))
-		gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->kind), "pop3");
 	gtk_entry_set_text(GTK_ENTRY(s->ihost), a && a->imap_host ? a->imap_host : "");
 	gtk_entry_set_text(GTK_ENTRY(s->ohost), a && a->smtp_host ? a->smtp_host : "");
 	const char *email = gtk_entry_get_text(GTK_ENTRY(s->email));
@@ -1561,7 +1561,20 @@ static gboolean setup_done_cb(gpointer u)
 	Setup *s = u;
 	g_thread_join(s->thread);
 	s->thread = NULL;
+	if (g_atomic_int_get(&s->stop)) {
+		setup_free(s);
+		return G_SOURCE_REMOVE;
+	}
 	gboolean ok = s->ok;
+	/* (found, not chosen: an account stays what it's made, so it's asked first) */
+	if (ok && s->a->pop && s->a->want == IN_ANY &&
+	    !ask_first(GTK_WINDOW(s->dlg), s->a->pop_alone ? _("This server only answered for POP3. Set it up that way?")
+							   : _("This is a POP3 server. Set the account up that way?"),
+		       _("New messages are copied to this computer, and stay on the server too until you choose otherwise in Mail’s Preferences. "
+			 "Your mailboxes, drafts and sent messages are only here."), _("Use POP3"))) {
+		ok = FALSE;
+		g_set_error_literal(&s->err, MAIL_ERROR, MAIL_ERR_CANCELLED, _("The account wasn’t added."));
+	}
 	if (ok && s->a->pop && s->no_uidl &&
 	    !ask_first(GTK_WINDOW(s->dlg), _("This server can’t leave your messages where they are."),
 		       _("It doesn’t say which messages are new, so Mail would fetch all of them again each time. Mail can move them to this "
@@ -1574,7 +1587,6 @@ static gboolean setup_done_cb(gpointer u)
 		s->a = NULL;
 		if (a->pop && s->no_uidl)
 			a->pop_leave = FALSE;
-		gboolean told = a->pop && a->want == IN_ANY;    /* (found, not chosen) */
 		if (!a->desc || !*a->desc) {
 			g_free(a->desc);
 			a->desc = g_strdup(s->provider && s->provider->imap_host ? s->provider->label : a->email);
@@ -1604,18 +1616,8 @@ static gboolean setup_done_cb(gpointer u)
 			fill_account_list();
 			fill_sig_list();
 		}
-		GtkWindow *over = gtk_window_get_transient_for(GTK_WINDOW(s->dlg));
 		gtk_widget_destroy(s->dlg);
 		setup_free(s);
-		if (told) {
-			char *t = g_strdup_printf(a->pop_leave ? _("%s offers only POP3. Mail copies new messages to this computer and leaves them on the server too. "
-								   "Your mailboxes, drafts and sent messages are only here. When messages go from the server is "
-								   "in Mail’s Preferences, under Accounts.")
-							       : _("%s offers only POP3. Mail moves your messages to this computer, and your mailboxes, drafts "
-								   "and sent messages are only here."), a->imap_host);
-			message_dialog(over, GTK_MESSAGE_INFO, _("This is a POP3 account."), t);
-			g_free(t);
-		}
 		return G_SOURCE_REMOVE;
 	}
 	g_clear_pointer(&s->log, g_free);
@@ -1677,14 +1679,9 @@ static gboolean setup_done_cb(gpointer u)
 	if (!s->manual_shown && !known && !s->bearer) {
 		show_manual(s, s->a);
 	} else if (s->manual_shown && s->a) {
-		/* (one that turned out to be POP3, or to want STARTTLS, says so) */
-		if (s->a->pop && setup_kind(s) != IN_POP) {
-			char port[16];
-			g_snprintf(port, sizeof port, "%d", s->a->imap_port);
-			gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->kind), "pop3");
-			gtk_entry_set_text(GTK_ENTRY(s->iport), port);
-		}
-		gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->isec), s->a->imap_sec == SEC_STARTTLS ? "starttls" : "tls");
+		/* (one that turned out to want STARTTLS says so. The port stays what was typed, though Mail may have looked at others) */
+		if (atoi(gtk_entry_get_text(GTK_ENTRY(s->iport))) == s->a->imap_port)
+			gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->isec), s->a->imap_sec == SEC_STARTTLS ? "starttls" : "tls");
 		gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->osec), s->a->smtp_sec == SEC_STARTTLS ? "starttls" : "tls");
 	}
 	account_free(s->a);
@@ -1815,9 +1812,15 @@ static void on_setup_response(GtkDialog *d, int r, Setup *s)
 		gtk_widget_grab_focus(s->name);
 		return;
 	}
-	if (s->busy)
-		return;   /* (wait for the thread) */
+	if (s->busy && !s->thread)
+		return;   /* (Browser has the sign-in, and that has a Cancel of its own) */
 	gtk_widget_destroy(s->dlg);
+	if (s->thread) {
+		/* (servers may take their time to answer, and nobody has to wait for that: setup_done_cb clears up) */
+		s->dlg = NULL;
+		g_atomic_int_set(&s->stop, 1);
+		return;
+	}
 	setup_free(s);
 }
 

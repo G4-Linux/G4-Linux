@@ -193,6 +193,7 @@ void conn_wake(Conn *c);                 /* from another thread: a waiting read 
 gboolean conn_woken(Conn *c);
 const char *conn_tls_summary(Conn *c);   /* "TLS 1.3, X25519MLKEM768 (post-quantum)" */
 CertInfo *conn_take_cert_problem(void);  /* this thread's last refused certificate */
+int conn_why_not(void);                  /* why this thread's last conn_open found nobody: ECONNREFUSED and so on; 0: somebody was there */
 void tls_trust(const char *host, int port, const char *sha256);
 gboolean tls_is_trusted(const char *host, int port, const char *sha256);
 
@@ -316,7 +317,11 @@ typedef struct Account {
 	gboolean pop_leave;            /* messages stay on the server: */
 	int pop_days;                  /* for so many days (0: always), */
 	gboolean pop_follow;           /* or until they're deleted here */
-	enum { IN_ANY, IN_IMAP, IN_POP } want;   /* while it's set up: which kind is looked for (any: IMAP first) */
+	/* while it's set up: which kind is looked for (any: IMAP first); whether its server answered for POP3, and nobody for IMAP; and
+	 * what turns 1 when it isn't wanted any more */
+	enum { IN_ANY, IN_IMAP, IN_POP } want;
+	gboolean pop_alone;
+	const gint *stop;
 	char *imap_host, *imap_user;   /* the incoming server, IMAP or POP3 */
 	int imap_port;
 	Security imap_sec;

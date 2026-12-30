@@ -13,7 +13,7 @@ make -s -j3 WEBKIT=0 CFLAGS="$C" LDFLAGS="$C" g4-mail > $W/build.log 2>&1 || { t
 P="gtk+-3.0 x11 gio-2.0 sqlite3 openssl libcurl"
 F="-std=gnu11 -Wall -Wextra -I. -I../keychain -DHAVE_KEYCHAIN $(pkg-config --cflags $P)"
 cc $C $F '-DMAIL_OAUTH_CONF="/nowhere"' -Dmain=mail_main -c -o main-test.o main.c &&
-	cc $C $F -o mail-windows $S/scripts/tests/mail-windows.c $(ls *.o | grep -vE '^(main|test|bar-test)\.o$') $(pkg-config --libs $P) -lm || exit 1
+	cc $C $F -o mail-windows $S/scripts/tests/mail-windows.c -Wl,--wrap=account_try_in -Wl,--wrap=account_try_smtp $(ls *.o | grep -vE '^(main|test|bar-test)\.o$') $(pkg-config --libs $P) -lm || exit 1
 
 cat > $W/bin/g4-calendar <<'E'
 #!/bin/bash

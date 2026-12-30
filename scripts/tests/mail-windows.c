@@ -724,6 +724,21 @@ static void hang_up(int fd)
 		close(c);
 }
 
+/* The Add Account sheet as somebody comes to its form: another provider, and an address. */
+static void to_form(GtkWidget *d)
+{
+	GPtrArray *all = all_in(d);
+	GtkWidget *other = NULL;
+	for (guint i = 0; i < all->len; i++)
+		if (GTK_IS_LIST_BOX_ROW(all->pdata[i]))
+			other = all->pdata[i];
+	gtk_list_box_select_row(GTK_LIST_BOX(gtk_widget_get_parent(other)), GTK_LIST_BOX_ROW(other));
+	g_ptr_array_free(all, TRUE);
+	gtk_dialog_response(GTK_DIALOG(d), 2);
+	fill(d, (const char *const[]){"not a real one", "ana@localhost", "Ana", NULL});
+	gtk_dialog_response(GTK_DIALOG(d), 1);
+}
+
 /* The Add Account sheet closed (Esc) while Mail is signing in. */
 static int s_setup(int n)
 {
@@ -735,24 +750,14 @@ static int s_setup(int n)
 		g_snprintf(port, sizeof port, "%d", silent_port(&fd));
 		setup_account_sheet(main_window);
 		return 1;
-	case 1: {
+	case 1:
 		if (!(d = sheet()))
 			return 1;
-		GPtrArray *all = all_in(d);
-		GtkWidget *other = NULL;
-		for (guint i = 0; i < all->len; i++)
-			if (GTK_IS_LIST_BOX_ROW(all->pdata[i]))
-				other = all->pdata[i];
-		gtk_list_box_select_row(GTK_LIST_BOX(gtk_widget_get_parent(other)), GTK_LIST_BOX_ROW(other));
-		g_ptr_array_free(all, TRUE);
-		gtk_dialog_response(GTK_DIALOG(d), 2);
-		fill(d, (const char *const[]){"not a real one", "ana@localhost", "Ana", NULL});
-		gtk_dialog_response(GTK_DIALOG(d), 1);
+		to_form(d);
 		return 2;
-	}
 	case 2:
 		/* (nobody knows localhost's servers: it asks for them) */
-		if (!says(d, "Incoming (IMAP)") || !gtk_widget_get_sensitive(gtk_dialog_get_widget_for_response(GTK_DIALOG(d), 1)))
+		if (!says(d, "Incoming (IMAP or POP3)") || !gtk_widget_get_sensitive(gtk_dialog_get_widget_for_response(GTK_DIALOG(d), 1)))
 			return 2;
 		fill(d, (const char *const[]){"not a real one", "ana@localhost", "Ana", "ana", "1", "127.0.0.1", "ana", port, "127.0.0.1", NULL});
 		gtk_dialog_response(GTK_DIALOG(d), 1);
@@ -773,25 +778,107 @@ static int s_setup(int n)
 		gtk_window_close(GTK_WINDOW(d));
 		return 4;
 	case 4:
-		if (++waited < 20)
+		if (sheet() && ++waited < 20)
 			return 4;
+		check(!sheet(), "closing the sheet doesn't wait for the server");
 		g_unix_set_fd_nonblocking(fd, TRUE, NULL);
 		check(close(accept(fd, NULL, NULL)) == 0, "the server hangs up");
 		return 5;
 	case 5:
 		hang_up(fd);
-		if (++waited < 50)
+		if (++waited < 60)
 			return 5;
-		check(sheet() == d && says(d, "Incoming (IMAP)"), "closing the sheet waits for the answer: it's still there, to try again");
-		if (sheet() != d)
-			return DONE;
-		gtk_window_close(GTK_WINDOW(d));
+		check(!sheet() && accounts->len == 2, "and what it said is of no interest any more");
+	}
+	return DONE;
+}
+
+/* A server that has only POP3 (how that's found out is mail-pop3.sh's): it's asked first. */
+static int pop_only;    /* 1: and it refuses the password */
+gboolean __real_account_try_in(Account *a, const char *secret, gboolean bearer, gboolean *no_uidl, GError **err);
+gboolean __real_account_try_smtp(Account *a, const char *secret, gboolean bearer, GError **err);
+gboolean __wrap_account_try_in(Account *a, const char *secret, gboolean bearer, gboolean *no_uidl, GError **err);
+gboolean __wrap_account_try_smtp(Account *a, const char *secret, gboolean bearer, GError **err);
+gboolean __wrap_account_try_in(Account *a, const char *secret, gboolean bearer, gboolean *no_uidl, GError **err)
+{
+	if (!pop_only)
+		return __real_account_try_in(a, secret, bearer, no_uidl, err);
+	a->pop = a->pop_alone = TRUE;
+	a->imap_port = 995;
+	if (pop_only == 1)
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_AUTH, "no");
+	return pop_only > 1;
+}
+gboolean __wrap_account_try_smtp(Account *a, const char *secret, gboolean bearer, GError **err)
+{
+	return pop_only || __real_account_try_smtp(a, secret, bearer, err);
+}
+
+static const char *kind_of(GtkWidget *d)
+{
+	GPtrArray *all = all_in(d);
+	const char *id = NULL;
+	for (guint i = 0; i < all->len; i++)
+		if (GTK_IS_COMBO_BOX(all->pdata[i]) && strstr("any imap pop3", gtk_combo_box_get_active_id(all->pdata[i])))
+			id = gtk_combo_box_get_active_id(all->pdata[i]);
+	g_ptr_array_free(all, TRUE);
+	return id;
+}
+
+static int s_only_pop(int n)
+{
+	static int waited;
+	static GtkWidget *d;
+	int sheets;
+	GtkWidget *top = sheet_n(&sheets);
+	switch (n) {
+	case 0:
+		setup_account_sheet(main_window);
+		return 1;
+	case 1:
+		if (!(d = top))
+			return 1;
+		to_form(d);
+		return 2;
+	case 2:
+		if (!says(d, "Incoming (IMAP or POP3)") || !gtk_widget_get_sensitive(gtk_dialog_get_widget_for_response(GTK_DIALOG(d), 1)))
+			return 2;
+		pop_only = 1;
+		fill(d, (const char *const[]){"not a real one", "ana@localhost", "Ana", "ana", "465", "127.0.0.1", "ana", "993", "127.0.0.1", NULL});
+		gtk_dialog_response(GTK_DIALOG(d), 1);
+		return 3;
+	case 3:
+		if (!says(d, "password was refused"))
+			return 3;
+		check(sheets == 1 && !g_strcmp0(kind_of(d), "any"), "a wrong password doesn't make it a POP3 account");
+		pop_only = 2;
+		gtk_dialog_response(GTK_DIALOG(d), 1);
+		return 4;
+	case 4:
+	case 6: {
+		GtkWidget *q = NULL;
+		GList *l = gtk_window_list_toplevels();
+		for (GList *k = l; k; k = k->next)
+			if (GTK_IS_MESSAGE_DIALOG(k->data) && gtk_widget_get_visible(k->data))
+				q = k->data;
+		g_list_free(l);
+		if (!q)
+			return n;
+		check(says(q, "only answered for POP3") && accounts->len == 2, "only POP3 answers: Mail asks first");
+		answer(q, n == 4 ? GTK_RESPONSE_CANCEL : GTK_RESPONSE_OK);
+		return n + 1;
+	}
+	case 5:
+		if (sheets != 1 || !says(d, "wasn’t added"))
+			return 5;
+		check(accounts->len == 2 && !g_strcmp0(kind_of(d), "any"), "Cancel: there's no account, and the form is as it was");
+		gtk_dialog_response(GTK_DIALOG(d), 1);
 		return 6;
-	case 6:
-		hang_up(fd);
-		if (sheet() && ++waited < 70)
-			return 6;
-		check(!sheet(), "then it closes");
+	case 7:
+		if (sheet() && ++waited < 20)
+			return 7;
+		check(!sheet() && accounts->len == 3 && ((Account *)accounts->pdata[2])->pop && ((Account *)accounts->pdata[2])->pop_leave,
+		      "and else it's a POP3 account that leaves its messages there");
 	}
 	return DONE;
 }
@@ -950,6 +1037,7 @@ static const struct {
 	{"twice", s_twice, NULL},
 	{"setup", s_setup, NULL},
 	{"pop3", s_pop3, NULL},
+	{"only-pop", s_only_pop, NULL},
 	{"outbox", s_outbox, NULL},
 	{"off", s_off, s_off_after},
 	{"closed", s_closed, NULL},

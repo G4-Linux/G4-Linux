@@ -3,7 +3,7 @@
 # A make-believe POP3 server that can go wrong in every way a real one does, for mail-pop3.sh; and what else an account needs
 # beside it: somebody to send to (SMTP), and the settings of a few made-up domains (HTTPS).
 #   mail-pop3-server.py DIR      prints "NAME PORT" for each: pops (TLS at once), pop (STLS), bare (no TLS at all), badcert,
-#                                smtp, web; then serves until its input ends
+#                                imaps, smtp, web; then serves until its input ends
 # In DIR: s.pem s.key b.pem b.key the certificates; box/ the mailbox, a file for each message, "00001,NAME" (NAME: its UIDL);
 # conf, read anew for every connection, one line for each thing that's different from a good server:
 #   no-capa no-stls no-uidl no-top no-user no-plain pipelining xoauth2 apop      what it offers
@@ -19,6 +19,7 @@
 #   short N          message 1 comes with only N % of it, and a proper end      stat N    STAT claims N messages
 #   forget           QUIT is answered, and nothing is removed    quit-cut      QUIT isn't answered, and all is removed
 #   quit-err         QUIT: -ERR, and nothing is removed          no-sizes      LIST: -ERR
+#   imap WHAT        the IMAP server beside it: ok; "NO [INUSE] text" and the like as the answer to a sign-in; bye; hangs-up
 #   many N           N messages that aren't files, "m00000001" and so on
 # log: what was said to it, without passwords. The password is "Ruru at midnight 7"; the token "made-up-token".
 import base64, hashlib, os, re, socket, ssl, sys, threading, time
@@ -251,6 +252,23 @@ def pop(s, how):
         s.close()
 
 
+def imap(s, how):
+    """Just enough to sign in, or not."""
+    what = conf().get("imap", "ok")
+    s = good.wrap_socket(s, server_side=True)
+    f = s.makefile("rwb", 0)
+    if what == "hangs-up":
+        return
+    f.write(b"* BYE too many at once\r\n" if what == "bye" else b"* OK [CAPABILITY IMAP4rev1] ready\r\n")
+    while what != "bye" and (line := f.readline()):
+        w = line.split()
+        log("IMAP", w[1].decode())
+        if w[1] in (b"LOGIN", b"AUTHENTICATE") and what != "ok":
+            f.write(w[0] + b" " + what.encode() + b"\r\n")
+        else:
+            f.write((b"* CAPABILITY IMAP4rev1\r\n" if w[1] == b"CAPABILITY" else b"") + w[0] + b" OK done\r\n")
+
+
 def smtp(s, how):
     s = good.wrap_socket(s, server_side=True)
     f = s.makefile("rwb", 0)
@@ -309,7 +327,7 @@ def serve(l, talk, how):
 if __name__ == "__main__":
     os.makedirs(f"{D}/box", exist_ok=True)
     os.makedirs(f"{D}/web", exist_ok=True)
-    for name, talk in ("pops", pop), ("pop", pop), ("bare", pop), ("badcert", pop), ("smtp", smtp), ("web", web):
+    for name, talk in ("pops", pop), ("pop", pop), ("bare", pop), ("badcert", pop), ("imaps", imap), ("smtp", smtp), ("web", web):
         l = socket.create_server(("127.0.0.1", 0), backlog=64)
         threading.Thread(target=serve, args=(l, talk, name), daemon=True).start()
         print(name, l.getsockname()[1], flush=True)

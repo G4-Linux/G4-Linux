@@ -117,6 +117,10 @@ Built and tested against stand-ins; waiting only for G4 Linux's own registration
 - A message is a file, `~/.local/share/g4linux/mail/local/ACCOUNT/NUMBER.eml`, and keeps its number wherever it's moved. Backups
   copies those and the store. The words to search are in `~/.cache/g4linux/mail/words.db`, made again from the files.
 - An account stays IMAP or POP3 as it was made (`IncomingType=pop3`, `LeaveOnServer`, `RemoveAfterDays`, `RemoveWhenDeleted`).
+- Which kind: IMAP, unless POP3 was chosen. POP3 is looked for only where nobody at all answers at 993 and 143 (refused, or no
+  such name; not slow, busy or hanging up), or where the published settings have nothing else and no IMAP server was found;
+  and then it's asked first. While an account is set up the hosts of a domain are asked side by side, each no further once it
+  has timed out; Cancel closes the sheet at once, and the thread's answer is thrown away.
 - With a removed account its files go into the Trash as a folder of .eml files.
 - What can't be read isn't taken for what isn't there: a list out of the store that breaks off says so (`uids_from`), and then
   nothing is taken for a stray or for missing. Mail's start removes no message file: one that seems to be a double goes into

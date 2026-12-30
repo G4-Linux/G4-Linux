@@ -495,7 +495,7 @@ static void cfg_end(GMarkupParseContext *ctx, const char *name, gpointer u, GErr
 	if (c->host && c->port > 0 && (tls || starttls)) {
 		CfgServer *v = c->which == 1 ? &c->in : c->which == 3 ? &c->pop : &c->out;
 		if (!c->password) {
-			c->oauth_only = TRUE;
+			c->oauth_only |= c->which != 3;         /* (POP3 is only the second choice: IMAP may be there all the same) */
 		} else {
 			v->host = g_strdup(c->host);
 			v->port = c->port;
@@ -528,31 +528,40 @@ static char *fill_in(const char *pattern, const char *email)
 	return g_string_free(o, FALSE);
 }
 
-static gboolean apply_config(Account *a, const char *xml, gboolean *oauth)
+static void take_servers(Account *a, const CfgServer *in, const CfgServer *out, gboolean pop, const char *email)
+{
+	char *in_host = in->ok ? fill_in(in->host, email) : NULL, *in_user = in->ok ? fill_in(in->user, email) : NULL;
+	char *out_host = fill_in(out->host, email), *out_user = fill_in(out->user, email);
+	a->pop = pop;
+	g_free(a->imap_host);
+	a->imap_host = in_host;
+	a->imap_port = in->port;
+	a->imap_sec = in->sec;
+	g_free(a->imap_user);
+	a->imap_user = in_user;
+	g_free(a->smtp_host);
+	a->smtp_host = out_host;
+	a->smtp_port = out->port;
+	a->smtp_sec = out->sec;
+	g_free(a->smtp_user);
+	a->smtp_user = out_user;
+}
+
+/* The servers of a settings file, into A. If it has no IMAP, what it does have is kept in ASIDE: many such files are old, and the
+ * provider has had IMAP for years. */
+static gboolean apply_config(Account *a, const char *xml, gboolean *oauth, Account *aside)
 {
 	Cfg c = {0};
 	GMarkupParser p = {cfg_start, cfg_end, cfg_text, NULL, NULL};
 	GMarkupParseContext *ctx = g_markup_parse_context_new(&p, 0, &c, NULL);
 	g_markup_parse_context_parse(ctx, xml, -1, NULL);
 	g_markup_parse_context_free(ctx);
-	/* IMAP, or POP3 if that's all there is (or what's wanted) */
-	CfgServer *in = c.in.ok && a->want != IN_POP ? &c.in : c.pop.ok && a->want != IN_IMAP ? &c.pop : NULL;
-	gboolean ok = in && c.out.ok;
-	if (ok) {
-		a->pop = in == &c.pop;
-		g_free(a->imap_host);
-		a->imap_host = fill_in(in->host, a->email);
-		a->imap_port = in->port;
-		a->imap_sec = in->sec;
-		g_free(a->imap_user);
-		a->imap_user = fill_in(in->user, a->email);
-		g_free(a->smtp_host);
-		a->smtp_host = fill_in(c.out.host, a->email);
-		a->smtp_port = c.out.port;
-		a->smtp_sec = c.out.sec;
-		g_free(a->smtp_user);
-		a->smtp_user = fill_in(c.out.user, a->email);
-	}
+	const CfgServer *in = a->want == IN_POP ? &c.pop : &c.in;
+	gboolean ok = in->ok && c.out.ok;
+	if (ok)
+		take_servers(a, in, &c.out, a->want == IN_POP, a->email);
+	else if (c.out.ok && !aside->smtp_host)
+		take_servers(aside, a->want == IN_ANY ? &c.pop : &(CfgServer){0}, &c.out, a->want == IN_ANY && c.pop.ok, a->email);
 	if (oauth)
 		*oauth = !ok && c.oauth_only;
 	CfgServer *all[] = {&c.in, &c.out, &c.pop};
@@ -675,20 +684,28 @@ static gboolean begins_tls(Conn *c, int port)
 	return ok;
 }
 
-static gboolean answers_tls(const char *host, int port)
+/* Who's at a port: a server that begins TLS there, with a good certificate; somebody else, or one that hangs up; one that takes too
+ * long; nobody; or there's no such name at all. */
+typedef enum { PORT_GOOD, PORT_OTHER, PORT_SLOW, PORT_NOBODY, PORT_NO_NAME } PortIs;
+
+static PortIs ask_port(const char *host, int port)
 {
 	GError *e = NULL;
 	Conn *c = conn_open(host, port, port == 993 || port == 995 || port == 465, 8, &e);
-	if (c) {
-		gboolean ok = (port != 143 && port != 110) || begins_tls(c, port);
-		conn_close(c);
-		return ok;
-	}
+	int why = c ? 0 : conn_why_not();
+	PortIs is = why == ENOENT ? PORT_NO_NAME : why == ECONNREFUSED ? PORT_NOBODY
+		  : why == ETIMEDOUT || (e && e->code == MAIL_ERR_TIMEOUT) ? PORT_SLOW : PORT_OTHER;
+	if (c && ((port != 143 && port != 110) || begins_tls(c, port)))
+		is = PORT_GOOD;
+	conn_close(c);
 	g_clear_error(&e);
-	return FALSE;
+	return is;
 }
 
-static gboolean lookup_domain(Account *a, const char *domain, GString *log, gboolean *oauth)
+/* (setting an account up can be given up at any time) */
+static gboolean given_up(const Account *a) { return a->stop && g_atomic_int_get(a->stop); }
+
+static gboolean lookup_domain(Account *a, const char *domain, GString *log, gboolean *oauth, Account *aside)
 {
 	const char *base = g_getenv("G4_MAIL_ISPDB");
 	char *urls[] = {
@@ -698,10 +715,10 @@ static gboolean lookup_domain(Account *a, const char *domain, GString *log, gboo
 	};
 	gboolean ok = FALSE;
 	/* (with a test ISPDB, only it) */
-	for (gsize i = base && *base ? 2 : 0; i < G_N_ELEMENTS(urls) && !ok; i++) {
+	for (gsize i = base && *base ? 2 : 0; i < G_N_ELEMENTS(urls) && !ok && !given_up(a); i++) {
 		char *xml = https_get(urls[i], log);
 		if (xml)
-			ok = apply_config(a, xml, oauth);
+			ok = apply_config(a, xml, oauth, aside);
 		g_free(xml);
 	}
 	for (gsize i = 0; i < G_N_ELEMENTS(urls); i++)
@@ -709,41 +726,109 @@ static gboolean lookup_domain(Account *a, const char *domain, GString *log, gboo
 	return ok;
 }
 
-/* The usual names in DOMAIN, both or none: IMAP, or (POP) POP3. */
-static void guess_servers(Account *a, const char *domain, gboolean pop)
+/* A host that may be the one, asked at its two ports, one after the other: in a thread of its own. */
+typedef struct {
+	const Account *a;
+	char *host;
+	int ports[2], port;     /* PORT: the first of them that's good, or 0 */
+	gboolean nobody;        /* neither has anybody */
+	GThread *thread;
+} Asked;
+
+static gpointer ask_host(gpointer u)
 {
-	const char *in[] = {"imap", "mail", NULL}, *in3[] = {"pop", "pop3", "mail"}, *out[] = {"smtp", "mail"};
-	const int ports[] = {993, 143, 995, 110};       /* (TLS at once; or asked for) */
-	g_clear_pointer(&a->imap_host, g_free);
-	g_clear_pointer(&a->smtp_host, g_free);
-	for (int way = 0; way < 2; way++)
-		for (gsize i = 0; i < G_N_ELEMENTS(in) && !a->imap_host; i++) {
-			const char *name = (pop ? in3 : in)[i];
-			char *h = name ? g_strdup_printf("%s.%s", name, domain) : NULL;
-			int port = ports[2 * pop + way];
-			if (h && answers_tls(h, port)) {
-				a->pop = pop;
-				a->imap_host = h;
-				a->imap_port = port;
-				a->imap_sec = way ? SEC_STARTTLS : SEC_TLS;
-			} else {
-				g_free(h);
-			}
-		}
-	for (gsize i = 0; i < G_N_ELEMENTS(out) && a->imap_host && !a->smtp_host; i++) {
-		char *h = g_strdup_printf("%s.%s", out[i], domain);
-		if (answers_tls(h, 465)) {
-			a->smtp_host = h;
-			a->smtp_port = 465;
-			a->smtp_sec = SEC_TLS;
-		} else if (answers_tls(h, 587)) {
-			a->smtp_host = h;
-			a->smtp_port = 587;
-			a->smtp_sec = SEC_STARTTLS;
-		} else {
-			g_free(h);
-		}
+	Asked *k = u;
+	k->nobody = TRUE;
+	for (int i = 0; i < 2 && !k->port; i++) {
+		PortIs is = given_up(k->a) ? PORT_SLOW : ask_port(k->host, k->ports[i]);
+		k->port = is == PORT_GOOD ? k->ports[i] : 0;
+		k->nobody &= is == PORT_NOBODY || is == PORT_NO_NAME;
+		if (is == PORT_SLOW || is == PORT_NO_NAME)
+			break;          /* (its other port would only take as long again) */
 	}
+	return NULL;
+}
+
+/* Which of the hosts called NAMES in DOMAIN answers at one of PORTS: the first port first, then the first name. All are asked at
+ * once. NULL: none; and NOBODY says whether that's because nobody is there. */
+static char *who_answers(const Account *a, const char *domain, const char *const *names, const int ports[2], int *port, gboolean *nobody)
+{
+	Asked k[3];
+	int n = 0;
+	char *host = NULL;
+	for (; names[n] && n < 3; n++) {
+		k[n] = (Asked){.a = a, .host = g_strdup_printf("%s.%s", names[n], domain), .ports = {ports[0], ports[1]}};
+		k[n].thread = g_thread_new("mail-ask", ask_host, &k[n]);
+	}
+	for (int i = 0; i < n; i++) {
+		g_thread_join(k[i].thread);
+		*nobody &= k[i].nobody;
+	}
+	for (int way = 0; way < 2 && !host; way++)
+		for (int i = 0; i < n && !host; i++)
+			if (k[i].port == ports[way]) {
+				host = g_strdup(k[i].host);
+				*port = ports[way];
+			}
+	for (int i = 0; i < n; i++)
+		g_free(k[i].host);
+	return host;
+}
+
+/* The usual names in DOMAIN, for IMAP or (POP) POP3, into G: both servers, or only the incoming one, or none. NOBODY stays TRUE if
+ * nobody at all is there for incoming mail. */
+static void guess_servers(const Account *a, Account *g, const char *domain, gboolean pop, gboolean *nobody)
+{
+	static const char *const IN[] = {"imap", "mail", NULL}, *const IN3[] = {"pop", "pop3", "mail", NULL}, *const OUT[] = {"smtp", "mail", NULL};
+	static const int PORTS[][2] = {{993, 143}, {995, 110}, {465, 587}};     /* (TLS at once; or asked for) */
+	gboolean any = TRUE;
+	int port = 0;
+	char *in = who_answers(a, domain, pop ? IN3 : IN, PORTS[pop], &port, nobody);
+	if (!in)
+		return;
+	int out_port = 0;
+	char *out = who_answers(a, domain, OUT, PORTS[2], &out_port, &any);
+	if (g->imap_host && !out) {     /* (half of it is known already) */
+		g_free(in);
+		return;
+	}
+	g_free(g->imap_host);
+	g->imap_host = in;
+	g->imap_port = port;
+	g->imap_sec = port == 993 || port == 995 ? SEC_TLS : SEC_STARTTLS;
+	g->pop = pop;
+	g->smtp_host = out;
+	g->smtp_port = out ? out_port : 465;
+	g->smtp_sec = out_port == 587 ? SEC_STARTTLS : SEC_TLS;
+}
+
+/* Set up from what's been found: the user names as they are there, or the whole address. */
+static void use_found(Account *a, const Account *f)
+{
+	a->pop = f->pop;
+	a->imap_port = f->imap_port;
+	a->smtp_port = f->smtp_port;
+	a->imap_sec = f->imap_sec;
+	a->smtp_sec = f->smtp_sec;
+	g_free(a->imap_host);
+	g_free(a->smtp_host);
+	g_free(a->imap_user);
+	g_free(a->smtp_user);
+	a->imap_host = g_strdup(f->imap_host);
+	a->smtp_host = g_strdup(f->smtp_host);
+	a->imap_user = g_strdup(f->imap_user ? f->imap_user : a->email);
+	a->smtp_user = g_strdup(f->smtp_user ? f->smtp_user : a->email);
+}
+
+/* (the published settings don't have this kind of incoming server, but they do say where to send to) */
+static void sends_by(Account *f, const Account *aside)
+{
+	if (!f->imap_host || f->smtp_host || !aside->smtp_host)
+		return;
+	f->smtp_host = g_strdup(aside->smtp_host);
+	f->smtp_user = g_strdup(aside->smtp_user);
+	f->smtp_port = aside->smtp_port;
+	f->smtp_sec = aside->smtp_sec;
 }
 
 gboolean autoconfig_find(Account *a, GString *log, GError **err)
@@ -761,8 +846,9 @@ gboolean autoconfig_find(Account *a, GString *log, GError **err)
 	}
 	gboolean oauth = FALSE;
 	char *host_domain = NULL;       /* who keeps the domain's mail, if it's somebody else */
-	gboolean ok = lookup_domain(a, domain, log, &oauth);
-	if (!ok && !g_getenv("G4_MAIL_ISPDB")) {
+	Account *aside = account_new(), *found = account_new();         /* (no IMAP in the settings that are published; a guess) */
+	gboolean ok = lookup_domain(a, domain, log, &oauth, aside), half = FALSE;
+	if (!ok && !given_up(a) && !g_getenv("G4_MAIL_ISPDB")) {
 		/* where the domain's mail goes */
 		char *mx = mx_of(domain);
 		if (mx) {
@@ -781,7 +867,7 @@ gboolean autoconfig_find(Account *a, GString *log, GError **err)
 					ok = TRUE;
 				}
 			if (!ok && strcmp(mb, domain)) {
-				ok = lookup_domain(a, mb, log, &oauth);
+				ok = lookup_domain(a, mb, log, &oauth, aside);
 				host_domain = g_strdup(mb);
 			}
 			g_free(mb);
@@ -792,24 +878,37 @@ gboolean autoconfig_find(Account *a, GString *log, GError **err)
 		/* a guess, which must answer TLS with a good certificate: at the domain, then where its mail is kept
 		 * (an address at your own domain, whose mail a hosting company keeps: only its names have a certificate) */
 		const char *where[] = {domain, host_domain};
-		g_clear_pointer(&a->imap_host, g_free);
-		for (int pop = a->want == IN_POP; pop <= (a->want != IN_IMAP); pop++)
-			for (gsize i = 0; i < G_N_ELEMENTS(where) && !(a->imap_host && a->smtp_host); i++)
-				if (where[i])
-					guess_servers(a, where[i], pop);
-		ok = a->imap_host && a->smtp_host;
-		if (ok) {
-			g_free(a->imap_user);
-			g_free(a->smtp_user);
-			a->imap_user = g_strdup(a->email);
-			a->smtp_user = g_strdup(a->email);
-		}
+		gboolean nobody = TRUE;
+		for (gsize i = 0; i < G_N_ELEMENTS(where) && a->want != IN_POP && !found->smtp_host && !given_up(a); i++)
+			if (where[i])
+				guess_servers(a, found, where[i], FALSE, &nobody);
+		sends_by(found, aside);
+		/* POP3 only if there's no IMAP: as it's published; or by a guess, if nobody at all answers for IMAP (one that's slow, busy
+		 * or out of order now may be there tomorrow, and the account stays what it's made) */
+		if (!found->imap_host && aside->imap_host)
+			use_found(found, aside);
+		for (gsize i = 0; i < G_N_ELEMENTS(where) && a->want != IN_IMAP && (a->want == IN_POP || nobody) && !found->smtp_host && !given_up(a); i++)
+			if (where[i] && (!found->imap_host || found->pop))
+				guess_servers(a, found, where[i], TRUE, &(gboolean){TRUE});
+		sends_by(found, aside);
+		ok = found->imap_host && found->smtp_host;
+		half = !ok && found->imap_host;
+		if (ok || half)         /* (what's been found is shown, to fill in the rest) */
+			use_found(a, found);
+		a->pop_alone = ok && a->pop && !aside->imap_host;
 		if (log)
-			g_string_append_printf(log, "guessing: %s\n", ok ? "found servers" : "nothing answered");
+			g_string_append_printf(log, "guessing: %s\n", ok ? "found servers" : half ? "found only the incoming one" : "nothing answered");
 	}
+	account_free(aside);
+	account_free(found);
+	if (given_up(a)) {
+		g_set_error_literal(err, MAIL_ERROR, MAIL_ERR_CANCELLED, _("The account wasn’t added."));
+		ok = FALSE;
+	} else
 	if (!ok)
 		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO,
 			    oauth ? _("Your provider only lets mail programs sign in through its own web page (OAuth2), which Mail can’t do yet.")
+			    : half ? _("Mail found the incoming server for %s, but not the outgoing (SMTP) one. Enter it below.")
 				  : _("Mail couldn’t find the settings for %s. Enter them below."), domain);
 	g_free(host_domain);
 	g_free(domain);
@@ -887,6 +986,13 @@ static Pop *try_pop(Account *a, int port, Security *sec, const char *secret, gbo
 	return p;
 }
 
+static gboolean nobody_at(const char *host, int port)
+{
+	Conn *c = conn_open(host, port, FALSE, 8, NULL);
+	conn_close(c);
+	return !c && conn_why_not() == ECONNREFUSED;
+}
+
 gboolean account_try_in(Account *a, const char *secret, gboolean bearer, gboolean *no_uidl, GError **err)
 {
 	GError *e = NULL, *e2 = NULL;
@@ -898,10 +1004,12 @@ gboolean account_try_in(Account *a, const char *secret, gboolean bearer, gboolea
 		if (im)
 			tls = g_strdup(imap_tls_summary(im));
 		imap_close(im);
-		/* (nobody's there, or nobody who speaks IMAP: only then is POP3 looked for) */
+		/* (nobody at all is there for IMAP, or it's a POP3 server that answers: only then is POP3 looked for. A server that's busy,
+		 * slow or hangs up is there; and those Mail knows have IMAP) */
 		gboolean usual = a->imap_port == 993 || a->imap_port == 143, there = e && e->code == MAIL_ERR_POP3;
-		gboolean nobody = there || (usual && e && (e->code == MAIL_ERR_NET || e->code == MAIL_ERR_TIMEOUT || e->code == MAIL_ERR_TLS));
-		if (im || a->want == IN_IMAP || !nobody) {
+		gboolean nobody = there || (usual && e && e->code == MAIL_ERR_NET && !provider_for_account(a) && a->want == IN_ANY &&
+					    nobody_at(a->imap_host, 993) && nobody_at(a->imap_host, 143));
+		if (im || a->want == IN_IMAP || !nobody || given_up(a)) {
 			if (e)
 				g_propagate_error(err, e);
 			g_free(a->tls_summary);
@@ -915,7 +1023,7 @@ gboolean account_try_in(Account *a, const char *secret, gboolean bearer, gboolea
 			g_clear_error(&e2);
 			p = try_pop(a, ports[i], &sec, secret, bearer, &e2);
 			if (second_counts(e2)) {
-				a->pop = TRUE;
+				a->pop = a->pop_alone = TRUE;
 				a->imap_port = ports[i];
 				a->imap_sec = sec;
 				g_clear_error(&e);

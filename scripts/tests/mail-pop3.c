@@ -2,6 +2,7 @@
 /* mail-pop3.sh's: Mail and a POP3 server that goes wrong (mail-pop3-server.py). Mail's own code but the window, which this file
  * stands in for. One case for each run:   mail-pop3 CASE DIR   with the server's ports in DIR/ports. */
 #include "mail.h"
+#include <arpa/inet.h>
 #include <glib/gstdio.h>
 #include <dirent.h>
 #include <errno.h>
@@ -46,6 +47,7 @@ static struct {
 	gint64 ahead;           /* the clock, in seconds */
 	char what[200];         /* the last that failed */
 	GString *synced;        /* folders whose names were put on the disk, a line for each */
+	int ports[4][2];        /* a port that's asked for, and the one that's really there for it (0: nobody) */
 } fault = {.file_fd = -1};
 
 static gboolean goes_wrong(const char *what, const char *more)
@@ -190,6 +192,25 @@ struct dirent64 *__wrap_readdir64(DIR *d)
 		return NULL;
 	}
 	return __real_readdir64(d);
+}
+
+int __real_connect(int fd, const struct sockaddr *a, socklen_t n);
+int __wrap_connect(int fd, const struct sockaddr *a, socklen_t n);
+int __wrap_connect(int fd, const struct sockaddr *a, socklen_t n)
+{
+	struct sockaddr_storage to = {0};
+	in_port_t *port = a->sa_family == AF_INET ? &((struct sockaddr_in *)&to)->sin_port : a->sa_family == AF_INET6 ? &((struct sockaddr_in6 *)&to)->sin6_port : NULL;
+	memcpy(&to, a, MIN(n, sizeof to));
+	for (gsize i = 0; port && i < G_N_ELEMENTS(fault.ports); i++)
+		if (fault.ports[i][0] && ntohs(*port) == fault.ports[i][0]) {
+			if (!fault.ports[i][1]) {
+				errno = ECONNREFUSED;
+				return -1;
+			}
+			*port = htons((in_port_t)fault.ports[i][1]);
+			break;
+		}
+	return __real_connect(fd, (struct sockaddr *)&to, n);
 }
 
 gint64 __real_g_get_real_time(void);
@@ -675,7 +696,9 @@ static void t_cut(int step)
 			CHECK(r != MAIL_ERR_DISK && r != MAIL_ERR_AUTH, "cut at %d: code %d", n, r);
 			conf("%s", W[k].with);
 			for (int i = 0; i < 2; i++) {
-				r = visit(a, NULL, NULL);
+				/* (the server may not have noticed yet that the last one is over) */
+				for (int w = 0; (r = visit(a, NULL, NULL)) == MAIL_ERR_BUSY && w < 100; w++)
+					g_usleep(20000);
 				CHECK(r == -1, "after a cut at %d (%s): code %d", n, W[k].with, r);
 			}
 			char *what = g_strdup_printf("cut at %d of %d (%s)", n, all, W[k].with);
@@ -735,6 +758,13 @@ static void t_quit(void)
 	int code = visit(p, NULL, NULL);
 	CHECK(falling("DELE "), "from the highest number down, should a server count anew at once");
 	CHECK(code == -1 && !left_there() && heard("REMOVED 250") == 2 && heard("REMOVED 100") == 1 && !heard("RETR"), "600 removed: %d left, %d and %d", left_there(), code, heard("REMOVED"));
+	few(5);
+	p = account("quitfew", "pops");
+	p->pop_leave = FALSE;
+	quiet();
+	conf("%s", "");
+	visit(p, NULL, NULL);
+	CHECK(falling("DELE ") && !left_there(), "...and so it is with a few");
 	/* the server had removed them, and has another message by the same name when Mail comes back */
 	few(1);
 	Account *a = account("quitname", "pops");
@@ -749,18 +779,20 @@ static void t_quit(void)
 	CHECK(h->len == 2, "the new one, by the old one's name: %u here", h->len);
 	g_ptr_array_free(h, TRUE);
 	/* ...one that's just as long, and by now messages are to be left there */
-	few(1);
-	a = account("quitkept", "pops");
-	a->pop_leave = FALSE;
-	conf("names-are-numbers;quit-cut");
-	visit(a, NULL, NULL);
-	letter(9, "U9", "KOWHAI");
-	a->pop_leave = TRUE;
-	conf("names-are-numbers");
-	visit(a, NULL, NULL);
-	h = here(a);
-	CHECK(h->len == 2 && left_there() == 1, "the new one, as long, by the old one's name: %u here", h->len);
-	g_ptr_array_free(h, TRUE);
+	for (int i = 0; i < 2; i++) {
+		few(1);
+		a = account(i ? "quitkept1" : "quitkept0", "pops");
+		a->pop_leave = FALSE;
+		conf(i ? "quit-cut" : "names-are-numbers;quit-cut");
+		visit(a, NULL, NULL);
+		letter(9, i ? "U1" : "U9", "KOWHAI");
+		a->pop_leave = TRUE;
+		conf(i ? "%s" : "names-are-numbers", "");
+		visit(a, NULL, NULL);
+		h = here(a);
+		CHECK(h->len == 2 && left_there() == 1, "the new one, as long, by the old one's name (%d): %u here", i, h->len);
+		g_ptr_array_free(h, TRUE);
+	}
 }
 
 static void t_names(void)
@@ -793,6 +825,21 @@ static void t_names(void)
 	all_here(a, all, "a name used again after it was gone, for a message as long");
 	g_ptr_array_free(all, TRUE);
 	popbox_memory_clear(&m);
+
+	/* one name that's used again, for a message of another length */
+	few(3);
+	a = account("reuse1", "pops");
+	conf("%s", "");
+	visit(a, NULL, NULL);
+	all = there();
+	g_unlink(f);
+	letter(7, "U1", "a longer subject than before");
+	now = there();
+	g_ptr_array_add(all, g_bytes_ref(now->pdata[2]));
+	g_ptr_array_free(now, TRUE);
+	visit(a, NULL, NULL);
+	all_here(a, all, "one name used again");
+	g_ptr_array_free(all, TRUE);
 
 	/* the server gives all its messages new names */
 	static const char *const TOP[] = {"", ";no-top", ";pipelining"};
@@ -1608,6 +1655,40 @@ static gboolean spoil(const char *name, int percent)
 }
 
 /* A damaged index, and nobody knows it yet: each message is here once, in its mailbox, at the first start, the second and the third. */
+/* An index that's in order, but has less in it than there is (one page of the store was written, and another wasn't): it says that
+ * messages aren't there that are. */
+static void thin_index(void)
+{
+#define ONE "sqlite_autoindex_msgs_1"
+	empty_box();
+	Account *a = account("thin", "pops");
+	set_back(a, "pipelining;many 200");
+	visit(a, NULL, NULL);
+	/* (a part of the messages is taken out, and put in again while SQLite doesn't know that it has the index) */
+	char *e = NULL;
+	sqlite3_exec(ui_db, "CREATE TABLE aside AS SELECT * FROM msgs WHERE uid%4=0; DELETE FROM msgs WHERE uid%4=0;"
+			    "CREATE TABLE was AS SELECT * FROM sqlite_master WHERE name IN ('msgs', '" ONE "'); PRAGMA writable_schema=ON;"
+			    "UPDATE sqlite_master SET sql=replace(sql, 'UNIQUE(folder, uid)', 'CHECK(1)') WHERE name='msgs';"
+			    "DELETE FROM sqlite_master WHERE name='" ONE "'", NULL, NULL, &e);
+	CHECK(!e, "%s", e);
+	store_close(ui_db);
+	ui_db = store_open();
+	sqlite3_exec(ui_db, "INSERT INTO msgs SELECT * FROM aside; DROP TABLE aside; PRAGMA writable_schema=ON;"
+			    "UPDATE sqlite_master SET sql=(SELECT sql FROM was WHERE name='msgs') WHERE name='msgs';"
+			    "INSERT INTO sqlite_master SELECT * FROM was WHERE name='" ONE "'", NULL, NULL, &e);
+	CHECK(!e, "%s", e);
+	store_close(ui_db);
+	ui_db = store_open();
+	char *q = g_strdup_printf("SELECT COUNT(*) FROM msgs INDEXED BY " ONE " WHERE folder=%d AND uid>0", (int)box_of(a, ROLE_INBOX));
+	CHECK(sql(q) > 100 && sql(q) < 200 && sql("SELECT COUNT(*) FROM msgs NOT INDEXED") == 200, "the index has %d, the table %d", (int)sql(q),
+	      (int)sql("SELECT COUNT(*) FROM msgs NOT INDEXED"));
+	start_and_visit(a);
+	CHECK(sql("SELECT COUNT(*) FROM msgs NOT INDEXED") == 200 && !put_apart(a), "none is taken for a stray: %d, %d put apart",
+	      (int)sql("SELECT COUNT(*) FROM msgs NOT INDEXED"), put_apart(a));
+	g_free(q);
+#undef ONE
+}
+
 static void t_index(void)
 {
 	static const int AT[] = {5, 50, 95};
@@ -1648,6 +1729,7 @@ static void t_index(void)
 		store_forget_account(ui_db, a->id);
 		g_free(id);
 	}
+	thin_index();
 }
 
 /* Let the account's workers do what's written down, and stop them. */
@@ -1862,6 +1944,8 @@ static void t_clock(void)
 	fault.ahead = DAYS(20);
 	visit(a, &m, NULL);
 	CHECK(left_there() == 3, "a clock that's 20 days ahead: %d left", left_there());
+	visit(a, NULL, NULL);           /* (Mail started anew) */
+	CHECK(left_there() == 3, "...and again: %d left", left_there());
 	fault.ahead = 0;
 	visit(a, &m, NULL);
 	CHECK(left_there() == 3, "and right again: %d left", left_there());
@@ -2434,6 +2518,17 @@ static void t_setup(void)
 	web("both.example.invalid", both);
 	web("two.example.invalid", two);
 	web("plain.example.invalid", plain);
+	/* (POP3 that wants more than a password, and IMAP that isn't mentioned: Mail looks for it, and doesn't say the wrong thing) */
+	char *odd = g_strdup_printf("<incomingServer type=\"pop3\"><hostname>localhost</hostname><port>%d</port><socketType>SSL</socketType>"
+				    "<username>x</username><authentication>password-encrypted</authentication></incomingServer>", port_of("pops"));
+	web("odd.example.invalid", odd);
+	Account *o = account_new();
+	GError *oe = NULL;
+	o->email = g_strdup("tui@odd.example.invalid");
+	CHECK(!autoconfig_find(o, NULL, &oe) && !strstr(SAID(oe), "OAuth2"), "POP3 that Mail can't sign in to: %s", SAID(oe));
+	g_clear_error(&oe);
+	account_free(o);
+	g_free(odd);
 	static const struct { const char *email; int want; gboolean ok, pop; Security sec; } T[] = {
 		{"tui@only.example.invalid", IN_ANY, TRUE, TRUE, SEC_TLS}, {"tui@only.example.invalid", IN_IMAP, FALSE, FALSE, SEC_TLS},
 		{"tui@both.example.invalid", IN_ANY, TRUE, FALSE, SEC_TLS}, {"tui@both.example.invalid", IN_POP, TRUE, TRUE, SEC_TLS},
@@ -2476,6 +2571,49 @@ static void t_setup(void)
 		g_clear_error(&e);
 		account_free(a);
 	}
+	/* typed in with IMAP's port: it stays IMAP whatever the server says or does, as long as anybody is there */
+	static const struct { const char *imap; const char *at143; int code; gboolean pop; } I[] = {
+		{"ok", NULL, -1, FALSE}, {"NO [INUSE] in use", NULL, MAIL_ERR_NET, FALSE}, {"NO [LIMIT] too often", NULL, MAIL_ERR_NET, FALSE},
+		{"NO [UNAVAILABLE] later", NULL, MAIL_ERR_NET, FALSE}, {"NO [SERVERBUG] sorry", NULL, MAIL_ERR_NET, FALSE},
+		{"NO [AUTHENTICATIONFAILED] no", NULL, MAIL_ERR_AUTH, FALSE}, {"bye", NULL, MAIL_ERR_NET, FALSE}, {"hangs-up", NULL, MAIL_ERR_NET, FALSE},
+		{NULL, NULL, -1, TRUE}, {NULL, "smtp", MAIL_ERR_NET, FALSE},
+	};
+	for (gsize i = 0; i < G_N_ELEMENTS(I) * 2; i++) {
+		int old = i >= G_N_ELEMENTS(I);         /* (the same with 143 typed in, and 993 closed or not) */
+		gsize k = i % G_N_ELEMENTS(I);
+		if (old && I[k].imap)
+			continue;
+		Account *a = account_new();
+		a->email = g_strdup("tui@example.invalid");
+		a->imap_host = g_strdup("localhost");
+		a->imap_port = old ? 143 : 993;
+		conf("imap %s", I[k].imap ? I[k].imap : "ok");
+		int ports[4][2] = {{993, I[k].imap ? port_of("imaps") : 0}, {143, I[k].at143 ? port_of(I[k].at143) : 0}, {995, port_of("pops")}, {110, port_of("pop")}};
+		memcpy(fault.ports, ports, sizeof ports);
+		GError *e = NULL;
+		gboolean none = TRUE;
+		if (!old || !I[k].at143) {
+			account_try_in(a, PASSWORD, FALSE, &none, &e);
+			CHECK(CODE(e) == I[k].code && a->pop == I[k].pop && a->imap_port == (I[k].pop ? 995 : old ? 143 : 993), "IMAP at port %d says «%s»: %d %s, %s at %d",
+			      old ? 143 : 993, I[k].imap ? I[k].imap : "nothing", CODE(e), SAID(e), a->pop ? "POP3" : "IMAP", a->imap_port);
+			CHECK(a->pop_alone == a->pop, "it's known why it's POP3");
+		}
+		g_clear_error(&e);
+		account_free(a);
+	}
+	/* one Mail knows has IMAP, whatever it looks like today */
+	Account *known = account_new();
+	known->email = g_strdup("tui@outlook.com");
+	known->provider = g_strdup("outlook");
+	known->imap_host = g_strdup("localhost");
+	GError *ke = NULL;
+	int closed[4][2] = {{993, 0}, {143, 0}, {995, port_of("pops")}, {110, port_of("pop")}};
+	memcpy(fault.ports, closed, sizeof closed);
+	CHECK(!account_try_in(known, PASSWORD, FALSE, NULL, &ke) && CODE(ke) == MAIL_ERR_NET && !known->pop, "a provider that has IMAP: %d %s", CODE(ke), SAID(ke));
+	g_clear_error(&ke);
+	account_free(known);
+	memset(fault.ports, 0, sizeof fault.ports);
+	conf("%s", "");
 	/* one that can't leave messages there */
 	Account *a = account("setup", "pops");
 	gboolean none = FALSE;
