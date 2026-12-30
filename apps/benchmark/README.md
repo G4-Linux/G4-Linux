@@ -132,8 +132,25 @@ memory, XRender's see-through pictures, scaling and letters) and `gl.*` (OpenGL 
 Every sample ends with a pixel read back, or `glFinish()`: asking is quick, the drawing is what takes time. Afterwards each kind of drawing is done once more from something
 known, and every pixel is compared. While it runs, a window stands in the middle of the screen; with the desktop's effects on, their part is in the numbers.
 
+## The road to the graphics chip
+
+A page of the window (road.c) that has nothing to do with g4-bench: a drawing of the road from memory to the graphics chip with the clocks along it, and three bars while it
+measures. It isn't part of a result, has no place in the file, and is neither kept nor sent.
+
+- **What's read** (`g4road.h`, for System Information too: `shell/g4road.h` is the same file, and a test holds them together) can be read by everybody: the device tree, `/sys`, X's log, and
+  `/run/g4linux/power`, where Energy Saver's service writes the clocks of a GeForce FX Go5200. An owner can't read the chip's AGP registers, so the rate is from X's log, or from what the
+  kernel's driver was told. What nothing says is "not known". A Radeon's clocks are the firmware's (`ATY,SCLK`, `ATY,MCLK`), and it says so.
+- **The most a road can carry** follows from its clock: 4 bytes at 33.33 or 66.67 MHz, and for AGP that times its rate.
+- **What's measured** (`g4-benchmark --road`, road-run.c): a picture of 1000 x 640 put into a window from shared memory, read back, and moved by 74 lines within the window. 20 samples of 0.2 s
+  each; the last figure is their middle. The window is one nobody sees, with a picture of its own in the chip's memory. Each road ends with a look whether the right picture is there.
+- **The page draws between two samples** and only then answers; the next sample begins 60 ms after its picture is done. It doesn't answer while its window isn't in front. Stop, another
+  page, or closing the window ends the process that measures.
+- Measured are chips that nouveau or the Radeon driver draws with. With Safe graphics the processor draws, and the page says so.
+
+In Terminal: `yes "" | g4-benchmark --road`.
+
 ## Tests
 
 `make check`, or for another processor `BENCH=ppc/g4-bench RUN="qemu-ppc -L ROOT" tests/check.sh --short`. An emulator shows that the work is right. It never says how fast.
-`scripts/tests/benchmark-app.sh` tries the window (`send` is the question, against `tests/fake-site.py`), `scripts/tests/benchmark-send.sh` what goes out and the website's side.
+`scripts/tests/benchmark-road.sh` tries the road's page, on Macs that are made up. `scripts/tests/benchmark-app.sh` tries the window (`send` is the question, against `tests/fake-site.py`), `scripts/tests/benchmark-send.sh` what goes out and the website's side.
 `G4_BENCH_SPOIL=all` makes every test's work wrong before it's checked: `make check` asks that not one of them passes then.
