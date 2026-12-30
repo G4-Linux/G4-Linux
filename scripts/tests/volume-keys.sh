@@ -5,6 +5,7 @@
 # when muted. Run in the VM, with the preview mounted; look at out/screens/volume/.
 set -u
 cd "$(dirname "$0")/../.."
+. forge/lib.sh; mountpoint -q "$WORK/preview/root" || { echo "the preview's system isn't mounted (scripts/preview.sh mounts)" >&2; exit 2; }
 D=out/screens/volume; mkdir -p "$D"; DPY=7; fail=0
 ours() { local p; for p in $(pgrep -u 1000); do sudo grep -qz "^DISPLAY=:$DPY\$" /proc/$p/environ 2>/dev/null && echo "$p"; done; }
 x() { DISPLAY=:$DPY xdotool "$@"; }

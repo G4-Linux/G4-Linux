@@ -1,0 +1,439 @@
+A text that comes in pieces is given to the page as often as the page can take it (G4 Linux).
+A page that shows an answer as it's written gets a piece of it every 30 ms or so, and lays itself out again for each. On a G4 one such update
+takes longer than the next piece takes to come, so the page does nothing else for as long as the text comes. Now what a page reads as a stream
+is gathered, for eight times as long as the page's thread worked since the last piece, and never longer than 250 ms; then the page gets all of
+it at once, nothing left out and in its order. The standard allows that: a piece has never been a unit, and the network joins them as it likes.
+
+At once goes: the first piece; each piece of a page that needs less than 8 ms for one; 16 KB and more; what is there at the end, or before an
+error; and what comes after the page has asked the network for anything (a load, a ping, a message to a WebSocket), so that a page that waits
+for one piece before it asks for the next one never waits for this rule. Only text (text/..., JSON) that a script reads with fetch() as a
+stream, or with EventSource, on the page's own thread. Whole answers, films, pictures, workers and WebSocket's own messages are as before.
+
+And one fault mended in EventSource: when a connection broke within a message, the half of it that had come was put before the first line of
+the next connection, and the page got a wrong message. It's dropped now, as the standard says and as at a connection's proper end. WebKitGTK
+2.54.5 still has the fault.
+
+On a PowerBook6,2 with 1 GHz and update 23, its engine (2.52.6-r446) against the same with this patch alone, a formatted text of 8 seconds, a
+piece every 33 ms: 2.27 s of the page's processor time, not 5.15 s (the middle of three rounds each; a piece every 250 ms takes the old one
+2.07 s). A page that only counts the pieces takes 1.9 s, as before.
+WEBKIT_STREAM_PIECES_AT_ONCE=1 turns it off (but for the mended fault). Test: scripts/tests/browser-streams.py
+
+--- a/Source/WebCore/Headers.cmake
++++ b/Source/WebCore/Headers.cmake
+@@ -448,6 +448,7 @@
+     Modules/fetch/FetchResponse.h
+     Modules/fetch/IPAddressSpace.h
+     Modules/fetch/RequestPriority.h
++    Modules/fetch/StreamPace.h
+ 
+     Modules/filesystem/FileSystemDirectoryHandle.h
+     Modules/filesystem/FileSystemFileHandle.h
+--- a/Source/WebCore/Modules/fetch/FetchResponse.cpp
++++ b/Source/WebCore/Modules/fetch/FetchResponse.cpp
+@@ -40,7 +40,11 @@
+ #include "ReadableStreamToSharedBufferSink.h"
+ #include "ResourceError.h"
+ #include "ScriptExecutionContext.h"
++#include "ScriptExecutionContextInlines.h"
++#include "TaskSource.h"
+ #include <JavaScriptCore/JSONObject.h>
++#include <wtf/CPUTime.h>
++#include <wtf/MainThread.h>
+ #include <wtf/text/MakeString.h>
+ #include <wtf/TZoneMallocInlines.h>
+ 
+@@ -401,6 +405,61 @@
+         responseCallback(response.releaseNonNull());
+ }
+ 
++// Only text that a page reads as it comes. Anything else, a film's data above all, goes on as before, and so does a worker's.
++bool FetchResponse::gathersPieces() const
++{
++    static const bool disabled = getenv("WEBKIT_STREAM_PIECES_AT_ONCE");
++    if (disabled || !isMainThread())
++        return false;
++    auto type = m_internalResponse.mimeType();
++    return startsWithLettersIgnoringASCIICase(type, "text/"_s) || MIMETypeRegistry::isSupportedJSONMIMEType(type)
++        || equalLettersIgnoringASCIICase(type, "application/x-ndjson"_s) || equalLettersIgnoringASCIICase(type, "application/jsonl"_s)
++        || equalLettersIgnoringASCIICase(type, "application/json-seq"_s);
++}
++
++// If not, it stays with the consumer until feedGathered().
++bool FetchResponse::mayGoToStream(size_t bytes)
++{
++    if (!gathersPieces())
++        return true;
++
++    auto now = MonotonicTime::now();
++    auto cpu = CPUTime::forCurrentThread();
++    if (auto wait = m_pace.arrived(bytes, now, cpu); wait > 0_s) {
++        RefPtr context = scriptExecutionContext();
++        if (!context)
++            return true;
++        if (!m_gatherTimer) {
++            m_gatherTimer = context->checkedEventLoop()->scheduleTask(wait, TaskSource::Networking, [weakThis = WeakPtr { *this }] {
++                if (RefPtr protectedThis = weakThis.get())
++                    protectedThis->feedGathered();
++            });
++        }
++        return false;
++    }
++    m_gatherTimer = nullptr;
++    m_pace.went(now, cpu);
++    return true;
++}
++
++void FetchResponse::feedGathered()
++{
++    m_gatherTimer = nullptr;
++    RefPtr source = m_readableStreamSource;
++    if (!source || !source->isPulling())
++        return;
++
++    CheckedRef consumer = body().consumer();
++    if (!consumer->hasData())
++        return;
++    m_pace.went(MonotonicTime::now(), CPUTime::forCurrentThread());
++    if (!source->enqueue(consumer->takeAsArrayBuffer())) {
++        stop();
++        return;
++    }
++    source->resolvePullPromise();
++}
++
+ void FetchResponse::Loader::didReceiveData(const SharedBuffer& buffer)
+ {
+     RefPtr response = m_response.get();
+@@ -418,7 +477,7 @@
+     Ref source = *response->m_readableStreamSource;
+ 
+     CheckedRef consumer = response->body().consumer();
+-    if (!source->isPulling()) {
++    if (!source->isPulling() || !response->mayGoToStream(buffer.size())) {
+         consumer->append(buffer);
+         return;
+     }
+@@ -589,6 +648,8 @@
+ 
+     CheckedRef consumer = body().consumer();
+     if (consumer->hasData()) {
++        if (!shouldCloseStream && !mayGoToStream(0))
++            return;
+         Ref readableStreamSource = *m_readableStreamSource;
+         if (!readableStreamSource->enqueue(consumer->takeAsArrayBuffer())) {
+             stop();
+@@ -622,6 +683,7 @@
+ void FetchResponse::stop()
+ {
+     RefPtr<FetchResponse> protectedThis(this);
++    m_gatherTimer = nullptr;
+     FetchBodyOwner::stop();
+     if (RefPtr loader = std::exchange(m_loader, nullptr))
+         loader->stop();
+@@ -659,6 +721,9 @@
+ 
+ void FetchResponse::processReceivedError()
+ {
++    if (m_gatherTimer)
++        feedGathered(); // The page would have had it before the error.
++
+     if (RefPtr loader = m_loader) {
+         if (auto callback = loader->takeNotificationCallback())
+             callback(*loadingException());
+@@ -679,6 +744,7 @@
+ void FetchResponse::didSucceed(const NetworkLoadMetrics& metrics)
+ {
+     setNetworkLoadMetrics(metrics);
++    m_gatherTimer = nullptr;
+ 
+     if (RefPtr loader = m_loader) {
+         if (auto consumeDataCallback = loader->takeConsumeDataCallback())
+--- a/Source/WebCore/Modules/fetch/FetchResponse.h
++++ b/Source/WebCore/Modules/fetch/FetchResponse.h
+@@ -30,9 +30,11 @@
+ 
+ #include "FetchBodyOwner.h"
+ #include <JavaScriptCore/TypedArrays.h>
++#include <WebCore/EventLoop.h>
+ #include <WebCore/FetchHeaders.h>
+ #include <WebCore/HTTPStatusCodes.h>
+ #include <WebCore/ResourceResponse.h>
++#include <WebCore/StreamPace.h>
+ #include <span>
+ #include <wtf/TZoneMalloc.h>
+ #include <wtf/WeakPtr.h>
+@@ -146,6 +148,10 @@
+     void setNetworkLoadMetrics(const NetworkLoadMetrics& metrics) { m_networkLoadMetrics = metrics; }
+     void closeStream();
+ 
++    bool gathersPieces() const;
++    bool mayGoToStream(size_t bytes);
++    void feedGathered();
++
+     void addAbortSteps(Ref<AbortSignal>&&);
+     void processReceivedError();
+ 
+@@ -203,6 +209,8 @@
+     bool m_hasInitializedInternalResponse { false };
+     bool m_isNavigationPreload { false };
+     bool m_isUsedForPreload { false };
++    StreamPace m_pace;
++    EventLoopTimerHandle m_gatherTimer;
+ };
+ 
+ } // namespace WebCore
+--- /dev/null
++++ b/Source/WebCore/Modules/fetch/StreamPace.h
+@@ -0,0 +1,90 @@
++/*
++ * Copyright (C) 2026 G4 Linux
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS ``AS IS''
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
++ * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS
++ * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
++ * THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include <algorithm>
++#include <optional>
++#include <wtf/MonotonicTime.h>
++#include <wtf/Seconds.h>
++
++namespace WebCore {
++
++// When may the next piece of a stream go to the page that reads it?
++//
++// A page that shows a text as it's written lays itself out again for each piece, and the server sends one every
++// 30 ms. On a slow Mac that takes longer than the pieces take to come. So what arrives is gathered, for eight times as
++// long as the page's thread worked since the last piece, and never longer than a quarter of a second. A page that is
++// done quickly has every piece at once, and every page the first one.
++//
++// Some pages and servers take turns: the page asks for the next piece when it has had the last one. Waiting would only
++// make them slower, for nothing else comes meanwhile. So what comes after the page has asked the network for anything
++// goes to it at once.
++class StreamPace {
++public:
++    static constexpr Seconds cheap { 0.008 }; // Below this nothing is gathered.
++    static constexpr Seconds longest { 0.25 };
++    static constexpr double times { 8 };
++    static constexpr size_t many { 16 * 1024 }; // So much is worth an update by itself; it's no text being written.
++
++    // The page asks the network for something. (Any page of this process: one piece too early does no harm.)
++    static void pageAsks() { ++s_asked; }
++
++    // So many bytes have come. How long do they have to wait? (cpu: the time this thread has worked so far.)
++    Seconds arrived(size_t bytes, MonotonicTime now, Seconds cpu)
++    {
++        m_gathered += bytes;
++        if (!m_last || m_gathered >= many || m_asked != s_asked)
++            return 0_s;
++        auto cost = this->cost(cpu);
++        if (cost < cheap)
++            return 0_s;
++        return std::max(0_s, *m_last + std::min(cost * times, longest) - now);
++    }
++
++    // Everything that was gathered goes to the page now.
++    void went(MonotonicTime now, Seconds cpu)
++    {
++        m_cost = m_last ? cost(cpu) : 0_s;
++        m_last = now;
++        m_cpu = cpu;
++        m_gathered = 0;
++        m_asked = s_asked;
++    }
++
++private:
++    // (The last piece may have come before the page was drawn with the one before it: half of what that one took still counts.)
++    Seconds cost(Seconds cpu) const { return std::max(cpu - m_cpu, m_cost / 2); }
++
++    static inline uint64_t s_asked { 0 }; // Only on the main thread, as all of this.
++
++    std::optional<MonotonicTime> m_last;
++    Seconds m_cpu;
++    Seconds m_cost;
++    size_t m_gathered { 0 };
++    uint64_t m_asked { 0 };
++};
++
++} // namespace WebCore
+--- a/Source/WebCore/page/EventSource.cpp
++++ b/Source/WebCore/page/EventSource.cpp
+@@ -48,9 +48,12 @@
+ #include "ScriptExecutionContextInlines.h"
+ #include "SecurityOrigin.h"
+ #include "SharedBuffer.h"
++#include "TaskSource.h"
+ #include "TextResourceDecoder.h"
+ #include "ThreadableLoader.h"
+ #include <JavaScriptCore/ConsoleTypes.h>
++#include <wtf/CPUTime.h>
++#include <wtf/MainThread.h>
+ #include <wtf/SetForScope.h>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/text/MakeString.h>
+@@ -235,6 +238,33 @@
+     RELEASE_ASSERT_WITH_SECURITY_IMPLICATION(!m_isSuspendedForBackForwardCache);
+ 
+     append(m_receiveBuffer, m_decoder->decode(buffer.span()));
++
++    // A page that takes long over each message has them in small groups, all of them and in their order (StreamPace.h).
++    static const bool gathers = !getenv("WEBKIT_STREAM_PIECES_AT_ONCE");
++    if (gathers && isMainThread()) {
++        auto now = MonotonicTime::now();
++        auto cpu = CPUTime::forCurrentThread();
++        if (auto wait = m_pace.arrived(buffer.size(), now, cpu); wait > 0_s) {
++            if (!m_gatherTimer) {
++                m_gatherTimer = protectedScriptExecutionContext()->checkedEventLoop()->scheduleTask(wait, TaskSource::Networking, [weakThis = WeakPtr { *this }] {
++                    if (RefPtr protectedThis = weakThis.get())
++                        protectedThis->parseGathered();
++                });
++            }
++            return;
++        }
++        m_pace.went(now, cpu);
++    }
++    m_gatherTimer = nullptr;
++    parseEventStream();
++}
++
++void EventSource::parseGathered()
++{
++    m_gatherTimer = nullptr;
++    if (m_state != OPEN || !m_requestInFlight)
++        return;
++    m_pace.went(MonotonicTime::now(), CPUTime::forCurrentThread());
+     parseEventStream();
+ }
+ 
+@@ -244,6 +274,7 @@
+     ASSERT(m_requestInFlight);
+     RELEASE_ASSERT_WITH_SECURITY_IMPLICATION(!m_isSuspendedForBackForwardCache);
+ 
++    m_gatherTimer = nullptr;
+     append(m_receiveBuffer, m_decoder->flush());
+     parseEventStream();
+ 
+@@ -269,6 +300,24 @@
+ 
+     ASSERT(m_requestInFlight);
+ 
++    if (m_gatherTimer) {
++        if (error.isCancellation())
++            m_gatherTimer = nullptr;
++        else {
++            // The page would have had these before the error. It may close this meanwhile.
++            parseGathered();
++            if (!m_requestInFlight)
++                return;
++        }
++    }
++
++    // Half a message isn't the beginning of the next connection's first one.
++    m_decoder->flush();
++    m_receiveBuffer.clear();
++    m_data.clear();
++    m_eventName = { };
++    m_currentlyParsedEventId = { };
++
+     // This is the case where the load gets cancelled on navigating away. We only fire an error event and attempt to reconnect
+     // if we end up getting resumed from back/forward cache.
+     if (error.isCancellation() && !m_isDoingExplicitCancellation) {
+@@ -280,8 +329,6 @@
+     if (error.isCancellation())
+         m_state = CLOSED;
+ 
+-    // FIXME: Why don't we need to clear data members here as in didFinishLoading?
+-
+     networkRequestEnded();
+ }
+ 
+--- a/Source/WebCore/page/EventSource.h
++++ b/Source/WebCore/page/EventSource.h
+@@ -37,6 +37,7 @@
+ #include "EventTargetInterfaces.h"
+ #include "ThreadableLoaderClient.h"
+ #include "Timer.h"
++#include <WebCore/StreamPace.h>
+ #include <wtf/URL.h>
+ #include <wtf/Vector.h>
+ 
+@@ -106,6 +107,7 @@
+     void scheduleReconnect();
+     void abortConnectionAttempt();
+     void parseEventStream();
++    void parseGathered();
+     void parseEventStreamLine(unsigned position, std::optional<unsigned> fieldLength, unsigned lineLength);
+     void dispatchMessageEvent();
+ 
+@@ -133,6 +135,8 @@
+     String m_lastEventId;
+     uint64_t m_reconnectDelay { defaultReconnectDelay };
+     RefPtr<SecurityOrigin> m_eventStreamOrigin;
++    EventLoopTimerHandle m_gatherTimer;
++    StreamPace m_pace;
+ };
+ 
+ inline const String& EventSource::url() const
+--- a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
++++ b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
+@@ -71,6 +71,7 @@
+ #include <WebCore/ResourceLoader.h>
+ #include <WebCore/SecurityOrigin.h>
+ #include <WebCore/Settings.h>
++#include <WebCore/StreamPace.h>
+ #include <WebCore/SubresourceLoader.h>
+ #include <WebCore/UserContentProvider.h>
+ #include <pal/SessionID.h>
+@@ -616,6 +617,7 @@
+     WEBLOADERSTRATEGY_RELEASE_LOG_FORWARDABLE(WEBLOADERSTRATEGY_SCHEDULELOAD_RESOURCE_SCHEDULED_WITH_NETWORKPROCESS, static_cast<int>(resourceLoader.request().priority()), existingNetworkResourceLoadIdentifierToResume ? existingNetworkResourceLoadIdentifierToResume->toUInt64() : 0);
+ 
+     loadParameters.isInitiatedByDedicatedWorker = resourceLoader.options().initiatorContext == InitiatorContext::Worker && std::holds_alternative<std::monostate>(resourceLoader.options().workerIdentifier);
++    StreamPace::pageAsks();
+     if (WebProcess::singleton().ensureNetworkProcessConnection().connection().send(Messages::NetworkConnectionToWebProcess::ScheduleResourceLoad(WTF::move(loadParameters), existingNetworkResourceLoadIdentifierToResume), 0) != IPC::Error::NoError) {
+         WEBLOADERSTRATEGY_RELEASE_LOG_ERROR("scheduleLoad: Unable to schedule resource with the NetworkProcess (priority=%d)", static_cast<int>(resourceLoader.request().priority()));
+         // We probably failed to schedule this load with the NetworkProcess because it had crashed.
+@@ -954,6 +956,7 @@
+     if (completionHandler)
+         m_pingLoadCompletionHandlers.add(*loadParameters.identifier, WTF::move(completionHandler));
+ 
++    StreamPace::pageAsks();
+     WebProcess::singleton().ensureNetworkProcessConnection().connection().send(Messages::NetworkConnectionToWebProcess::LoadPing { WTF::move(loadParameters) }, 0);
+ }
+ 
+--- a/Source/WebKit/WebProcess/Network/WebSocketChannel.cpp
++++ b/Source/WebKit/WebProcess/Network/WebSocketChannel.cpp
+@@ -40,6 +40,7 @@
+ #include <WebCore/ExceptionCode.h>
+ #include <WebCore/FrameDestructionObserverInlines.h>
+ #include <WebCore/LocalFrameInlines.h>
++#include <WebCore/StreamPace.h>
+ #include <WebCore/ThreadableWebSocketChannel.h>
+ #include <WebCore/WebSocketChannelClient.h>
+ #include <wtf/CheckedArithmetic.h>
+@@ -213,6 +214,7 @@
+ 
+ template<typename T> void WebSocketChannel::sendMessageInternal(T&& message, size_t byteLength)
+ {
++    StreamPace::pageAsks();
+     CompletionHandler<void()> completionHandler = [this, protectedThis = Ref { *this }, byteLength] {
+         decreaseBufferedAmount(byteLength);
+     };
