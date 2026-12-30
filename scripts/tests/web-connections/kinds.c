@@ -4,6 +4,7 @@
  *   sync URL           the same, one that blocks
  *   stop URL MS        given up after so long: the milliseconds until that was over
  *   sleep SECONDS      the program's own clock_gettime() stands in for it
+ *   idle SECONDS       the same, but awake: both clocks go on
  *   proxy URL|direct   a new session with this proxy, or none
  *   ca FILE            certificates are looked at, by this authority */
 #define _GNU_SOURCE
@@ -12,9 +13,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
-static gint64 slept;
+static gint64 slept, idle;
 int clock_gettime(clockid_t c, struct timespec *t);
-__attribute__((visibility("default"))) int clock_gettime(clockid_t c, struct timespec *t) { static int (*real)(clockid_t, struct timespec *); if (!real) real = dlsym(RTLD_NEXT, sizeof(time_t) > sizeof(long) ? "__clock_gettime64" : "clock_gettime"); int r = real(c, t); if (c == CLOCK_BOOTTIME) t->tv_sec += slept; return r; }
+__attribute__((visibility("default"))) int clock_gettime(clockid_t c, struct timespec *t) { static int (*real)(clockid_t, struct timespec *); if (!real) real = dlsym(RTLD_NEXT, sizeof(time_t) > sizeof(long) ? "__clock_gettime64" : "clock_gettime"); int r = real(c, t); if (c == CLOCK_BOOTTIME) t->tv_sec += slept + idle; if (c == CLOCK_MONOTONIC) t->tv_sec += idle; return r; }
 static SoupSession *x; static GMainLoop *loop; static GString *out; static int left; static GTlsDatabase *ca;
 typedef struct { SoupMessage *m; gint64 t0; char **say; } One;
 static void session(const char *proxy)
@@ -49,6 +50,7 @@ int main(void)
 		} else if (!strcmp(w[0], "sync")) {
 			g_autoptr(SoupMessage) m = asks(w[1]); g_autoptr(GError) e = NULL; gint64 t0 = g_get_monotonic_time(); g_autoptr(GBytes) b = soup_session_send_and_read(x, m, NULL, &e); g_autofree char *s = said(m, e, t0); g_string_assign(out, s);
 		} else if (!strcmp(w[0], "sleep")) { slept += atoi(w[1]); g_string_assign(out, "ok"); }
+		else if (!strcmp(w[0], "idle")) { idle += atoi(w[1]); g_string_assign(out, "ok"); }
 		else if (!strcmp(w[0], "proxy")) { session(strcmp(w[1], "direct") ? w[1] : NULL); g_string_assign(out, "ok"); }
 		else if (!strcmp(w[0], "ca")) { ca = g_tls_file_database_new(w[1], NULL); session(NULL); g_string_assign(out, ca ? "ok" : "no"); }
 		else if (!strcmp(w[0], "turn")) { while (g_main_context_iteration(NULL, FALSE)); g_string_assign(out, "ok"); }      /* (what the network monitor has to say) */
