@@ -5,25 +5,39 @@ Its panel hangs on a TMDS output, so nouveau made no brightness control for it, 
 minutes without use the picture went, the light stayed, and the panel showed black and purple.
 
 On the chips in that list two things are done: bit 31 of 0x0010f0 is cleared, and the pin in 0x60081c. Tried by hand
-on such an iMac, its owner watching:
-  strength 0258 instead of 0534 in 0x0010f0        darker
+on such an iMac, its owner watching, the strength at its full 0534 to begin with:
+  strength 0258 in 0x0010f0                        darker
   strength 0                                       black
   bit 31 cleared                                   the light stays on
   the pin cleared, 0x0010f0 as it was              black
   the pin and bit 31 cleared                       the light stays on
-So here it's the pin alone.
+and later, with a kernel that cleared the pin alone, the strength at 0366:
+  the pin cleared                                  the light stays on, fainter
+That fits a pin that turns the strength round: 0534 of 0535 becomes nothing, 0366 a third. So here the light goes off
+by a strength of nought, which is kept and put back when the picture comes.
 
 --- a/drivers/gpu/drm/nouveau/dispnv04/dfp.c	2026-12-31 00:44:26.314844652 +1300
-+++ b/drivers/gpu/drm/nouveau/dispnv04/dfp.c	2026-12-31 00:44:26.367528753 +1300
-@@ -511,6 +511,11 @@
++++ b/drivers/gpu/drm/nouveau/dispnv04/dfp.c	2026-12-31 02:34:00.000000000 +1300
+@@ -511,6 +511,22 @@
  			nvif_mask(device, NV_PCRTC_GPIO_EXT, 3, 0);
  		}
  	}
 +
-+	/* The iMac G4 of 2002: the pin alone. With the bit cleared as well
-+	 * its light stays on. */
-+	if (of_machine_is_compatible("PowerMac4,2"))
-+		nvif_mask(device, NV_PCRTC_GPIO_EXT, 3, mode == DRM_MODE_DPMS_ON);
++	/* The iMac G4 of 2002: its light goes off by a strength of nought.
++	 * The pin doesn't switch it off, it turns the strength round. */
++	if (of_machine_is_compatible("PowerMac4,2")) {
++		static u32 strength = 0x05340000;	/* there's one such panel */
++		u32 now = nvif_rd32(device, NV_PBUS_DEBUG_DUALHEAD_CTL) & 0x7fff0000;
++
++		if (mode != DRM_MODE_DPMS_ON) {
++			if (now)
++				strength = now;
++			nvif_mask(device, NV_PBUS_DEBUG_DUALHEAD_CTL, 0x7fff0000, 0);
++		} else if (!now) {
++			nvif_mask(device, NV_PBUS_DEBUG_DUALHEAD_CTL, 0x7fff0000,
++				  strength);
++		}
++	}
  #endif
  }
  
