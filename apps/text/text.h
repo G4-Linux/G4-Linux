@@ -99,5 +99,6 @@ extern gint64 text_started;     /* G4_TEXT_TIMING=1 shows the time to the first 
 
 void text_startup(void);
 void text_new_window(void);
+gboolean text_present(void);        /* the front document's window, if there is one */
 void text_quit(void);           /* Quit: ask about unsaved changes, close all, end */
 void text_open(GFile *file);

@@ -193,6 +193,33 @@ void store_close(void)
 	db = NULL;
 }
 
+/* Changed by another program (a backup put back, say) since the store was opened or this was last asked? If the
+ * file is another one now, that one is opened: this one's notes would be saved into a file that's gone. */
+gboolean store_changed(void)
+{
+	static int seen = -1;
+	static dev_t dev;
+	static ino_t ino;
+	g_autofree char *path = g_build_filename(store_dir(), "notes.db", NULL);
+	struct stat st;
+	gboolean first = seen < 0, other = FALSE;
+	if (!stat(path, &st)) {
+		other = !first && (st.st_dev != dev || st.st_ino != ino);
+		dev = st.st_dev;
+		ino = st.st_ino;
+	}
+	if (other) {
+		store_close();
+		store_open(NULL);
+	}
+	sqlite3_stmt *q = db ? prep("PRAGMA data_version") : NULL;
+	int now_ = q && sqlite3_step(q) == SQLITE_ROW ? sqlite3_column_int(q, 0) : 0;
+	sqlite3_finalize(q);
+	gboolean changed = other || (!first && now_ != seen);
+	seen = now_;
+	return changed;
+}
+
 void folder_free(Folder *f)
 {
 	if (!f)

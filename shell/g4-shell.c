@@ -39,6 +39,7 @@
 #include "brightness.h"
 #include "g4tr.h"
 #include "g4battery.h"
+#include "g4ready.h"
 #include "geforce.h"
 #include <glib/gstdio.h>
 #include <glib-unix.h>
@@ -337,8 +338,12 @@ static void reserve(GtkWidget *w, long top, long bottom)
 
 #include "lastwords.h"
 
+static gboolean ready_take(const char *cmd);     /* (ready.h) */
+
 static void run(const char *cmd)
 {
+	if (ready_take(cmd))
+		return;                         /* (started ahead of time: only shown) */
 	if (g_str_has_prefix(cmd, "g4-shell --open ") && !strpbrk(cmd + 16, " ;|&")) {
 		/* One of g4-shell's own (Launchpad, from the Dock, Search or the Programs menu):
 		 * asked of itself, as another program would, without starting a second g4-shell
@@ -1885,6 +1890,8 @@ static gboolean hop(gpointer u)
 	return more;
 }
 
+#include "ready.h"
+
 static void launchpad_hide(void);
 static gboolean launchpad_dragged(double x, double y, gboolean drop);
 
@@ -1901,7 +1908,7 @@ static void launch(Item *it)
 		return;
 	}
 	run(it->cmd);
-	if (motion_reduced())
+	if (motion_reduced() || ready_at_once(it->cmd))
 		return;
 	it->hop = 54;                           /* (1.8 s, a hop every 0.45 s, at 30 a second) */
 	g_timeout_add(33, hop, NULL);
@@ -1909,6 +1916,8 @@ static void launch(Item *it)
 
 static void click_item(Item *it)
 {
+	if (ready_second_click(it->cmd))
+		return;
 	/* Anything else in the Dock clicked while Launchpad's up puts Launchpad away. */
 	if (!it->cmd || !strstr(it->cmd, "--open launchpad"))
 		launchpad_hide();
@@ -1919,6 +1928,8 @@ static void click_item(Item *it)
 	if (!it->wins->len && it->bus && session_bus()) {
 		/* Running with no window (it stays a while after its last): a new one from it,
 		 * at once, rather than through its command, a second start that hands over. */
+		if (it->cmd && ready_take(it->cmd))
+			return;                 /* (Files: it has one made already) */
 		g_dbus_connection_call(session_bus(), it->bus, it->path, "org.gtk.Application", "Activate",
 				       g_variant_new("(a{sv})", NULL), NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
 		return;
@@ -2150,6 +2161,8 @@ static void item_menu(Item *it, GdkEventButton *e)
 	if (item_running(it))
 		app_add(menu, _("Quit"), G_CALLBACK(on_app_quit), it);
 	style_menu(menu);
+	if (hardware_test)
+		g_printerr("dock: menu of %s: %s\n", it->name, item_running(it) ? "running" : "not running");
 	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 	gtk_menu_popup(GTK_MENU(menu), NULL, NULL, menu_over_dock, GINT_TO_POINTER((SW - dock_w) / 2 + it->x + ICON / 2), e->button, e->time);
 	if (!e->button)          /* (by keyboard: its first choice chosen) */
@@ -5785,6 +5798,7 @@ static void update_windows(void)
 	facts_keep_only(v, v ? n : 0);
 	for (guint i = 0; i < items->len; i++)
 		g_array_set_size(((Item *)items->pdata[i])->wins, 0);
+	ready_windows_begin();
 	for (unsigned long i = 0; v && i < n; i++) {
 		WinFacts *f = facts_for(v[i]);
 		if (!f->ordinary)
@@ -5823,8 +5837,10 @@ static void update_windows(void)
 		}
 		g_array_append_val(it->wins, v[i]);
 		item_note_bus(it, v[i]);
+		ready_window(f->bus);
 		it->hop = MIN(it->hop, 13);     /* (its window is up: this hop is the last) */
 	}
+	ready_windows_end();
 	if (v)
 		XFree(v);
 	for (guint i = items->len; i-- > 0;) {
@@ -6188,6 +6204,9 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 				layout_dock();
 				reserve(dock, 0, DOCK_H + DOCK_UP + 3);
 				place_icons();
+			} else if (!g_strcmp0(what, "ready")) {
+				/* ... whether the Dock's programs are kept ready (ready.h). */
+				ready_setting();
 			} else if (!g_strcmp0(what, "clock")) {
 				/* System Settings changed the clock's options or the time zone. */
 				load_clock();
@@ -6430,6 +6449,7 @@ static gboolean on_reload(gpointer u)
 	 * file "/usr/bin/g4-shell (deleted)": the new one is at the path without it. */
 	if (self && g_str_has_suffix(self, " (deleted)"))
 		self[strlen(self) - strlen(" (deleted)")] = 0;
+	ready_reload();
 	if (self)
 		execv(self, self_argv);
 	return G_SOURCE_CONTINUE;      /* (only if exec failed: carry on as before) */
@@ -6534,6 +6554,7 @@ int main(int argc, char **argv)
 	load_clock();
 	load_menubar();                       /* (and the processor's sampling, if it's shown) */
 	hotcorners_load();                    /* (none: no windows) */
+	ready_begin();                        /* the Dock's programs started ahead of time, if that's on (ready.h) */
 	tick(NULL);
 	g_timeout_add_seconds(5, tick, NULL);
 	g_timeout_add_seconds(2, trust_applications, GINT_TO_POINTER(0));

@@ -13,6 +13,8 @@
 #include <stdio.h>
 #include <string.h>
 
+gboolean calc_waiting(void) { return linger_waiting(); }
+
 static void usage(void)
 {
 	printf("Usage: g4-calculator [--basic | --scientific | --programmer]\n"
@@ -103,6 +105,7 @@ int main(int argc, char **argv)
 	calc_app = gtk_application_new(CALC_APP_ID, G_APPLICATION_HANDLES_COMMAND_LINE |
 						    (unique ? 0 : G_APPLICATION_NON_UNIQUE));
 	linger_install(calc_app, NULL);         /* open for five minutes after the last window (linger.h) */
+	linger_can_wait(calc_app, NULL);        /* or started ahead of time: its sums and settings don't grow old */
 	g_signal_connect(calc_app, "startup", G_CALLBACK(on_startup), NULL);
 	g_signal_connect(calc_app, "activate", G_CALLBACK(on_activate), NULL);
 	g_signal_connect(calc_app, "command-line", G_CALLBACK(on_command_line), NULL);

@@ -293,7 +293,7 @@ void app_forget(Client *c)
  * windows people use (and their dialogs), not panels, menus or g4-wm's own. */
 bool app_window(Client *c)
 {
-	if (c->managing || c->skip_taskbar || fq_is_own(c->win))
+	if (c->managing || c->waiting || c->skip_taskbar || fq_is_own(c->win))
 		return false;
 	if (c->type != T_NORMAL && c->type != T_DIALOG && c->type != T_UTILITY)
 		return false;

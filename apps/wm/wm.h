@@ -35,6 +35,7 @@
 #define NDESKTOPS 4         /* workspaces at first; All Windows' bar may add or take away */
 #define MAX_DESKTOPS 16     /* (the compositor's cube by hand has room for 16 sides) */
 #define ALL_DESKTOPS 0xFFFFFFFFUL
+#define WAITING_DESKTOP 0x7FFFFFFEUL    /* of windows waiting out of sight (above 0 as a long on the G4 too) */
 
 /* ---- Layers, bottom to top ---- */
 enum { L_DESKTOP, L_BELOW, L_NORMAL, L_ABOVE, L_DOCK, L_FULLSCREEN, L_REVEAL, L_COUNT };
@@ -105,10 +106,11 @@ struct Client {
 	double sx0, sy0, sx1, sy1;  /* its region, as fractions of its screen's work area */
 	unsigned long snap_serial;  /* larger: snapped more recently (the newest wins a tie) */
 	bool squeeze_w, squeeze_h;  /* given less than its minimum (two that don't both fit) */
-	unsigned long desktop;      /* 0..ndesktops-1, or ALL_DESKTOPS */
+	unsigned long desktop;      /* 0..ndesktops-1, ALL_DESKTOPS, or WAITING_DESKTOP */
 	bool visible;               /* shown: its frame is mapped, on the workspace shown */
 	bool parked;                /* another workspace's, kept mapped for its picture (park_client) */
 	bool desk_hidden;           /* hidden to show the desktop (show_desktop), shown again after */
+	bool waiting;               /* its program was started ahead of time: drawn, and out of sight (come_out) */
 
 	/* _NET_WM_STRUT(_PARTIAL): left right top bottom, then the ranges */
 	long strut[12];
@@ -193,7 +195,7 @@ extern bool dirty_stack, dirty_lists, dirty_workarea, dirty_titles;
 /* ---- Atoms ---- */
 enum {
 	WM_PROTOCOLS, WM_DELETE_WINDOW, WM_TAKE_FOCUS, WM_STATE, WM_CHANGE_STATE, WM_CLIENT_LEADER,
-	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME, G4_SNAP, G4_WM_SNAP, G4_ASSIST, G4_SWITCHER, G4_FORCE_QUIT, G4_APPEARANCE, G4_LOCK_STATE, G4_SHORTCUTS, G4_MOVE_TO, G4_FRAME_STYLE, G4_FRAME_BG,
+	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME, G4_SNAP, G4_WM_SNAP, G4_ASSIST, G4_SWITCHER, G4_FORCE_QUIT, G4_APPEARANCE, G4_LOCK_STATE, G4_SHORTCUTS, G4_MOVE_TO, G4_FRAME_STYLE, G4_FRAME_BG, G4_WAITING,
 	NET_SUPPORTED, NET_SUPPORTING_WM_CHECK, NET_WM_NAME, NET_WM_VISIBLE_NAME, NET_WM_ICON_NAME,
 	NET_CLIENT_LIST, NET_CLIENT_LIST_STACKING, NET_NUMBER_OF_DESKTOPS, NET_DESKTOP_GEOMETRY,
 	NET_DESKTOP_VIEWPORT, NET_CURRENT_DESKTOP, NET_DESKTOP_NAMES, NET_ACTIVE_WINDOW, NET_WORKAREA,
@@ -291,6 +293,7 @@ void close_client(Client *c, Time t);
 void minimise(Client *c);
 void restore(Client *c);
 void coming_forward(Client *c);
+void come_out(Client *c);
 void has_come(Client *c);
 void set_maximised(Client *c, bool v, bool h);
 void set_fullscreen(Client *c, bool on);
@@ -345,6 +348,7 @@ void lock_state_read(void);
 void lock_over(void);
 bool screen_locked(void);
 Client *next_focus(Client *gone);
+Client *modal_of(Client *c);
 void stack_below_active(Client *c);
 void set_active(Client *c);
 void grab_buttons(Client *c, bool focused);

@@ -158,6 +158,7 @@ typedef struct {
 	char **test;
 	int test_i;
 	guint test_id;
+	gboolean tape_waits;    /* the paper tape is to be shown when the window is */
 } Win;
 
 GtkApplication *calc_app;
@@ -1140,8 +1141,9 @@ static void window_new(void)
 	gtk_widget_show_all(W->box);
 	build_mode();
 	gtk_widget_show(win);
-	if (settings.tape)
+	if (settings.tape && !calc_waiting())
 		tape_show(W->win, TRUE);
+	W->tape_waits = settings.tape && calc_waiting();
 	refresh();
 
 	const char *t = g_getenv("G4_CALCULATOR_TEST");
@@ -1157,11 +1159,24 @@ void calc_window_set_mode(int mode)
 		set_mode(mode);
 }
 
+static gboolean tape_now(gpointer u)
+{
+	(void)u;
+	if (W && W->tape_waits && settings.tape)
+		tape_show(W->win, TRUE);
+	if (W)
+		W->tape_waits = FALSE;
+	return G_SOURCE_REMOVE;
+}
+
 void calc_window_present(void)
 {
 	if (!W)
 		window_new();
 	gtk_window_present(W->win);
+	/* (Its window was made ahead of time and is only now shown: the paper tape beside it, once it has its place.) */
+	if (W->tape_waits && !calc_waiting())
+		g_timeout_add(200, tape_now, NULL);
 }
 
 /* The G4 theme's colour names (g4_text, g4_accent...), for when another GTK theme is in use: the theme's own

@@ -151,8 +151,9 @@ static gboolean words_come(int fd, GIOCondition c, gpointer p)
 	return G_SOURCE_REMOVE;
 }
 
-/* For a program about to start: what its stderr is to be, to close after starting it. -1: nothing's kept. */
-static int words_begin(const char *cmd)
+/* For a program about to start: what its stderr is to be, to close after starting it. -1: nothing's kept.
+ * KEEP: what it said last time stays until it says something now (one started ahead of time: ready.h). */
+static int words_begin_as(const char *cmd, gboolean keep)
 {
 	g_autofree char *name = words_name(cmd);
 	int p[2];
@@ -176,7 +177,8 @@ static int words_begin(const char *cmd)
 	}
 	if (!w->open++) {
 		w->saved = FALSE;
-		g_unlink(w->file);
+		if (!keep)
+			g_unlink(w->file);
 	}
 	WordsPipe *wp = g_new0(WordsPipe, 1);
 	wp->w = w;
@@ -184,6 +186,10 @@ static int words_begin(const char *cmd)
 	words_look(wp);
 	return theirs;
 }
+
+static int words_begin(const char *cmd) { return words_begin_as(cmd, FALSE); }
+static int words_begin_quietly(const char *cmd) __attribute__((unused));
+static int words_begin_quietly(const char *cmd) { return words_begin_as(cmd, TRUE); }
 
 /* A command, by the shell (sh), from the home folder. */
 static void words_run(const char *cmd)

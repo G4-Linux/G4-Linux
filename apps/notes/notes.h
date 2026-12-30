@@ -34,6 +34,7 @@ typedef enum { SORT_EDITED, SORT_CREATED, SORT_TITLE } Sort;
 
 gboolean store_open(GError **error);
 void store_close(void);
+gboolean store_changed(void);                   /* by another program, since it was last asked? */
 const char *store_dir(void);                    /* ~/.local/share/g4linux/notes */
 char *store_picture_path(const char *name);     /* a picture as it was given */
 char *store_picture_view_path(const char *name);        /* the copy shown in the note */
@@ -111,3 +112,5 @@ void notes_activate(void);
 void notes_new_note(void);
 void notes_shutdown(void);
 void notes_quit(void);
+void notes_fresh(void);         /* its window was drawn a while ago, and is about to be shown (linger.h) */
+gboolean notes_waiting(void);   /* its window is out of sight: nobody is there to be told anything */
