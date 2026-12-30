@@ -580,6 +580,8 @@ LISTS = {
     "mime": "PKGSYSTEM_ENABLE_FSYNC=0 update-mime-database /usr/share/mime",
     "desktop": "update-desktop-database -q /usr/share/applications",
     "icons": ICONS,
+    "tmpfiles": "if command -v systemd-tmpfiles > /dev/null; then systemd-tmpfiles --create g4linux.conf; else tmpfiles --create g4linux.conf; fi",
+    "help": "rc-update add g4-help default",
     "depmod": 'depmod -a "$KV"',
     "grub": GRUB,
 }

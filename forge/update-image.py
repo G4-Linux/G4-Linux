@@ -59,8 +59,9 @@ xdg_pkg_preinst xdg_pkg_postinst xdg_pkg_postrm xdg_desktop_database_update xdg_
 gnome2_pkg_preinst gnome2_pkg_postinst gnome2_pkg_postrm gnome2_schemas_savelist gnome2_schemas_update gnome2_gdk_pixbuf_savelist
 gnome2_gdk_pixbuf_update gnome2_giomodule_cache_update gnome2_query_immodules_gtk3 gnome2_gconf_savelist gnome2_scrollkeeper_savelist
 gnome2_scrollkeeper_update xorg-3_pkg_postinst xorg-3_pkg_postrm optfeature optfeature_header
+fcaps_pkg_postinst
 elog einfo ewarn einfon ebegin eend debug-print debug-print-function
-""".split())
+""".split())                    # (fcaps: what it gives a program is on the file itself, in AFTER, and comes along: its mode, its attributes)
 # Those that aren't a plain list of such calls, by the start of the SHA-256 of what they are (as it's printed for one that isn't here), read by
 # somebody, with what stands for them at the end.
 STEPS = {
@@ -69,7 +70,12 @@ STEPS = {
     "bec8e7325746e30b": (),                     # gtk+ 3, before installing: takes along the Mac's list of input methods, which is made again anyway
     "ce4ee73d2beafe75": (),                     # ... after it: that list (hooks_for sees it by the path), and words about Evince
     "fcf737e88d427898": (),                     # ... after removing: that list goes only if no GTK 3 is left
+    "35c97dabf9e01d66": ("tmpfiles",),          # branding, after installing: the settings' descriptions, the files that g4linux.conf names, words
+    "9c9d81595721d80f": (),                     # pbbuttonsd: only says how to use it
+    "36ccca0a6f2d28c7": ("help",),              # help, after installing: its service starts with the Mac, and words
+    "18fee235cb56a713": (),                     # ... before removing: nothing if another version takes its place (else see UPDATED_ONLY)
 }
+UPDATED_ONLY = {"18fee235cb56a713"}             # these do more for a package that goes for good: it isn't known here then
 PHASES = ("pkg_preinst", "pkg_postinst", "pkg_prerm", "pkg_postrm")
 
 
@@ -135,14 +141,14 @@ def database(root):
     return out
 
 
-def known_steps(p, phases, unknown):
+def known_steps(p, phases, unknown, goes=False):
     """What stands at the end for a package's own steps in these phases."""
     hooks = set()
     for phase, body in p.steps().items():
         if phase not in phases:
             continue
         calls = [m[1] for l in re.sub(r"\\\n", " ", body).splitlines() if (m := re.match(r"\s*([^\s;]+)", l))]
-        if digest(body) in STEPS:
+        if digest(body) in STEPS and not (goes and digest(body) in UPDATED_ONLY):
             hooks.update(STEPS[digest(body)])
         elif not all(c in KNOWN for c in calls):
             unknown.append((p.cpv, phase, body))
@@ -221,8 +227,8 @@ def extra(path):
             for n in os.listxattr(path, follow_symlinks=False) if not n.startswith(("trusted.overlay.", "user.overlay."))}
 
 
-def hooks_for(paths, kernel):
-    """Which of the system's lists have to be made again, by what changed."""
+def hooks_for(paths, others):
+    """Which of the system's lists have to be made again, by what changed, and OTHERS after them."""
     want = []
     starts = lambda *d: any(p.startswith(d) for p in paths)
     if starts("/etc/env.d/"):
@@ -233,7 +239,7 @@ def hooks_for(paths, kernel):
                     ("immodules3", "/usr/lib/gtk-3.0/3.0.0/"), ("mime", "/usr/share/mime/"), ("desktop", "/usr/share/applications/"), ("icons", "/usr/share/icons/")):
         if starts(d) or name == "immodules3" and starts("/usr/lib/libgtk-3.so"):
             want.append(name)
-    return want + kernel
+    return want + others
 
 
 def main():
@@ -287,7 +293,7 @@ def main():
         if p.cp in CORE:
             stop(f"{p.cpv} would go: finishing an update that was cut off needs it itself")
     for p in [o for o, _ in moves if o] + gone:
-        known_steps(p, ("pkg_prerm", "pkg_postrm"), unknown)
+        known_steps(p, ("pkg_prerm", "pkg_postrm"), unknown, p in gone)
     if unknown:
         for cpv, phase, body in unknown:
             print(f"---- {cpv}: {phase} ({digest(body)})\n{body.rstrip()}", file=sys.stderr)
@@ -419,7 +425,7 @@ def main():
 
     # ---- Written ----
     paths = [f["path"] for f in files] + [g["path"] for g in going]
-    want = hooks_for(paths, [h for h in ("depmod", "grub") if h in hooks])
+    want = hooks_for(paths, [h for h in ("tmpfiles", "help", "depmod", "grub") if h in hooks])
     name = f"image-{a.release}-u{a.revision}-from-u{a.was}-{a.flavour}"
     os.makedirs(a.out, exist_ok=True)
     packed = f"{a.out}/{name}.data"
