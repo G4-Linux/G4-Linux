@@ -586,6 +586,14 @@ static void fill(GtkWidget *w, const char *const *t)
 	g_ptr_array_free(all, TRUE);
 }
 
+/* (Mail comes back to ask for STARTTLS: the server hangs up then too) */
+static void hang_up(int fd)
+{
+	int c;
+	while ((c = accept(fd, NULL, NULL)) >= 0)
+		close(c);
+}
+
 /* The Add Account sheet closed (Esc) while Mail is signing in. */
 static int s_setup(int n)
 {
@@ -641,6 +649,7 @@ static int s_setup(int n)
 		check(close(accept(fd, NULL, NULL)) == 0, "the server hangs up");
 		return 5;
 	case 5:
+		hang_up(fd);
 		if (++waited < 50)
 			return 5;
 		check(sheet() == d && says(d, "Incoming (IMAP)"), "closing the sheet waits for the answer: it's still there, to try again");
@@ -649,6 +658,7 @@ static int s_setup(int n)
 		gtk_window_close(GTK_WINDOW(d));
 		return 6;
 	case 6:
+		hang_up(fd);
 		if (sheet() && ++waited < 70)
 			return 6;
 		check(!sheet(), "then it closes");
