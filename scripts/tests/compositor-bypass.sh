@@ -4,6 +4,7 @@
 # games do), in the forge VM: given back to X while it's focused and nothing covers it,
 # composited again the moment something does, it loses the focus, or the overview opens;
 # after each step, what the compositor says it did, and the screen checked (screentruth).
+# In full screen the desktop is set aside, and the compositor sleeps.
 #   scripts/tests/compositor-bypass.sh [COMPOSITOR.c] [VAR=value...]
 cd "$(dirname "$0")/../.."
 . scripts/tests/own-procs.sh   # (processes stopped only by what was saved: no pattern kills)
@@ -52,7 +53,24 @@ sleep 3; step "the menu gone" direct
 xdotool windowmove --sync $logo 300 200; step "another window moved under it" direct
 xdotool windowactivate --sync $logo; step "the other window focused" composited
 xdotool windowactivate --sync $game; step "the game focused again" direct
+xdotool windowmove $game 140 130; sleep 0.6; step "the game moved" direct      # (settled: its place on the screen is where it is now)
 xdotool key F9; step "the overview" composited noread
 xdotool key Escape; sleep 0.6; step "the overview gone" direct      # (its closing, then the half second)
+# The game in full screen: the whole desktop is set aside, and the compositor sleeps while the game draws, however long. (It
+# kept a time gone by from the half second before "direct", and never slept again: 41 % of a G4 while a film played.)
+ticks() { local n=0 p; for p in $(pgrep -g $COMP); do n=$((n + $(sed 's/.*) //' /proc/$p/stat | awk '{print $12 + $13}'))); done; echo $n; }
+aside() { local a=$(said "fills the screen: it") c=$(said "compositing again"); [ $a -gt $c ] && echo aside || echo compositing; }
+full() {   # what was done, aside|compositing
+	local k a b; for k in $(seq 25); do [ "$(aside)" = "$2" ] && break; sleep 0.3; done; sleep 1
+	a=$(ticks); sleep 4; b=$(ticks)
+	if [ "$(aside)" != "$2" ]; then echo "   WRONG: $1: $(aside) (want $2)"; fail=1
+	elif [ "$2" = aside ] && [ $((b - a)) -gt 20 ]; then echo "   WRONG: $1: aside, but awake: $((b - a)) hundredths of a second of the processor in 4 s"; fail=1
+	else echo "   ok: $1: $2; $((b - a)) hundredths of a second of the processor in 4 s"; fi
+}
+xdotool windowactivate --sync $logo; sleep 1          # (full screen first, then the focus: "direct" is about to begin when the desktop is set aside)
+wmctrl -i -r $game -b add,fullscreen; xdotool windowactivate $game; full "the game in full screen" aside
+$T/xpopup 300 200 160 90 5 & PIDS+=($!); sleep 6; full "a menu came and went over it" aside
+wmctrl -i -r $game -b remove,fullscreen; full "full screen left" compositing
+step "the game in its window again" direct
 grep -E "straight to the screen|composited again" $T/comp.log | sed 's/^g4-compositor: /   (compositor) /'
 exit $fail

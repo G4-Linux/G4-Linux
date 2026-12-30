@@ -4047,6 +4047,9 @@ static Win *direct_candidate(void)
 	return g;
 }
 
+static XRectangle direct_hole;          /* where the overlay was cut open for it */
+static double direct_since;             /* since when the same window, in the same place, could draw straight to the screen */
+
 static void direct_end(const char *why)
 {
 	Win *g = direct_win;
@@ -4076,6 +4079,7 @@ static void direct_begin(Win *g)
 	XFixesDestroyRegion(dpy, out);
 	g->direct = 1;
 	direct_win = g;
+	direct_hole = hole;
 	full_damage = dirty = 1;
 }
 
@@ -4083,19 +4087,29 @@ static double fills_due, direct_due;   /* (half a second to settle: when to look
 
 static void check_direct(double t)
 {
-	static double since, looked;
+	static double looked;
 	direct_due = 0;
 	static Window which;
+	static XRectangle where;
 	/* (Ended at once when it can't go on: the lock screen first of all.) */
 	if (direct_win && (locked_over() || expo.on || cube.on || spin.on)) { direct_end("the lock screen, the overview or the cube"); return; }
 	if (!direct_check && t - looked < 0.5) return;
 	direct_check = 0;
 	looked = t;
 	Win *c = direct_candidate();
-	if (direct_win && c != direct_win) { direct_end("covered, moved, or no longer in front"); since = 0; return; }
-	if (direct_win || !c) { if (!c) since = 0; return; }
-	if (c->id != which || since == 0) { which = c->id; since = t; direct_check = 1; direct_due = t + 0.5; return; }
-	if (t - since < 0.5) { direct_check = 1; direct_due = since + 0.5; return; }
+	XRectangle at = {0, 0, 0, 0};
+	if (c) at = (XRectangle){(short)c->x, (short)c->y, (unsigned short)(c->w + 2 * c->bw), (unsigned short)(c->h + 2 * c->bw)};
+	if (direct_win && (c != direct_win || memcmp(&at, &direct_hole, sizeof at))) {
+		direct_end("covered, moved, or no longer in front");
+		direct_since = 0; direct_check = 1;     /* (moved: it settles again, and the hole is cut where it is then) */
+		return;
+	}
+	if (direct_win || !c) { if (!c) direct_since = 0; return; }
+	if (c->id != which || direct_since == 0 || memcmp(&at, &where, sizeof at)) {
+		which = c->id; where = at; direct_since = t; direct_check = 1; direct_due = t + 0.5;
+		return;
+	}
+	if (t - direct_since < 0.5) { direct_check = 1; direct_due = direct_since + 0.5; return; }
 	direct_begin(c);
 }
 
@@ -5178,6 +5192,7 @@ int main(int argc, char **argv)
 		if (dirty || asleep) check_screen();
 		check_fills_screen(t);
 		if (!bypass) check_direct(t);
+		else { direct_due = direct_since = 0; direct_check = 1; }   /* (a time gone by would keep this awake for good; and afterwards the window settles afresh) */
 		{
 			static int was_locked;
 			int lk = locked_over();
