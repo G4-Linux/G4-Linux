@@ -54,8 +54,8 @@ src_install() {
 	dodoc NEWS
 }
 
-# gvfsd reads its list of mounts again when it's told to: no need to start the Mac again.
-# (A program that is already open, Files too, keeps the list it began with.)
+# gvfsd reads its list of mounts again when it's told to, and what is mounted stays so. Files
+# looks for smb.mount itself (apps/files/server.c): nobody has to log out.
 pkg_postinst() {
 	gnome2_schemas_update
 	[[ -n ${ROOT} ]] || pkill -USR1 -x gvfsd

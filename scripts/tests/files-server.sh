@@ -18,7 +18,7 @@ if [ -z "${INNER:-}" ]; then
 	if [ -n "${G4_GVFS_ROOT:-}" ]; then
 		sudo -n cp -rn "$G4_GVFS_ROOT"/usr/. /usr/ 2>/dev/null
 		# (G4 Linux comes without the backend for Windows shares; this /usr is isolate.sh's own)
-		sudo -n rm -f /usr/share/gvfs/mounts/smb.mount /usr/share/gvfs/mounts/smb-browse.mount
+		mkdir -p "$T/smb"; sudo -n mv -f /usr/share/gvfs/mounts/smb.mount /usr/share/gvfs/mounts/smb-browse.mount "$T/smb/" 2>/dev/null
 	fi
 	[ -x /usr/libexec/gvfsd-sftp ] || { echo "SKIPPED, nothing tested: no gvfsd-sftp (see G4_GVFS_ROOT)"; exit 77; }
 	[ -z "${G4_NO_FUSE:-}" ] || sudo -n rm -f /usr/libexec/gvfsd-fuse
@@ -160,7 +160,20 @@ for _ in $(seq 1 30); do [ -s "$T/home/.config/g4linux/servers" ] && break; slee
 check "connected, and in the list" grep -qx "sftp://$(id -un)@127.0.0.1:2222/" "$T/home/.config/g4linux/servers"
 sleep 1.5; shot connected
 check "... and gvfs has it" eval 'gio mount -l | grep -q "sftp://$(id -un)@127.0.0.1"'
-kill $fpid 2>/dev/null
 check "... with nothing for GLib or the sanitizers to say" eval '! grep -E "CRITICAL|AddressSanitizer|runtime error" "$T/files.log"'
+
+# Windows Sharing put in while this Files is open and a server connected: its files, and gvfsd told, as its ebuild does.
+# (After the check above: the dialog opened a second time, with any address, has GLib complain when ui.py reads the window.)
+if [ -f "$T/smb/smb.mount" ] && [ -x "$(sed -n 's/^Exec=//p' "$T/smb/smb.mount")" ]; then
+	sudo -n cp "$T"/smb/*.mount /usr/share/gvfs/mounts/; pkill -USR1 -x gvfsd; sleep 1
+	check "the add-on put in: what was connected still is" eval 'gio mount -l | grep -q "sftp://$(id -un)@127.0.0.1" && gio list "$U" > /dev/null'
+	win=$(xdotool search --onlyvisible --pid $fpid 2>/dev/null | tail -1)
+	xdotool windowfocus "$win"; sleep .3; xdotool key "${CMD_KEY:-super}+k"; sleep 1.5
+	ui click text "Server Address"; xdotool key ctrl+a; xdotool type "smb://127.0.0.1:2223/share"; xdotool key Return
+	for _ in $(seq 1 40); do ui tree > "$T/tree"; grep -q "The server is there\|couldn’t connect\|didn’t a[nc]\|add-on\|can’t connect" "$T/tree" && break; sleep .5; done
+	shot smb-there; grep -o "[^\"]*\(The server is there\|couldn’t connect\|didn’t a[nc]\|add-on\|can’t connect\)[^\"]*" "$T/tree" | head -2
+	check "... and the same Files tries the server: no word of an add-on" eval '! grep -q "add-on\|can’t connect to" "$T/tree" && grep -q "The server is there\|couldn’t connect\|didn’t a[nc]" "$T/tree"'
+else echo "SKIPPED: the add-on put in while Files is open (no gvfsd-smb in G4_GVFS_ROOT)"; fi
+kill $fpid 2>/dev/null
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]
