@@ -209,6 +209,7 @@ compositor-layers.sh           test   300  shell/g4-compositor.c
 compositor-lock.sh             test   600  shell/g4-compositor.c,apps/lock
 compositor-login.sh            test   300  shell/g4-compositor.c
 compositor-moveto.sh           test   300  shell/g4-compositor.c
+compositor-pace.sh             test   300  shell/g4-compositor.c
 compositor-proof.sh            test   300  shell/g4-compositor.c
 compositor-rest.sh             test   300  shell/g4-compositor.c
 compositor-screen-limits.sh    test   300  shell/g4-compositor.c

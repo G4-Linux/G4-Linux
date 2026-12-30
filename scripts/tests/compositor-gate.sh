@@ -19,7 +19,8 @@
 # the screen is the screen as it is at rest (compositor-ends.sh); what's covered isn't drawn,
 # and the screens are the same as with every layer drawn (compositor-layers.sh); while an effect
 # plays no window is half new and half old, and the menu bar is new at once (compositor-bar.sh);
-# with OpenGL broken on purpose the desktop
+# what the desktop moves is shown at every refresh if it fits, and a program's own drawing at every
+# second one (compositor-pace.sh); with OpenGL broken on purpose the desktop
 # is left to X, and it comes back by itself once mended (compositor-proof.sh). Frames keep
 # coming with a refresh that never does
 # (G4_FAKE_DEAD_VBLANK=1). Exits 0 only if all pass.
@@ -54,6 +55,9 @@ run scripts/tests/compositor-late.sh "$SRC"
 run scripts/tests/compositor-ends.sh "$SRC"
 run scripts/tests/compositor-layers.sh "$SRC"
 run scripts/tests/compositor-bar.sh "$SRC"
+run scripts/tests/compositor-pace.sh "$SRC"
+run scripts/tests/compositor-truth.sh "$SRC" G4_FAKE_REFRESH=60 EFFECTS=1
+run scripts/tests/compositor-ends.sh "$SRC" G4_FAKE_REFRESH=60 G4_PACE=0
 run scripts/tests/compositor-proof.sh "$SRC"
 [ $fail = 0 ] && echo "GATE: passed" || echo "GATE: FAILED"
 exit $fail
