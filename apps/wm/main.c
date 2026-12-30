@@ -352,10 +352,23 @@ static void displays_moved(void)
 	dirty_workarea = dirty_stack = true;
 }
 
-/* The Dock's room is counted from the foot of the whole screen. With another screen, and the Dock's program
- * yet to say it anew, it's put right here, or the windows would be fitted to a wrong height meanwhile. */
-static void strut_follows(Client *c, const Rect *old, int n_old, int osh)
+/* The Dock's room is counted from the foot of the whole screen (or from its side). With another screen, and the Dock's
+ * program yet to say it anew, it's put right here, or the windows would be fitted to a wrong height meanwhile. */
+static void strut_follows(Client *c, const Rect *old, int n_old, int osw, int osh)
 {
+	for (int right = 0; right < 2; right++) {
+		long *s = &c->strut[right];
+		int x = right ? osw - (int)*s : (int)*s - 1, y = (int)c->strut[right ? 6 : 4];
+		for (int i = 0; *s > 0 && i < n_old; i++) {
+			if (x < old[i].x || x >= old[i].x + old[i].w || y < old[i].y || y >= old[i].y + old[i].h)
+				continue;
+			Rect now = monitor_at(old[i].x + old[i].w / 2, y);
+			int beyond = right ? osw - (old[i].x + old[i].w) : old[i].x, beyond_now = right ? sw - (now.x + now.w) : now.x;
+			if ((beyond_now < beyond && *s >= beyond) || (beyond_now > beyond && *s < beyond_now))
+				*s += beyond_now - beyond;
+			break;
+		}
+	}
 	if (c->strut[3] <= 0)
 		return;
 	const Rect *was = NULL;
@@ -386,7 +399,7 @@ static void root_resized(int w, int h)
 	for (Client *c = clients; c; c = c->next)
 		if (c->has_strut) {
 			read_strut(c);
-			strut_follows(c, old, n_old, osh);
+			strut_follows(c, old, n_old, osw, osh);
 		}
 	int restored = 0, fitted = 0;
 	for (Client *c = clients; c; c = c->next) {
@@ -650,6 +663,8 @@ static void handle_event(XEvent *e)
 			XShapeEvent *se = (XShapeEvent *)e;
 			if (se->kind == ShapeBounding && (c = client_of(se->window)))
 				client_shape_changed(c);
+			else if (se->kind == ShapeInput && (c = client_of(se->window)))
+				frame_follow_input(c);
 		}
 		break;
 	}

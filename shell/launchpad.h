@@ -334,10 +334,10 @@ static char *lp_folder_name(LpEntry *a, LpEntry *b)
 
 static void lp_geometry(void)
 {
-	int top = 62, dock_top = SH - DOCK_H - DOCK_UP;
+	int top = 62, dock_top = SH - dock_deep(SIDE_BOTTOM), beside = MAX(dock_deep(SIDE_LEFT), dock_deep(SIDE_RIGHT));
 	int bottom = dock_top - 46;
 	lp.g.ch = (bottom - top) / LP_ROWS;
-	lp.g.cw = MIN((int)(lp.g.ch * 1.3), (SW - 60) / LP_COLS);
+	lp.g.cw = MIN((int)(lp.g.ch * 1.3), (SW - 60 - 2 * beside) / LP_COLS);
 	lp.g.icon = CLAMP((int)(lp.g.ch * .55) & ~1, 40, 128);
 	lp.g.label_h = 18;
 	lp.g.x0 = (SW - LP_COLS * lp.g.cw) / 2;
@@ -645,7 +645,7 @@ static void lp_folder_rect(double *x, double *y, double *w, double *h)
 	*w = cols * lp.g.cw + 40;
 	*h = rows * lp.g.ch + 30;
 	*x = (SW - *w) / 2;
-	*y = MAX(lp.g.y0 + 50, (SH - DOCK_H - *h) / 2);
+	*y = MAX(lp.g.y0 + 50, (SH - (dock_side == SIDE_BOTTOM ? DOCK_H : 0) - *h) / 2);
 }
 
 static int lp_folder_slot_at(double px, double py)
@@ -993,6 +993,7 @@ static void lp_close_now(void)
 	lp.folder = NULL;
 	lp.pressed = lp.dragging = lp.swiping = FALSE;
 	dock_still = FALSE;
+	dockhide_let_go();
 }
 
 /* ------------------------------------------------------------- Folders -- */
@@ -1167,8 +1168,9 @@ static void lp_drag_move(void)
 			g_source_remove(lp.target_timer);
 		lp.target_timer = under ? g_timeout_add(350, lp_target_ready, under) : 0;
 	}
-	/* Held at the screen's edge: the next page. */
-	int dir = lp.mx < 30 ? -1 : lp.mx > SW - 30 ? 1 : 0;
+	/* Held at the screen's edge: the next page. (Beside a Dock that's there, not over it.) */
+	int left = dock_deep(SIDE_LEFT), right = SW - dock_deep(SIDE_RIGHT);
+	int dir = lp.mx < left + 30 && (!left || lp.mx >= left) ? -1 : lp.mx > right - 30 && (right == SW || lp.mx < right) ? 1 : 0;
 	if (dir != lp.edge_dir || !dir) {
 		if (lp.edge_timer)
 			g_source_remove(lp.edge_timer);
@@ -1536,6 +1538,7 @@ static void launchpad_open(void)
 	pick_close();
 	if (sr.win)
 		sr_close();
+	dockhide_show();                /* (it's part of Launchpad: programs are dragged there) */
 	lp.win = gtk_window_new(GTK_WINDOW_POPUP);
 	gtk_style_context_add_class(gtk_widget_get_style_context(lp.win), "g4-lp");
 	gtk_widget_set_app_paintable(lp.win, TRUE);

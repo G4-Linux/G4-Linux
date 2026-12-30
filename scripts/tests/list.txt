@@ -36,6 +36,8 @@ g4-get-discovery.sh            hand   -    installer/g4-get           # the top 
 g4-get-e2e.sh                  hand   -    installer/g4-get           # root, the image and the internet
 g4-remove.sh                   quick  60   installer/g4
 get-public.sh                  quick  60   installer/g4-get
+grub-menu.py                   test   1500 forge/portage/patches/sys-boot/grub/whole-menu.patch,installer/g4-on-disk,installer/g4-update,overlay/sys-kernel/g4linux-kernel
+power_cut.py                   part   -    grub-menu.py
 graphics-detect.sh             quick  60   branding/system/g4-graphics
 graphics-modes.sh              quick  60   branding/system/g4-graphics,branding/system/41_g4linux,branding/desktop/g4-session
 image-names-test.py            quick  60   scripts/tests/image-names.py
@@ -145,6 +147,7 @@ macos-burn.py                  part   -    full-run.sh,grub-memory.sh
 macos-disk.sh                  part   -    macos-menu.sh
 macos-menu.sh                  hand   -    branding/system/g4-macos-boot       # an emulated Mac
 nouveau-transfer.sh            quick  60   forge/portage/patches/x11-drivers
+xv-colours.py                  hand   -    forge/portage/patches/x11-drivers       # on a Mac with a GeForce FX or 6, on its desktop
 ofw-probe.sh                   look   -    forge/iso.sh
 ofw-type.sh                    look   -    forge/iso.sh
 radeon-commands.sh             hand   -    forge/portage/patches      # OLD NEW: two builds of Mesa
@@ -238,9 +241,14 @@ compositor-wobbly.sh           test   300  shell/g4-compositor.c
 context-menus.sh               test   900  apps,shell
 desktop-closed.sh              hand   -    shell                    # FOLDER: with g4-shell and g4-wm built for this machine in FOLDER/bin
 dock-cut-out.sh                test   300  shell
+dock-hide-after.sh             test   900  shell,apps/wm,scripts/tests/dock-lib.sh
+dock-hide.sh                   test   1800 shell,apps/wm,scripts/tests/dock-lib.sh
 dock-keep.sh                   test   300  shell
 dock-keys.sh                   test   300  shell
+dock-lib.sh                    part   -    dock-hide-after.sh,dock-hide.sh,dock-same.sh,dock-side.sh,hot-corners-full.sh,minimise-scale.sh
 dock-menu-gone.sh              test   300  shell
+dock-same.sh                   hand   -    shell       # COMMIT: the Dock at the bottom, picture for picture as that commit has it
+dock-side.sh                   test   1500 shell,apps/wm,shell/g4-compositor.c,scripts/tests/dock-lib.sh
 dual-display.sh                test   900  shell,apps/wm,apps/settings
 dual-display/display_unplug.py      part  -  dual-display.sh
 dual-display/own_procs.py           part  -  dual-display.sh
@@ -248,7 +256,8 @@ dual-display/shell_dualhead.py      part  -  dual-display.sh
 dual-display/shell_dualhead_live.py part  -  dual-display.sh
 dual-display/shell_popups.py        part  -  dual-display.sh
 dual-display/login_arrange.py   part   -    dual-display.sh
-film-screen.sh                 test   300  shell,apps/videos,apps/lock
+film-screen.sh                 test   1500 shell,apps/videos,apps/lock
+hot-corners-full.sh            test   1200 shell,apps/wm,apps/files,scripts/tests/dock-lib.sh
 isolate.sh                     part   -    run-test.sh
 label-sizes.sh                 test   300  branding/desktop/theme
 launcher-pictures.sh           test   300  shell
@@ -268,10 +277,11 @@ login-small.sh                 test   300  apps/lock,apps/setup
 logout-key.sh                  test   300  shell/g4-shell.c,shell/shortcuts.h,apps/wm
 menu-changes.sh                test   300  apps/settings/appearance-module.c
 menu-slide.sh                  test   300  shell,apps/text
+minimise-scale.sh              test   900  shell/g4-compositor.c,scripts/tests/dock-lib.sh
 mock-iwd.py                    part   -    wifi-not-woken.sh
 opened-again.sh                test   300  apps/settings,apps/wm
 own-procs.sh                   part   -    -
-own-screen.sh                  part   -    camera.sh,desktop-closed.sh,dock-cut-out.sh,film-screen.sh,launchpad-dock.sh,lock-words.sh,logout-key.sh,ready-dock.sh,ready-fade.sh,ready-files.sh,ready-programs.sh,scan.sh,today-weather-network.sh
+own-screen.sh                  part   -    camera.sh,desktop-closed.sh,dock-cut-out.sh,dock-lib.sh,film-screen.sh,launchpad-dock.sh,lock-words.sh,logout-key.sh,ready-dock.sh,ready-fade.sh,ready-files.sh,ready-programs.sh,scan.sh,today-weather-network.sh
 polkit-agent-late.sh           test   300  apps/polkit
 polkit-agent.sh                quick  60   apps/polkit
 polkit-dialog.sh               test   300  apps/polkit
@@ -553,6 +563,7 @@ browser-drag-past-quote.py     hand   -    browser,forge/portage/patches       #
 browser-drive.py               hand   -    browser                    # the live preview (scripts/preview.sh start)
 browser-film-changes-size.py   test   900  browser,forge/portage/patches       # BROWSER=PATH with our engine
 browser-film-shown.py          test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine; without, only the pictures
+browser-frame-locks.py         test   180  browser,forge/portage/patches       # some 40 s, with the engine in the build root; without qemu-ppc or that engine it ends with 2
 browser-give-way.py            test   300  browser
 browser-held-keys.py           hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its rounds on slow pages say BAD, and rightly
 browser-import.sh              quick  60   browser
@@ -570,6 +581,7 @@ browser-pages-first.sh         test   300  browser
 browser-reader-look.sh         quick  60   browser
 browser-reader.sh              test   600  browser
 browser-right-click.sh         test   600  browser
+browser-rounds.py              test   480  browser                    # ROUNDS_G4=ROOT: our own engine, under qemu; ROUNDS_HERE=1: on a G4 itself
 browser-scripts.py             quick  120  browser
 browser-settings.py            test   900  browser
 browser-sites.sh               look   -    browser
@@ -580,5 +592,6 @@ browser-putaway.sh             hand   -    browser/putaway.h,branding/system/zra
 browser-streams.py             hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its round with events says BAD, and rightly
 browser-tabs-sleep.py          test   1800 browser
 browser_test.py                part   -    browser-checks.py,browser-drive.py
+rounds-script.py               part   -    browser-rounds.py,browser-frame-locks.py
 webkit-be.sh                   test   900  browser,forge/portage/patches
 webkit-positioned-boxes.py     hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its last part, the time, says BAD, and rightly

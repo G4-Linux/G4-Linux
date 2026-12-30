@@ -57,6 +57,8 @@ class Steps:
 
     @staticmethod
     def day(h):
+        if h.get("version") == "2027" and h.get("update") is None:
+            return "24 December 2026"       # (GitHub's entry for it is the 27.1 disc's now, of the 28th)
         return "%d %s" % (h["when"].day, h["when"].strftime("%B %Y"))
 
     @staticmethod
