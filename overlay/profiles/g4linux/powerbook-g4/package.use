@@ -158,3 +158,5 @@ net-im/pidgin gnutls -gstreamer -spell -v4l
 # Samba only for its client library, behind Files' Windows Sharing (g4linux/files-smb): no Active Directory,
 # printing or sign-in. (Its server always comes with it; nothing starts it.)
 net-fs/samba client gnutls -acl -addc -ads -ceph -cluster -cups -glusterfs -json -ldap -pam -python -quota -regedit -snapper -spotlight -syslog -system-mitkrb5 -test -unwind -winbind -zeroconf
+# NumPy, for Inkscape's extensions, does its sums itself: without LAPACK there's no Fortran to bring along.
+dev-python/numpy -lapack
