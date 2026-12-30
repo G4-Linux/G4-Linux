@@ -1,0 +1,103 @@
+G4 Linux: lines out of sight wait while a window is being resized (GTK 3.24.52)
+
+A text view that gets another width breaks all its lines anew: those in sight at once, the others in idle time, 2000 points of height a turn.
+While a window is drawn by its corner a new width comes as soon as the last one has been drawn. So a hundred paragraphs that nobody sees were
+laid out for each width, a turn of them can't be interrupted, and the next width waited for it. In a text of 300 lines that was three quarters
+of all the work.
+
+- When the width has changed five times, each within 0.4 s of the last, the lines out of sight wait until it has kept still for 0.25 s. Until
+  then they count with the height they had, as between two turns. (A view that opens changes its width two or three times: as before.)
+- A turn is 20 ms long, not 2000 points: a key pressed meanwhile waits no longer than that on a slow processor either.
+
+scripts/tests/gtk-text-widths.sh is its test.
+
+--- a/gtk/gtktextview.c
++++ b/gtk/gtktextview.c
+@@ -228,6 +228,9 @@
+ 
+   guint first_validate_idle;        /* Idle to revalidate onscreen portion, runs before resize */
+   guint incremental_validate_idle;  /* Idle to revalidate offscreen portions, runs after redraw */
++  gint64 new_width_at;              /* When the width last changed */
++  gint new_widths;                  /* How often, each soon after the last */
++  gint64 widths_until;              /* It changes again and again: nothing offscreen until then */
+ 
+   GtkTextMark *dnd_mark;
+ 
+@@ -2681,15 +2684,38 @@
+     }
+ }
+ 
++/* A window that's being resized: its width changes many times, each within
++ * so many microseconds of the last (a view that opens changes it two or three
++ * times). Lines that aren't in sight would be broken anew for each width, and
++ * most of that is for nothing: they wait until it has kept its width for a
++ * moment.
++ */
++#define WIDTHS_MANY 5
++#define WIDTHS_APART 400000
++#define WIDTHS_REST 250000
++
+ static void
+ gtk_text_view_update_layout_width (GtkTextView *text_view)
+ {
++  GtkTextViewPrivate *priv = text_view->priv;
++  gint width;
++
+   DV(g_print(">Updating layout width ("G_STRLOC")\n"));
+   
+   gtk_text_view_ensure_layout (text_view);
+ 
+-  gtk_text_layout_set_screen_width (text_view->priv->layout,
+-                                    MAX (1, SCREEN_WIDTH (text_view) - SPACE_FOR_CURSOR));
++  width = MAX (1, SCREEN_WIDTH (text_view) - SPACE_FOR_CURSOR);
++  if (width != priv->layout->screen_width)
++    {
++      gint64 now = g_get_monotonic_time ();
++
++      priv->new_widths = now - priv->new_width_at < WIDTHS_APART ? priv->new_widths + 1 : 1;
++      priv->new_width_at = now;
++      if (priv->new_widths >= WIDTHS_MANY)
++        priv->widths_until = now + WIDTHS_REST;
++    }
++
++  gtk_text_layout_set_screen_width (priv->layout, width);
+ }
+ 
+ static void
+@@ -4517,15 +4543,35 @@
+   return FALSE;
+ }
+ 
++/* What isn't in sight is measured in turns of this length (microseconds):
++ * whatever comes meanwhile waits no longer than that.
++ */
++#define VALIDATE_TURN 20000
++
+ static gboolean
+ incremental_validate_callback (gpointer data)
+ {
+   GtkTextView *text_view = data;
+   gboolean result = TRUE;
+ 
++  gint64 start = g_get_monotonic_time ();
++
+   DV(g_print(G_STRLOC"\n"));
+   
+-  gtk_text_layout_validate (text_view->priv->layout, 2000);
++  if (start < text_view->priv->widths_until)
++    {
++      text_view->priv->incremental_validate_idle =
++        gdk_threads_add_timeout_full (GTK_TEXT_VIEW_PRIORITY_VALIDATE,
++                                      (text_view->priv->widths_until - start) / 1000 + 1,
++                                      incremental_validate_callback, text_view, NULL);
++      g_source_set_name_by_id (text_view->priv->incremental_validate_idle, "[gtk+] incremental_validate_callback");
++      return G_SOURCE_REMOVE;
++    }
++
++  do
++    gtk_text_layout_validate (text_view->priv->layout, 200);
++  while (!gtk_text_layout_is_valid (text_view->priv->layout) &&
++         g_get_monotonic_time () - start < VALIDATE_TURN);
+ 
+   gtk_text_view_update_adjustments (text_view);
+   
