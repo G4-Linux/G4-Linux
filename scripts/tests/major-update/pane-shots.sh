@@ -3,7 +3,8 @@
 # System Settings' Software Update pane in each stage of a year's release, photographed
 # (out/screens/major-update/): built for the forge VM's own GTK, on its own X display, with
 # a stand-in g4-update that answers --status as each stage would, and plays a download.
-#   bin/forge run scripts/tests/major-update/pane-shots.sh
+# With "image": only an update within the year that comes as one image (g4-update-image), offered, downloading and installing.
+#   bin/forge run scripts/tests/major-update/pane-shots.sh [image]
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 T="${G4_WORK:-$HOME/work}/major/pane"
@@ -29,6 +30,7 @@ if [ "$1" = --status ]; then
 	ready) printf 'state=available\nkind=major\nversion=2028\nshown=28\nrestart=1\nname=G4 Linux 28 Central\nmajor_stage=ready\nmajor_name=G4 Linux 28 Central\nmajor_minutes=108\n' ;;
 	kept) printf 'state=current\nmajor_stage=confirmed\nmajor_previous=G4 Linux 27 Tasman\nmajor_previous_until=%s\n' $(( $(date +%s) + 13 * 86400 )) ;;
 	back) printf 'state=available\nkind=major\nversion=2028\nshown=28\nrestart=1\nname=G4 Linux 28 Central\nmajor_stage=rolled-back\nmajor_why=the packages did not install\n' ;;
+	packages) printf 'state=available\nkind=packages\nversion=2027\nshown=27.1\nrevision=25\nrestart=0\ndownload=51000000\ninstalled=0\nname=G4 Linux 27.1, update 25\nnotes=Updated packages.\n' ;;
 	newinstall) printf 'state=new-install\ninstall_version=2027\ninstall_name=G4 Linux 27 Tasman\ninstall_url=https://g4linux.com/#download\n' ;;
 	esac
 	printf 'this=27\n'
@@ -40,6 +42,10 @@ chmod 755 "$T/bin/g4-update"
 # pkexec: the download, as g4-major prepare says it, slowly.
 cat > "$T/bin/pkexec" <<'EOF'
 #!/bin/bash
+if [ "$(cat "$G4FAKE/stage")" = packages ]; then     # (as g4-update says it where the update comes as one image)
+	echo "Fetching the package settings..."; echo "Updating (this downloads only what changed)..."; sleep 1
+	echo "Downloading the update..."; sleep 9; echo "Installing it..."; sleep 30; exit
+fi
 echo "Preparing G4 Linux 28 Central..."; sleep 1
 echo "Fetching the package settings..."; sleep 1
 echo "Working out what changes..."; sleep 1
@@ -74,6 +80,13 @@ shot() {   # shot STAGE [SECONDS]: start the pane at that stage, photograph it
   import -window root "$OUT/$1.png" && echo "out/screens/major-update/$1.png"
   kill $app 2>/dev/null; wait $app 2>/dev/null
 }
+if [ "${1:-}" = image ]; then
+  shot packages 9
+  "$T/src/g4-settings" update > "$T/app-image.log" 2>&1 & app=$!
+  sleep 6; xdotool mousemove ${G4_BUTTON_AT:-486 435} click 1
+  sleep 5; import -window root "$OUT/image-downloading.png"; sleep 9; import -window root "$OUT/image-installing.png"
+  echo "out/screens/major-update/image-{downloading,installing}.png"; exit
+fi
 for s in major ready kept back newinstall; do shot "$s"; done
 # The download under way: Upgrade Now pressed.
 echo major > "$T/stage"; rm -rf "$T/home/.cache"
