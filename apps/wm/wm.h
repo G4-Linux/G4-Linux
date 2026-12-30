@@ -324,6 +324,7 @@ int frame_height(Client *c);
 void frame_layout(Client *c);           /* after a size or decoration change */
 void frame_redraw(Client *c);           /* the title bar, if what it shows changed */
 void frame_shape(Client *c);
+void frame_follow_input(Client *c);
 void frame_raise_ours(Client *c);      /* the lights and the corner, over the program's window */
 void frame_set_focus_look(Client *c);
 int button_at(Client *c, int x, int y);  /* B_* under a point in the title bar, or -1 */

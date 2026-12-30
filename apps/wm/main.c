@@ -650,6 +650,8 @@ static void handle_event(XEvent *e)
 			XShapeEvent *se = (XShapeEvent *)e;
 			if (se->kind == ShapeBounding && (c = client_of(se->window)))
 				client_shape_changed(c);
+			else if (se->kind == ShapeInput && (c = client_of(se->window)))
+				frame_follow_input(c);
 		}
 		break;
 	}
