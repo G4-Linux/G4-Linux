@@ -28,8 +28,8 @@
  * (linger_waiting()), and sends nothing over the network. If the app is running already, a waiting start ends at
  * once. SIGUSR1 ends one that still waits, and does nothing to one that has been shown.
  *
- * The same file is in each app that lingers (calculator, guide, lathe, notes, stickies, text): each
- * is packed from its own folder.
+ * The same file is in each app that lingers (calculator, guide, lathe, notes, stickies, text) or that only waits
+ * (settings: it goes with its window, as ever): each is packed from its own folder.
  *
  *   G4_NO_LINGER=1         quit with the last window, as before
  *   G4_LINGER_SECONDS=N    wait N seconds, not 300 (for tests); looked at every N/5 s
@@ -156,7 +156,7 @@ static void linger_on_quit_action(GSimpleAction *a, GVariant *p, gpointer u)
 }
 
 /* Before g_application_run. QUIT: the app's own Quit (NULL: g_application_quit). */
-static void linger_install(GtkApplication *app, void (*quit)(void))
+static G_GNUC_UNUSED void linger_install(GtkApplication *app, void (*quit)(void))
 {
 	linger.app = app;
 	linger.quit = quit;
@@ -265,7 +265,7 @@ static void linger_on_startup(GApplication *app, gpointer u)
 	g_signal_add_emission_hook(g_signal_lookup("realize", GTK_TYPE_WIDGET), 0, linger_on_realize, NULL, NULL);
 }
 
-/* After linger_install, and before the app's own signals are connected. FRESH (or NULL): what has grown old while it waited put right, before the start is handled. */
+/* After linger_install, if that's called, and before the app's own signals are connected. FRESH (or NULL): what has grown old while it waited put right, before the start is handled. */
 static G_GNUC_UNUSED void linger_can_wait(GtkApplication *app, void (*fresh)(void))
 {
 	const char *w = g_getenv("G4_WAITING");
@@ -275,6 +275,7 @@ static G_GNUC_UNUSED void linger_can_wait(GtkApplication *app, void (*fresh)(voi
 		return;
 	if (g_application_get_flags(G_APPLICATION(app)) & G_APPLICATION_NON_UNIQUE)
 		exit(0);                /* (nobody could ever hand over to it) */
+	linger.app = app;
 	linger.waiting = TRUE;
 	linger.fresh = fresh;
 	GApplicationClass *k = G_APPLICATION_GET_CLASS(app);

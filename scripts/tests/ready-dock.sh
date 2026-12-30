@@ -8,23 +8,13 @@
 set -u; ROOT=$(cd "$(dirname "$0")/../.." && pwd); . "$ROOT/scripts/tests/own-screen.sh"; . "$ROOT/scripts/tests/ready-lib.sh"
 export G4_SHELL_TEST=1
 own_folder rdock; trap own_end EXIT
-ready_limit; ready_build calculator text notes
-cp -r "$ROOT/shell" "$T/shell"; rm -f "$T"/shell/*.o; sed -i "s|^#define DATA \"/usr/share/g4linux\"|#define DATA \"$OWN_BR/usr/share/g4linux\"|" "$T/shell/g4-shell.c"
-nice make -s -j2 -C "$T/shell" g4-shell CFLAGS=-O1 > "$T/make.log" 2>&1 || { grep error "$T/make.log" | head -5; exit 2; }
-C=$XDG_CONFIG_HOME/g4linux; mkdir -p "$C"; touch "$C/welcomed"
-printf '[Notes]\nIcon=notes\nExec=g4-notes\nMatch=g4-notes;\n[Calculator]\nIcon=calculator\nExec=g4-calculator\nMatch=g4-calculator;\n[Text]\nIcon=editor\nExec=g4-text\nMatch=g4-text;\n[Trash]\nIcon=trash\nExec=true\n' > "$C/dock.conf"
-export G4_READY_TEST=$T/how G4_MEMINFO=$T/mem
-how() { printf 'after 1\ntick 1\nagain %s\nbusy %s\nbattery %s\n' "${1:-2}" "${2:-0}" "${3:--1}" > "$T/how"; }
-mem() { printf 'MemTotal: %s kB\nMemFree: 1 kB\nMemAvailable: %s kB\n' "${1:-1030000}" "${2:-800000}" > "$T/mem"; }
+ready_limit; ready_build calculator text notes; ready_shell
+ready_dock Notes:notes Calculator:calculator Text:editor
 how; mem; echo on > "$C/dock-ready"; own_screen
-shell() { "$T/shell/g4-shell" >> "$T/shell.log" 2>&1 < /dev/null & SH=$!; own_started $SH; until_ 30 eval '[ -n "$(xdotool search --onlyvisible --name "^menubar\$" 2>/dev/null)" ]'; }
-says() { tail -n "+$((MARK + 1))" "$T/shell.log" | grep -c "ready: $1"; }; mark() { MARK=$(wc -l < "$T/shell.log"); }
-said() { until_ "$1" eval "[ \$(says '$2') -ge ${3:-1} ]"; }
 three() { until_ 40 eval '[ "$(count waits Notes)$(count waits Calculator)$(count waits Text)" = 111 ]'; }
 none() { [ "$(count waits Notes)$(count waits Calculator)$(count waits Text)" = 000 ]; }
 pid() { pgrep -f "^$T/bin/g4-$1|^g4-$1" | head -1; }
 running() { pgrep -c -f "^g4-$1( |\$)|^$T/bin/g4-$1( |\$)"; }
-at() { local x; xdotool mousemove 500 300; sleep .3; for x in $(seq 380 5 660); do xdotool mousemove "$x" 745; sleep .06; tail -1 "$T/shell.log" | grep -q "dock: over $1" && { sleep .3; return; }; done; echo "   $1 isn't in the Dock"; return 1; }
 off() { gdbus call --session --dest "org.g4linux.$1" --object-path "/org/g4linux/$1" --method org.gtk.Actions.Activate quit '[]' '{}' > /dev/null 2>&1; }
 order() { grep -o 'ready: g4-[a-z]* \(starting\|waiting\)' "$T/shell.log" | sed 's/ready: g4-//' | head -6 | tr '\n' ',' ; }
 : > "$T/shell.log"; mark

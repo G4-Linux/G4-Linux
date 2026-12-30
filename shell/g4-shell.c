@@ -1928,6 +1928,8 @@ static void click_item(Item *it)
 	if (!it->wins->len && it->bus && session_bus()) {
 		/* Running with no window (it stays a while after its last): a new one from it,
 		 * at once, rather than through its command, a second start that hands over. */
+		if (it->cmd && ready_take(it->cmd))
+			return;                 /* (Files: it has one made already) */
 		g_dbus_connection_call(session_bus(), it->bus, it->path, "org.gtk.Application", "Activate",
 				       g_variant_new("(a{sv})", NULL), NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
 		return;
@@ -5796,6 +5798,7 @@ static void update_windows(void)
 	facts_keep_only(v, v ? n : 0);
 	for (guint i = 0; i < items->len; i++)
 		g_array_set_size(((Item *)items->pdata[i])->wins, 0);
+	ready_windows_begin();
 	for (unsigned long i = 0; v && i < n; i++) {
 		WinFacts *f = facts_for(v[i]);
 		if (!f->ordinary)
@@ -5837,6 +5840,7 @@ static void update_windows(void)
 		ready_window(f->bus);
 		it->hop = MIN(it->hop, 13);     /* (its window is up: this hop is the last) */
 	}
+	ready_windows_end();
 	if (v)
 		XFree(v);
 	for (guint i = items->len; i-- > 0;) {

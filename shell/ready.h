@@ -8,6 +8,9 @@
  * marks its window, and g4-wm keeps it out of every list. So nothing here shows it as running: no dot, no Quit. The
  * click (or Launchpad, or Search: run()) asks it over the bus to come forward, as a second start would.
  *
+ * Files runs all the time (it draws the desktop), so it isn't started: it's asked to make its next window ahead of time,
+ * and to let it go ("runs", below). Whether it's used is told by its windows.
+ *
  * Only while there's room: 768 MB or more, 600 MB of it to be had, and not on a battery under 20 %. With less than a
  * quarter of the memory left those that wait are ended, all of them; and the kernel, short of memory, takes them first
  * (oom_score_adj). One that ends by itself while it waits isn't spoken of, and not started again before the next login.
@@ -39,6 +42,8 @@ static const char *const ready_word[] = {"none", "starting", "waiting", "leaving
 
 typedef struct {
 	const char *cmd, *id;
+	gboolean runs;          /* it runs anyway: no copy is started here, and pid stays 0 */
+	gboolean seen;          /* ...and a window of it is in the Dock's list */
 	char *path;             /* its object on the bus: /org/g4linux/Notes */
 	char *owner;            /* who has its name on the bus: it's running, ours or not */
 	guint watch;
@@ -111,6 +116,8 @@ static gboolean ready_file(Ready *r, struct stat *st)
 /* As fast as any other from now on, every thread of it (it's a group of its own), and no first choice for the kernel. */
 static void ready_boost(Ready *r)
 {
+	if (!r->pid)
+		return;
 	setpriority(PRIO_PGRP, (id_t)r->pid, 0);
 	g_autofree char *f = g_strdup_printf("/proc/%d/oom_score_adj", (int)r->pid);
 	int fd = open(f, O_WRONLY | O_CLOEXEC);
@@ -136,6 +143,11 @@ static void ready_shown(GObject *c, GAsyncResult *res, gpointer p)
 	}
 	/* It has gone just now, or doesn't answer: as if it had never been. */
 	ready_say(r, "doesn't come");
+	if (r->runs) {
+		ready_state(r, R_NONE);
+		words_run(r->cmd);
+		return;
+	}
 	r->wanted = TRUE;
 	if (r->pid)
 		kill(r->pid, SIGKILL);          /* (ready_ended starts it anew) */
@@ -165,7 +177,7 @@ static gboolean ready_take(const char *cmd)
 		ready_boost(r);
 		if (r->state == R_WAITING) {
 			struct stat now;
-			if (ready_file(r, &now) && now.st_ino == r->file.st_ino && now.st_mtime == r->file.st_mtime) {
+			if (r->runs || (ready_file(r, &now) && now.st_ino == r->file.st_ino && now.st_mtime == r->file.st_mtime)) {
 				ready_ask(r);
 				return TRUE;
 			}
@@ -218,7 +230,6 @@ static void ready_child(gpointer u)
 
 static void ready_ended(GPid pid, int status, gpointer p)
 {
-	(void)status;
 	Ready *r = p;
 	g_spawn_close_pid(pid);
 	if (pid != r->pid)
@@ -232,15 +243,47 @@ static void ready_ended(GPid pid, int status, gpointer p)
 		/* (clicked, and then it ended: started as any other, its owner waits) */
 		r->wanted = FALSE;
 		words_run(r->cmd);
-	} else if ((was == R_STARTING || was == R_WAITING) && !r->owner) {
+	} else if ((was == R_STARTING || was == R_WAITING) && (status != 0 || !r->owner)) {
+		/* (With 0, and somebody has its name: its owner had opened it another way, and this one had nothing to do. The
+		 * bus may tell of its end later than the kernel does, so the name alone doesn't say.) */
 		ready_say(r, "ended by itself: not again");
 		r->given_up = TRUE;
 	}
 	ready_look_in(ready_test.tick);
 }
 
+/* One that runs all the time: one of its actions. */
+static void ready_tell(Ready *r, const char *action, GAsyncReadyCallback done)
+{
+	g_dbus_connection_call(session_bus(), r->id, r->path, "org.gtk.Actions", "Activate", g_variant_new("(sava{sv})", action, NULL, NULL),
+			       NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START, 30 * 1000, NULL, done, r);
+}
+
+static void ready_made(GObject *c, GAsyncResult *res, gpointer p)
+{
+	Ready *r = p;
+	g_autoptr(GVariant) v = g_dbus_connection_call_finish(G_DBUS_CONNECTION(c), res, NULL);
+	if (r->state != R_STARTING)
+		return;
+	ready_state(r, v ? R_WAITING : R_NONE);
+	r->not_before = g_get_monotonic_time() + ready_test.again * G_USEC_PER_SEC;
+	if (r->wanted) {
+		r->wanted = FALSE;
+		if (v)
+			ready_ask(r);
+		else
+			words_run(r->cmd);
+	}
+	ready_look_in(ready_test.tick);
+}
+
 static void ready_start(Ready *r)
 {
+	if (r->runs) {
+		ready_state(r, R_STARTING);
+		ready_tell(r, "get-ready", ready_made);
+		return;
+	}
 	char *argv[] = {(char *)r->cmd, NULL};
 	g_auto(GStrv) env = g_environ_setenv(g_get_environ(), "G4_WAITING", "1", TRUE);
 	if (!ready_file(r, &r->file)) {
@@ -273,6 +316,11 @@ static void ready_leave(Ready *r)
 		return;
 	if (r->wanted)
 		return;
+	if (r->runs) {
+		ready_state(r, R_NONE);
+		ready_tell(r, "let-go", NULL);
+		return;
+	}
 	ready_state(r, R_LEAVING);
 	kill(r->pid, SIGUSR1);
 	g_timeout_add_seconds(10, ready_leave_now, GINT_TO_POINTER(r->pid));
@@ -287,7 +335,9 @@ static void ready_leave_all(void)
 /* g4-shell is about to start again in place: its children stay, and the new one wouldn't know them. */
 static void ready_reload(void)
 {
-	ready_leave_all();
+	for (guint i = 0; i < G_N_ELEMENTS(ready); i++)
+		if (!ready[i].runs)             /* (what Files has ready stays: the new one asks for it, and it's there) */
+			ready_leave(&ready[i]);
 	for (int n = 0; n < 50; n++) {
 		gboolean any = FALSE;
 		for (guint i = 0; i < G_N_ELEMENTS(ready); i++)
@@ -308,7 +358,9 @@ static void ready_name(GDBusConnection *c, const char *name, const char *owner, 
 	Ready *r = p;
 	g_free(r->owner);
 	r->owner = g_strdup(owner);
-	if (r->state != R_STARTING)
+	if (r->runs)
+		ready_look_in(ready_test.tick);
+	if (r->runs || r->state != R_STARTING)
 		return;
 	ready_state(r, R_WAITING);
 	if (r->wanted)
@@ -324,6 +376,8 @@ static void ready_name_gone(GDBusConnection *c, const char *name, gpointer p)
 	if (!r->owner)
 		return;
 	g_clear_pointer(&r->owner, g_free);
+	if (r->runs && r->state != R_ASKED && r->state != R_STARTING)
+		ready_state(r, R_NONE);         /* (those two hear of it from their call) */
 	r->not_before = MAX(r->not_before, g_get_monotonic_time() + ready_test.again * G_USEC_PER_SEC);
 	ready_look_in(ready_test.tick);
 }
@@ -333,8 +387,28 @@ static void ready_name_gone(GDBusConnection *c, const char *name, gpointer p)
 static void ready_window(const char *bus)
 {
 	for (guint i = 0; bus && i < G_N_ELEMENTS(ready); i++)
-		if (ready[i].state != R_NONE && ready[i].state != R_USED && !g_strcmp0(ready[i].owner, bus))
-			ready_state(&ready[i], R_USED);
+		if (ready[i].cmd && !g_strcmp0(ready[i].owner, bus)) {
+			ready[i].seen = TRUE;
+			if (ready[i].runs || ready[i].state != R_NONE)
+				ready_state(&ready[i], R_USED);
+		}
+}
+
+/* Round a look at that list (ready_window for each): of one that runs all the time, has the last window been closed? */
+static void ready_windows_begin(void)
+{
+	for (guint i = 0; i < G_N_ELEMENTS(ready); i++)
+		ready[i].seen = FALSE;
+}
+
+static void ready_windows_end(void)
+{
+	for (guint i = 0; i < G_N_ELEMENTS(ready); i++)
+		if (ready[i].runs && ready[i].state == R_USED && !ready[i].seen) {
+			ready_state(&ready[i], R_NONE);
+			ready[i].not_before = g_get_monotonic_time() + ready_test.again * G_USEC_PER_SEC;
+			ready_look_in(ready_test.tick);
+		}
 }
 
 /* ---- Now and then ---- */
@@ -407,7 +481,7 @@ static gboolean ready_look(gpointer u)
 		}
 		waiting += r->state == R_WAITING;
 		starting += r->state == R_STARTING || r->state == R_LEAVING || r->state == R_ASKED;
-		if (at >= 0 && at < first && r->state == R_NONE && !r->owner && !r->given_up) {
+		if (at >= 0 && at < first && r->state == R_NONE && (r->owner != NULL) == r->runs && !r->given_up) {
 			next = r;
 			first = at;
 		}
@@ -463,6 +537,7 @@ static gboolean ready_after_login(gpointer u)
 	for (guint i = 0; i < G_N_ELEMENTS(ready); i++) {
 		ready[i].cmd = G4_READY[i].cmd;
 		ready[i].id = G4_READY[i].id;
+		ready[i].runs = G4_READY[i].runs;
 		ready[i].path = g_strconcat("/", ready[i].id, NULL);
 		g_strdelimit(ready[i].path, ".", '/');
 	}

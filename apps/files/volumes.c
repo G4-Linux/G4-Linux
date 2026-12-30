@@ -67,7 +67,7 @@ static void open_window(GMount *m)
 	/* Already showing it somewhere: bring that window forward instead. */
 	for (GList *l = windows; l; l = l->next) {
 		Win *w = l->data;
-		if (w->location && g_file_equal(w->location, root)) {
+		if (w->location && !win_is_ready(w) && g_file_equal(w->location, root)) {
 			win_present(w);   /* its window, at that tab */
 			g_object_unref(root);
 			return;

@@ -6,11 +6,11 @@
 #   scripts/tests/ready-programs.sh
 set -u; ROOT=$(cd "$(dirname "$0")/../.." && pwd); . "$ROOT/scripts/tests/own-screen.sh"; . "$ROOT/scripts/tests/ready-lib.sh"; . "$ROOT/languages/tests/regions.sh"
 own_folder ready; trap own_end EXIT
-ready_limit; ready_build calculator text notes; own_screen
+ready_limit; ready_build calculator text notes settings; own_screen
 start() { G4_WAITING=1 setpriv --pdeathsig clear nice -n 19 "$T/bin/g4-$1" > "$T/$1.log" 2>&1 < /dev/null & P=$!; own_started $P; echo 900 > /proc/$P/oom_score_adj; }
 xterm -geometry 40x10+20+500 -e sleep 1000 > /dev/null 2>&1 & own_started $!; until_ 10 is_listed XTerm; xt=$(listed XTerm)
-for n in "calculator Calculator" "text Text" "notes Notes"; do
-	set -- $n; echo "$2"
+for n in calculator:Calculator:Calculator text:Text:Text notes:Notes:Notes settings:Settings:G4-settings; do
+	IFS=: read -r a id class <<< "$n"; set -- "$a" "$class"; echo "$id"
 	start "$1"
 	until_ 20 is_waiting "$2"; sleep 1
 	ok "its window is drawn, and waits" "$(count waits "$2")" 1
@@ -23,14 +23,14 @@ for n in "calculator Calculator" "text Text" "notes Notes"; do
 	G4_WAITING=1 timeout 20 "$T/bin/g4-$1" > /dev/null 2>&1; ok "another that would wait ends by itself" $? 0
 	sleep .5; ok "and brings nothing forward" "$(count listed "$2") $(count waits "$2")" "0 1"
 	# Wanted.
-	ask "$2"; until_ 10 is_listed "$2"
+	ask "$id"; until_ 10 is_listed "$2"
 	ok "asked for: there, the same window" "$(listed "$2")" "$w"
 	ok "in front" "$(until_ 5 in_front "$w" && echo yes)" yes
 	ok "none waits any more" "$(count waits "$2")" 0
 	ok "as fast as any other, every thread" "$(nices $P), $(oom $P)" "0, 0"
 	sleep 1; ok "still one window" "$(count listed "$2")" 1
 	kill -USR1 $P; sleep 1; ok "SIGUSR1 does nothing to one that has been shown" "$(gone $P && echo gone || echo there)" there
-	gdbus call --session --dest "org.g4linux.$2" --object-path "/org/g4linux/$2" --method org.gtk.Actions.Activate quit '[]' '{}' > /dev/null
+	gdbus call --session --dest "org.g4linux.$id" --object-path "/org/g4linux/$id" --method org.gtk.Actions.Activate quit '[]' '{}' > /dev/null
 	ok "Quit ends it" "$(until_ 10 gone $P && echo yes)" yes
 	# Not wanted after all.
 	start "$1"; until_ 20 is_waiting "$2"; sleep .5; kill -USR1 $P
@@ -38,8 +38,8 @@ for n in "calculator Calculator" "text Text" "notes Notes"; do
 	ok "and it said nothing" "$(grep -vE '^$|dconf|Gtk-WARNING.*(theme|module)' "$T/$1.log" | head -2)" ""
 	wait $P 2>/dev/null
 	# Asked for before it's there: held up as it starts, as by a busy Mac.
-	start "$1"; until_ 20 gdbus call --session --dest "org.g4linux.$2" --object-path / --method org.freedesktop.DBus.Peer.Ping; kill -STOP $P
-	ask "$2" & a=$!; ask "$2" & b=$!; sleep .5; kill -CONT $P; wait $a $b; until_ 10 is_listed "$2"; sleep 1
+	start "$1"; until_ 20 gdbus call --session --dest "org.g4linux.$id" --object-path / --method org.freedesktop.DBus.Peer.Ping; kill -STOP $P
+	ask "$id" & one=$!; ask "$id" & two=$!; sleep .5; kill -CONT $P; wait $one $two; until_ 10 is_listed "$2"; sleep 1
 	if [ "$1" = text ]; then ok "asked for twice while it starts: the second is a second document, as ever" "$(count listed "$2") $(count waits "$2")" "2 0"
 	else ok "asked for twice while it starts: one window" "$(count listed "$2") $(count waits "$2")" "1 0"; fi
 	kill $P; until_ 10 gone $P; wait $P 2>/dev/null
@@ -55,9 +55,13 @@ mkdir -p "$XDG_CONFIG_HOME/g4linux"; printf '[Calculator]\npaper-tape=true\n' > 
 start calculator; until_ 20 is_waiting Calculator; sleep 1; ok "nothing to be seen of either" "$(count listed Calculator)" 0
 ask Calculator; until_ 10 eval '[ "$(count listed Calculator)" = 2 ]'; ok "asked for: the tape comes with it" "$(count listed Calculator)" 2
 kill $P; wait $P 2>/dev/null
+echo "System Settings, at a pane"
+start settings; until_ 20 is_waiting G4-settings; sleep .5; w=$(waits G4-settings); "$T/bin/g4-settings" desktop > /dev/null 2>&1; until_ 10 is_listed G4-settings; sleep 1
+ok "the window that waited, at that pane" "$(listed G4-settings) $(xprop -id "$w" _NET_WM_NAME | grep -c 'Desktop & Dock')" "$w 1"
+kill $P; wait $P 2>/dev/null
 echo "Dark meanwhile, with another accent"
 # (System Settings' daemon and its GTK module, which change the colours of programs that are open)
-cp -r "$ROOT/apps/settings" "$T/src/settings"; (cd "$T/src/settings" && rm -f ./*.o && nice make -s -j2 CFLAGS=-O1 g4-settingsd libg4-appearance.so) > "$T/settings.log" 2>&1 || { grep error "$T/settings.log" | head -3; exit 2; }
+(cd "$T/src/settings" && nice make -s -j2 CFLAGS=-O1 g4-settingsd libg4-appearance.so) > "$T/settings.log" 2>&1 || { grep error "$T/settings.log" | head -3; exit 2; }
 mkdir -p "$T/gtk/modules" "$XDG_CONFIG_HOME/g4linux"; mv "$T/src/settings/libg4-appearance.so" "$T/gtk/modules/"; export GTK_PATH=$T/gtk; unset GTK_THEME
 "$T/src/settings/g4-settingsd" > "$T/settingsd.log" 2>&1 < /dev/null & own_started $!; sleep 2
 same() { compare -metric AE "$1" "$2" null: 2>&1 | cut -d' ' -f1; }

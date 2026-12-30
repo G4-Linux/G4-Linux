@@ -5,7 +5,7 @@
   scripts/tests/ready-same.py
 
 g4-shell and System Settings read the same list and the same limits (g4ready.h), every program that lingers has the same
-linger.h, each program on the list can wait (it calls linger_can_wait), under the id it has, and g4-wm, the compositor and
+linger.h, each program on the list can wait (it calls linger_can_wait, or has the action "get-ready"), under the id it has, and g4-wm, the compositor and
 the tests mean the same workspace by "the one where windows wait"."""
 import glob, hashlib, os, re, sys
 
@@ -30,11 +30,12 @@ def same(paths):
 
 ok("g4ready.h is one file", same(sorted(glob.glob("apps/*/g4ready.h") + glob.glob("shell/g4ready.h"))))
 ok("linger.h is one file", same(sorted(glob.glob("apps/*/linger.h"))))
-programs = re.findall(r'\{"(g4-[a-z]+)", "([\w.]+)"\}', read("shell/g4ready.h"))
+programs = re.findall(r'\{"(g4-[a-z]+)", "([\w.]+)", (TRUE|FALSE)\}', read("shell/g4ready.h"))
 wrong = ["none read"] * (not programs)
-for cmd, app in programs:
+for cmd, app, runs in programs:
     source = "".join(read(p) for p in sorted(glob.glob(f"apps/{cmd[3:]}/*.[ch]")))
-    wrong += [f"{cmd} doesn't call linger_can_wait"] * ("linger_can_wait(" not in source) + [f"{cmd} isn't {app}"] * (f'"{app}"' not in source)
+    calls = '"get-ready"' if runs == "TRUE" else "linger_can_wait("
+    wrong += [f"{cmd} has no {calls}"] * (calls not in source) + [f"{cmd} isn't {app}"] * (f'"{app}"' not in source)
 ok(f"each of the {len(programs)} programs on the list can wait", wrong)
 wm = int(re.search(r"#define WAITING_DESKTOP (0x[0-9A-F]+)", read("apps/wm/wm.h"))[1], 16)
 others = {"shell/g4-compositor.c": int(re.search(r"#define WAITING_DESKTOP (0x[0-9A-F]+)", read("shell/g4-compositor.c"))[1], 16),

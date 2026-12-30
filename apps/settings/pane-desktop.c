@@ -911,7 +911,7 @@ GtkWidget *desktop_build(void)
 	gtk_widget_set_sensitive(ready_switch, ready_fits());
 	group_row(g, _("Keep the Dock's programs ready"), ready_switch);
 	row_note(page, ready_fits() ? _("They open at once: they're started out of sight soon after login, while there's memory to spare. "
-					"So far Calculator, Notes and Text can do it, if they're in the Dock.")
+					"So far Files, System Settings, Calculator, Notes and Text can do it, if they're in the Dock.")
 				    : _("The Dock's programs can be kept ready on a Mac with 768 MB of memory or more."));
 
 	/* Menu bar */

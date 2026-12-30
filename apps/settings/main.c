@@ -11,6 +11,7 @@
  * and exits. */
 #define _GNU_SOURCE
 #include "settings.h"
+#include "linger.h"
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"
 
@@ -1026,6 +1027,29 @@ static void make_window(GtkApplication *app)
 	g_signal_connect_object(gtk_settings_get_default(), "notify::gtk-xft-dpi", G_CALLBACK(on_text_size), settings_window, G_CONNECT_SWAPPED);
 }
 
+/* It waited out of sight (linger.h, g4-shell's ready.h), with every pane's icon up and none of them opened yet: only the
+ * account's name and picture could have grown old. */
+static void on_wanted(void)
+{
+	if (!settings_window)
+		return;
+	account_refresh();
+	gtk_label_set_text(GTK_LABEL(account_name_label), account_name());
+	gtk_widget_queue_draw(face_area);
+}
+
+/* Its icon in the Dock clicked. */
+static void on_activate(GApplication *app, gpointer u)
+{
+	(void)u;
+	if (!settings_window) {
+		make_window(GTK_APPLICATION(app));
+		go(NULL, TRUE);
+	}
+	gtk_window_present(GTK_WINDOW(settings_window));
+	gtk_window_set_focus(GTK_WINDOW(settings_window), NULL);
+}
+
 static int on_command_line(GApplication *app, GApplicationCommandLine *cl, gpointer u)
 {
 	(void)u;
@@ -1099,8 +1123,10 @@ int main(int argc, char **argv)
 	if (!have_session_bus() || g_getenv("G4_SETTINGS_NO_UNIQUE"))
 		flags |= G_APPLICATION_NON_UNIQUE;
 	GtkApplication *app = gtk_application_new(SETTINGS_APP_ID, flags);
+	linger_can_wait(app, on_wanted);
 	g_signal_connect(app, "startup", G_CALLBACK(on_startup), NULL);
 	g_signal_connect(app, "command-line", G_CALLBACK(on_command_line), NULL);
+	g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);
 	int status = g_application_run(G_APPLICATION(app), argc, argv);
 	g_object_unref(app);
 	return status;
