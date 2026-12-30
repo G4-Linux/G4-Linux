@@ -17,9 +17,10 @@
  *              chip to draw it, so on a G4 this is rarely the cheapest.
  * Automatic is XVideo where the X server has the extension, else software.
  *
- * mpv's options, chosen for a G4 (one processor, no help decoding):
+ * mpv's options, chosen for a G4 (no help decoding):
  *   hwdec=no                 nothing to decode on but the processor
- *   vd-lavc-threads=1        one: frame threads only add delay and memory on one core
+ *   vd-lavc-threads=0        mpv counts: one on one processor, where more only add delay and
+ *                            memory, and more on a Power Mac with two
  *   vd-lavc-fast, vd-lavc-skiploopfilter=nonref
  *                            H.264's corners cut where it barely shows (the deblocking
  *                            of frames nothing else refers to): much the costliest part
@@ -632,7 +633,7 @@ Engine *engine_new(const char *path, double start, const EngineCalls *calls, gpo
 	opt(m, "input-vo-keyboard", "no");
 	opt(m, "vo", "libmpv");
 	opt(m, "hwdec", "no");
-	opt(m, "vd-lavc-threads", "1");
+	opt(m, "vd-lavc-threads", "0");
 	opt(m, "vd-lavc-fast", "yes");
 	opt(m, "vd-lavc-skiploopfilter", "nonref");
 	opt(m, "framedrop", "vo");
