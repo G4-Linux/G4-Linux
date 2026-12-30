@@ -102,7 +102,7 @@ general() {
 
 desktop() {
 	echo "== Desktop & Dock"
-	rm -f $C/wallpaper $C/dock-size $C/dock-style
+	rm -f $C/wallpaper $C/dock-size $C/dock-style $C/dock-place
 	start desktop
 	ui click "list item" AltiVec; sleep .4
 	[ "$(cat $C/wallpaper 2>/dev/null)" = "$R/usr/share/g4linux/wallpapers/AltiVec.jpg" ] &&
@@ -118,6 +118,12 @@ desktop() {
 	check Magnification .8
 	[ "$(value $C/dock-size Magnify)" = 0 ] && pass "magnification off: Magnify=0" || fail "Magnify: $(value $C/dock-size Magnify)"
 	grep -q '^\[Dock\]' $C/dock-size && pass "dock-size is a [Dock] key file (g4-shell's load_dock_size)" || fail "no [Dock] group"
+	# The edge of the screen it's at.
+	rm -f $C/dock-place; xprop -root -remove _G4_OPEN; radio Right .8
+	[ "$(value $C/dock-place Side)" = right ] && [ "$(root_prop _G4_OPEN)" = dock ] && pass "position Right: dock-place Side=right, the menu bar told" || fail "dock-place: $(cat $C/dock-place 2>&1), $(root_prop _G4_OPEN)"
+	printf 'Kept=1\n' >> $C/dock-place; start desktop; tab Dock; shot dock-side; radio Left .8
+	[ "$(value $C/dock-place Side)" = left ] && [ "$(value $C/dock-place Kept)" = 1 ] && pass "opened again and Left: Side=left, the file's other lines kept" || fail "dock-place: $(cat $C/dock-place)"
+	radio Bottom .8; [ "$(value $C/dock-place Side)" = bottom ] && pass "Bottom again: Side=bottom" || fail "dock-place: $(cat $C/dock-place)"
 	# The Dock's programs kept ready: off to begin with, written where g4-shell reads it, and the menu bar told.
 	rm -f $C/dock-ready; printf 'MemTotal: 1030000 kB\nMemAvailable: 800000 kB\n' > $T/meminfo; export G4_MEMINFO=$T/meminfo
 	start desktop; tab Dock

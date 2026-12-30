@@ -29,6 +29,8 @@ To take a program out of the Dock, right-click it and choose **Remove from Dock*
 
 To see what else you can do with something in the Dock, right-click it.
 
+The Dock can stand at the left or the right of the screen instead, which leaves windows more height. Open **System Settings**, choose **Desktop & Dock**, and then **Left** or **Right** beside **Position on screen**.
+
 ## Clicking and scrolling
 
 - **Click** by pressing the trackpad's button, or by tapping the trackpad.

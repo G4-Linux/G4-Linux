@@ -541,10 +541,10 @@ static void thumb_show(cairo_surface_t *shot, const char *file, gboolean video)
 	g_signal_connect(th.win, "drag-begin", G_CALLBACK(thumb_drag_begin), NULL);
 	g_signal_connect(th.win, "drag-end", G_CALLBACK(thumb_drag_end), NULL);
 	th.x = SW + 8;
-	th.tx = SW - th.w - 14;
-	/* In the bottom right corner, or above the Dock if the Dock reaches under it. */
+	th.tx = SW - dock_deep(SIDE_RIGHT) - th.w - 14;
+	/* In the bottom right corner (left of a Dock at the right), or above the Dock if the Dock reaches under it. */
 	th.y = SH - th.h - 14;
-	if ((SW + dock_w) / 2 + 4 > th.tx)
+	if (dock_side == SIDE_BOTTOM && (SW + dock_w) / 2 + 4 > th.tx)
 		th.y = SH - DOCK_H - DOCK_UP - th.h - 10;
 	gtk_window_move(GTK_WINDOW(th.win), MX + th.x, MY + th.y);
 	gtk_widget_realize(th.win);
@@ -2565,7 +2565,7 @@ static void tb_place(void)
 	tb_layout();
 	gtk_widget_set_size_request(tb.win, tb.width, TB_H);
 	gtk_window_resize(GTK_WINDOW(tb.win), tb.width, TB_H);
-	int y = SH - DOCK_H - DOCK_UP - TB_H - 18;
+	int y = SH - dock_deep(SIDE_BOTTOM) - TB_H - 18;
 	gtk_window_move(GTK_WINDOW(tb.win), MX + (SW - tb.width) / 2, MY + y);
 	if (gtk_widget_get_realized(tb.win) && !gdk_screen_is_composited(gtk_widget_get_screen(tb.win)))
 		cut(gtk_widget_get_window(tb.win), tb.width, TB_H, 12);

@@ -1737,12 +1737,54 @@ static void draw_plain(Win *w, float alpha, float scale)
 	draw_at(w, cx - w->tw * scale / 2, cy - w->th * scale / 2, scale, alpha);
 }
 
+static int genie_straight;      /* set where the chip's name is read */
+
+/* The Dock at the left or right edge of the screen (a window of its kind that's higher than it's wide), if it has this
+ * place in it, or any place (x < 0): -1 at the left, 1 at the right, by the half of its window its icons are in. 0: none. */
+static int side_dock(int x, int y, Win **which)
+{
+	for (Win *d = wins; d; d = d->next)
+		if (d->is_dock && d->mapped && d->th > d->tw &&
+		    (x < 0 || (x >= d->x && x < d->x + d->tw && y >= d->y && y < d->y + d->th))) {
+			if (which) *which = d;
+			return (x < 0 ? d->x : x) < d->x + d->tw / 2 && (x >= 0 || d->x < sw / 2) ? -1 : 1;
+		}
+	return 0;
+}
+
+/* The Genie into a Dock at the side: the same lying down, its columns nearest the Dock first. */
+static void draw_genie_side(Win *w, double p, int side)
+{
+	const int cols = 40;
+	double x0 = w->x, y0 = w->y, W = w->tw, H = w->th;
+	double tx = w->icon[0], ty = w->icon[1], tw = w->icon[2], th = w->icon[3];
+	double a = ease(p / 0.4), b = ease((p - 0.4) / 0.6);
+	double from = side > 0 ? x0 : x0 + W, to = side > 0 ? tx : tx + tw, far = (to - from) * side;    /* the far edge; the icon's near one */
+	if (far + tw < W * 0.4) { draw_plain(w, 1 - p, 1 - 0.8 * p); return; }
+	textured(w->tex);
+	if (w->argb) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
+	glBegin(GL_QUAD_STRIP);
+	for (int i = 0; i <= cols; i++) {
+		double v = (double)i / cols, q = ease(b * 1.6 - (1 - v) * 0.6);
+		double d = v * W + q * (far + v * tw - v * W);           /* how far this column is from the far edge */
+		double f = ease(d / (far > 1 ? far : 1));
+		double t = y0 + a * f * (ty - y0), u = y0 + H + a * f * (ty + th - y0 - H);
+		double k = genie_straight ? u - t : 1, s = (side > 0 ? v : 1 - v) * W;
+		glTexCoord4f(s * k, 0, 0, k); glVertex2f(from + side * d, t);
+		glTexCoord4f(s * k, H * k, 0, k); glVertex2f(from + side * d, u);
+	}
+	glEnd();
+	if (w->argb) glDisable(GL_BLEND);
+	glDisable(GL_TEXTURE_RECTANGLE_ARB);
+}
+
 /* The Genie: p = 0 is the window, p = 1 is inside its Dock
  * icon. First the sides draw in towards a funnel ending at the icon; then the
  * window pours down through it, its lowest rows first. */
-static int genie_straight;      /* set where the chip's name is read */
 static void draw_genie(Win *w, double p)
 {
+	int side = side_dock(w->icon[0] + w->icon[2] / 2, w->icon[1] + w->icon[3] / 2, NULL);
+	if (side) { draw_genie_side(w, p, side); return; }
 	const int rows = 40;
 	double x0 = w->x, y0 = w->y, W = w->tw, H = w->th;
 	double tx = w->icon[0], ty = w->icon[1], tw = w->icon[2], th = w->icon[3];
@@ -2288,6 +2330,21 @@ static double expo_p(double t)
 	return expo.closing ? 1 - p : p;
 }
 
+/* The room a Dock at the left or right edge keeps clear (_NET_WORKAREA; none for one at the bottom). On two displays
+ * the other one can lie beyond it, and is the overview's all the same: then none. */
+static void side_room(int *left, int *right)
+{
+	Atom type; int fmt; unsigned long n = 0, after; unsigned char *data = NULL;
+	*left = *right = 0;
+	if (XGetWindowProperty(dpy, root, XInternAtom(dpy, "_NET_WORKAREA", False), 0, 4, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success &&
+	    data && fmt == 32 && n == 4) {
+		long *wa = (long *)data;
+		if (wa[0] > 0 && wa[0] < 200) *left = wa[0];
+		if (wa[2] > 0 && wa[0] + wa[2] < sw && wa[0] + wa[2] > sw - 200) *right = sw - wa[0] - wa[2];
+	}
+	if (data) XFree(data);
+}
+
 static void expo_layout(void)
 {
 	int in[EXPO_MAX], m = 0;
@@ -2315,7 +2372,9 @@ static void expo_layout(void)
 			} else break;
 		}
 	/* The number of columns that keeps the smallest window largest. */
-	float ax = 40, ay = sp.on ? sp.bar + 30 : 24 + 36, aw = sw - 80, ah = sh - ay - 104;
+	int left, right;
+	side_room(&left, &right);
+	float ax = 40 + left, ay = sp.on ? sp.bar + 30 : 24 + 36, aw = sw - 80 - left - right, ah = sh - ay - (left || right ? 40 : 104);
 	int cols = 1; float best = -1;
 	for (int c = 1; c <= m; c++) {
 		int r = (m + c - 1) / c;
@@ -4169,7 +4228,13 @@ static void settle_hidden(double t)
 			Atom type; int fmt; unsigned long n, after; unsigned char *data = NULL;
 			int have = XGetWindowProperty(dpy, w->client, atom_icon_geom, 0, 4, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success && data && n == 4;
 			if (have) { memcpy(g, data, sizeof g); for (int i = 0; i < 4; i++) w->icon[i] = (int)g[i]; }
-			else { w->icon[0] = sw / 2 - 24; w->icon[1] = sh - 56; w->icon[2] = 48; w->icon[3] = 48; }
+			else {
+				Win *d = NULL;
+				int side = side_dock(-1, 0, &d);
+				w->icon[0] = side < 0 ? d->x + 1 : side ? d->x + d->tw - 49 : sw / 2 - 24;
+				w->icon[1] = side ? d->y + d->th / 2 - 24 : sh - 56;
+				w->icon[2] = 48; w->icon[3] = 48;
+			}
 			if (data) XFree(data);
 			if (fx.genie) start_anim(w, A_MIN, 0.48);
 			else w->minimised = 1;

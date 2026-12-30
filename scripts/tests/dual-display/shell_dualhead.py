@@ -4,7 +4,8 @@ monitors into a 1024x768 display and a 1280x1024 one, as a desktop G4 with an AD
 second monitor has them; RandR's primary output marks the main display. The menu bar and Dock
 must sit on the main display, reserve their room there only, the wallpaper must cover each
 display, and g4-wm's zoom must fill the main display between them. Cases: one display (as
-before), the main display on the left, the main display on the right.
+before), the main display on the left, the main display on the right; and the Dock at the main
+display's left or right edge, the screen's or the one where the other display begins.
    python3 shell_dualhead.py SHELL WM            """
 import glob, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -24,9 +25,15 @@ def check(ok, what):
     fails += not ok
 
 
-def run_case(name, size, monitors):
-    """monitors: [(name, w, h, x, y, primary)]"""
-    names = ['one', 'short-main', 'main-right', 'tall-main']
+def run_case(name, size, monitors, side='bottom'):
+    """monitors: [(name, w, h, x, y, primary)]; side: the Dock's edge"""
+    names = ['one', 'short-main', 'main-right', 'tall-main', 'side-outer', 'side-inner', 'side-right']
+    place = T + '/home/.config/g4linux/dock-place'
+    os.makedirs(os.path.dirname(place), exist_ok=True)
+    if side != 'bottom':
+        open(place, 'w').write('[Dock]\nSide=%s\n' % side)
+    elif os.path.exists(place):
+        os.remove(place)
     dpy_n = ':%d' % (182 + names.index(name))
     env = dict(os.environ, DISPLAY=dpy_n, HOME=T + '/home', XDG_CONFIG_HOME=T + '/home/.config', XDG_RUNTIME_DIR=T + '/run',
                XDG_DATA_DIRS=BR + '/usr/share:/usr/share', G4_ROOT=BR, NO_AT_BRIDGE='1', GTK_OVERLAY_SCROLLING='0', LANG='C.UTF-8')
@@ -93,14 +100,24 @@ def run_case(name, size, monitors):
             check(mx <= dx and dx + dw <= mx + mw and my <= dy and dy + dh <= my + mh,
                   '%s: the Dock on the main display: %r' % (name, (dx, dy, dw, dh)))
             rh = d.screen().height_in_pixels
-            check(ds and ds[3] >= rh - (my + mh) and ds[10] == mx and ds[11] == mx + mw - 1,
-                  '%s: its room at the main display\'s foot, counted from the screen\'s: %r' % (name, ds))
+            rw = d.screen().width_in_pixels
+            if side == 'bottom':
+                check(ds and ds[3] >= rh - (my + mh) and ds[10] == mx and ds[11] == mx + mw - 1,
+                      '%s: its room at the main display\'s foot, counted from the screen\'s: %r' % (name, ds))
+            else:
+                k, far = (0, mx) if side == 'left' else (1, rw - (mx + mw))
+                room = ds[k] - far if ds else 0
+                check(ds and 40 < room < 120 and ds[3] == 0 and ds[1 - k] == 0 and my <= ds[4 + 2 * k] and ds[5 + 2 * k] == my + mh - 1,
+                      '%s: its room at the main display\'s %s, counted from the screen\'s: %r' % (name, side, ds))
         pm = root.get_full_property(A('_XROOTPMAP_ID'), Xatom.PIXMAP)
         if pm:
             g = d.create_resource_object('pixmap', pm.value[0]).get_geometry()
             check((g.width, g.height) == (d.screen().width_in_pixels, d.screen().height_in_pixels),
                   '%s: the wallpaper covers the whole screen: %dx%d' % (name, g.width, g.height))
         # g4-wm's zoom on the main display: between the menu bar and Dock.
+        point = lambda m: subprocess.run(['xdotool', 'mousemove', str(m[3] + 300), str(m[4] + 300)], env=env)
+        if side != 'bottom':
+            point(main)             # (g4-wm opens a window on the pointer's display)
         z = start(['xterm', '-title', 'Zoomed', '-geometry', '40x10+%d+%d' % (mx + 100, my + 100)], env=env)
         procs.append(z)
         time.sleep(2.5)
@@ -108,11 +125,31 @@ def run_case(name, size, monitors):
         time.sleep(1.5)
         geo = subprocess.run(['xdotool', 'search', '--name', 'Zoomed', 'getwindowgeometry'], env=env, capture_output=True, text=True).stdout
         print('     zoomed:', ' '.join(geo.split()))
+
+        def zoomed(title):
+            w = subprocess.run(['xdotool', 'search', '--name', title], env=env, capture_output=True, text=True).stdout.split()[-1]
+            w = d.create_resource_object('window', int(w))
+            g, p = w.get_geometry(), w.translate_coords(root, 0, 0)
+            return -p.x, -p.y, g.width, g.height
+        if side != 'bottom' and dock and dock[0][1]:
+            zx, zy, zw, zh = zoomed('Zoomed')
+            l, w = (mx + room, mw - room) if side == 'left' else (mx, mw - room)
+            check(abs(zx - l) < 4 and 0 <= w - zw < 20 and my + mh - (zy + zh) < 24, '%s: a window over all its room is beside the Dock: %r' % (name, (zx, zy, zw, zh)))
+            for o in [m for m in monitors if not m[5]]:
+                point(o)
+                procs.append(start(['xterm', '-title', 'Elsewhere', '-geometry', '40x10+%d+%d' % (o[3] + 100, o[4] + 100)], env=env))
+                time.sleep(2.5)
+                subprocess.run(['wmctrl', '-r', 'Elsewhere', '-b', 'add,maximized_vert,maximized_horz'], env=env)
+                time.sleep(1.5)
+                zx, zy, zw, zh = zoomed('Elsewhere')
+                check(abs(zx - o[3]) < 4 and 0 <= o[1] - zw < 20, '%s: on the other display, over all of that: %r' % (name, (zx, zy, zw, zh)))
         subprocess.run(['import', '-window', 'root', T + '/%s.png' % name], env=env)
         print('     picture:', T + '/%s.png' % name)
         d.close()
     finally:
         stop_all(procs)
+        if side != 'bottom':
+            os.remove(place)        # (the other tests have the same home)
         time.sleep(1)
 
 
@@ -120,5 +157,9 @@ run_case('one', '1024x768', [('main', 1024, 768, 0, 0, True)])
 run_case('short-main', '2304x1024', [('main', 1024, 768, 0, 0, True), ('second', 1280, 1024, 1024, 0, False)])
 run_case('main-right', '2304x1024', [('second', 1280, 1024, 0, 0, False), ('main', 1024, 768, 1280, 0, True)])
 run_case('tall-main', '2304x1024', [('main', 1280, 1024, 0, 0, True), ('second', 1024, 768, 1280, 0, False)])
+two = [('main', 1024, 768, 0, 0, True), ('second', 1280, 1024, 1024, 0, False)]
+run_case('side-outer', '2304x1024', two, 'left')
+run_case('side-inner', '2304x1024', two, 'right')
+run_case('side-right', '2304x1024', [('second', 1280, 1024, 0, 0, False), ('main', 1024, 768, 1280, 0, True)], 'left')
 print('%d failed' % fails)
 sys.exit(1 if fails else 0)

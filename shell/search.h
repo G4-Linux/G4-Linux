@@ -654,7 +654,7 @@ static const struct { const char *id, *name, *icon; double r, g, b; const char *
 	{"access", N_("Accessibility"), "preferences-desktop-accessibility-symbolic", .10, .45, .93,
 	 N_("accessibility larger text size pointer cursor contrast motion animation sticky slow bounce mouse keys keyboard tab focus see")},
 	{"desktop", N_("Desktop & Dock"), "preferences-desktop-wallpaper-symbolic", .22, .62, .96,
-	 N_("wallpaper background picture dock icons magnification ready style glass shade effects shadows genie cube wobbly compositor")},
+	 N_("wallpaper background picture dock position left right side icons magnification ready style glass shade effects shadows genie cube wobbly compositor")},
 	{"lock", N_("Lock Screen"), "system-lock-screen-symbolic", .26, .27, .32, N_("screen saver password lock lid")},
 	{"users", N_("Users & Login"), "avatar-default-symbolic", .36, .52, .96, N_("account picture name password automatic login")},
 	{"update", N_("Software Update"), "software-update-available-symbolic", .50, .51, .56, N_("version release update upgrade about")},

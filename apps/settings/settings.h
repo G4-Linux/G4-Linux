@@ -7,7 +7,7 @@
  *
  *   General             ~/.config/g4linux/appearance: Light, Dark, Auto, the accent (g4-settingsd)
  *   Accessibility       ~/.config/g4linux/access: text, pointer, contrast, motion, keys (g4-settingsd)
- *   Desktop & Dock      ~/.config/g4linux/{wallpaper,dock-size,dock-style,effects}  (g4-shell, g4-compositor)
+ *   Desktop & Dock      ~/.config/g4linux/{wallpaper,dock-size,dock-style,dock-place,effects}  (g4-shell, g4-compositor)
  *   Displays            the screens through XRandR; ~/.config/g4linux/displays; the backlight
  *   Sound               ALSA's mixer; ~/.asoundrc for the output; ~/.config/g4linux/sound
  *   Keyboard & Trackpad XKB and XInput 2; ~/.config/g4linux/input

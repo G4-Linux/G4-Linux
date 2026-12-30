@@ -375,6 +375,7 @@ Rect workarea_of(Rect mon);
 Rect frame_rect(Client *c);
 void place(Client *c);
 void clamp_to_workarea(Client *c);
+void move_in_across(Client *c, Rect was);
 void fit_to_screen(Client *c);
 
 /* ---- input.c ---- */

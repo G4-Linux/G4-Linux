@@ -7,6 +7,8 @@
  *   ~/.config/g4linux/dock-style  [Dock] Style=classic (the first Dock's look) or modern,
  *                                 Shade=0-100 (the glass, light to dark); g4-shell reads
  *                                 it as it starts, so it's restarted
+ *   ~/.config/g4linux/dock-place  [Dock] Side=bottom (the default), left or right: the edge of
+ *                                 the screen the Dock is at (g4-shell --open dock)
  *   ~/.config/g4linux/effects     shadows, fade, genie, cube, wobbly: =1 or =0
  *                                 (g4-compositor reads it again on SIGUSR1)
  *   ~/.config/g4linux/no-effects, effects-on   the compositor off, or on at each login
@@ -32,7 +34,7 @@
 #define THUMB_W 128
 #define THUMB_H 96
 
-static GtkWidget *flow, *size_scale, *mag_switch, *mag_scale, *fx_switch, *fx_checks[5], *style_buttons[2];
+static GtkWidget *flow, *size_scale, *mag_switch, *mag_scale, *fx_switch, *fx_checks[5], *style_buttons[2], *side_buttons[3];
 static GtkWidget *processor_switch, *programs_switch, *ready_switch;
 static guint dock_timer, thumb_idle;
 static GPtrArray *thumb_queue;          /* flowbox children still to get their pictures */
@@ -561,6 +563,46 @@ static gboolean on_shade_release(GtkWidget *w, GdkEvent *e, gpointer u)
 	return FALSE;
 }
 
+/* The edge of the screen it's at, ~/.config/g4linux/dock-place. The menu bar reads it when told: the Dock and
+ * the room it leaves the windows change at once. */
+static const char *sides[3] = {"left", "bottom", "right"};
+
+static GKeyFile *place_file(void)
+{
+	GKeyFile *k = g_key_file_new();
+	g_autofree char *f = config_path("dock-place");
+	g_key_file_load_from_file(k, f, G_KEY_FILE_KEEP_COMMENTS, NULL);
+	return k;
+}
+
+static int dock_side(void)
+{
+	g_autoptr(GKeyFile) k = place_file();
+	g_autofree char *side = g_key_file_get_string(k, "Dock", "Side", NULL);
+	return !g_strcmp0(side, "left") ? 0 : !g_strcmp0(side, "right") ? 2 : 1;   /* as g4-shell reads it */
+}
+
+static void place_save(GKeyFile *k)
+{
+	g_autofree char *f = config_path("dock-place"), *dir = g_path_get_dirname(f);
+	g_mkdir_with_parents(dir, 0755);
+	if (!g_key_file_save_to_file(k, f, NULL)) {
+		message(_("The Dock's place couldn't be saved."), "~/.config/g4linux/dock-place couldn't be written.");
+		return;
+	}
+	shell_open("dock");
+}
+
+static void on_side(GtkToggleButton *b, gpointer data)
+{
+	int want = GPOINTER_TO_INT(data);
+	if (!gtk_toggle_button_get_active(b) || want == dock_side())
+		return;
+	g_autoptr(GKeyFile) k = place_file();
+	g_key_file_set_string(k, "Dock", "Side", sides[want]);
+	place_save(k);
+}
+
 /* ---- Effects ---- */
 
 static const char *fx_keys[5] = {"shadows", "fade", "genie", "cube", "wobbly"};
@@ -741,7 +783,11 @@ static gboolean draw_little_screen(GtkWidget *w, cairo_t *cr, gpointer u)
 	cairo_set_source_rgba(cr, 1, 1, 1, .8);
 	cairo_rectangle(cr, 4, 4, W - 8, 6);              /* the menu bar */
 	cairo_fill(cr);
-	cairo_rectangle(cr, W * .3, H - 14, W * .4, 7);   /* the Dock */
+	int side = dock_side();                           /* the Dock, at its edge */
+	if (side == 1)
+		cairo_rectangle(cr, W * .3, H - 14, W * .4, 7);
+	else
+		cairo_rectangle(cr, side ? W - 14 : 7, 10 + (H - 14) * .2, 7, (H - 14) * .6);
 	cairo_fill(cr);
 	cairo_set_source_rgb(cr, .2, .2, .22);
 	cairo_set_line_width(cr, 3);
@@ -801,6 +847,23 @@ static void on_hot_corners(GtkButton *b, gpointer u)
 
 /* ---- The pane ---- */
 
+/* Buttons side by side, one of them chosen; each calls back with its number. */
+static GtkWidget *segments(GtkWidget **b, const char *const *names, int n, GCallback changed)
+{
+	GtkWidget *seg = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(seg), "linked");
+	gtk_style_context_add_class(gtk_widget_get_style_context(seg), "g4s-seg");
+	for (int i = 0; i < n; i++) {
+		b[i] = i ? gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(b[0]), names[i])
+			 : gtk_radio_button_new_with_label(NULL, names[i]);
+		gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(b[i]), FALSE);
+		gtk_widget_set_size_request(b[i], 90, -1);
+		g_signal_connect(b[i], "toggled", changed, GINT_TO_POINTER(i));
+		gtk_box_pack_start(GTK_BOX(seg), b[i], FALSE, FALSE, 0);
+	}
+	return seg;
+}
+
 void desktop_shown(void)
 {
 	select_current();
@@ -811,6 +874,12 @@ void desktop_shown(void)
 	for (int i = 0; i < 2; i++)
 		block_signals(style_buttons[i], on_style, FALSE);
 	show_shade(dock_shade());
+	int side = dock_side();
+	for (int i = 0; i < 3; i++)
+		block_signals(side_buttons[i], on_side, TRUE);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(side_buttons[side]), TRUE);
+	for (int i = 0; i < 3; i++)
+		block_signals(side_buttons[i], on_side, FALSE);
 	int size, mag;
 	dock_load(&size, &mag);
 	block_signals(size_scale, on_dock_scale, TRUE);
@@ -881,18 +950,8 @@ GtkWidget *desktop_build(void)
 
 	/* Dock */
 	g = group_new(page, _("Dock"));
-	/* Two buttons side by side: Classic first. */
-	GtkWidget *seg = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_style_context_add_class(gtk_widget_get_style_context(seg), "linked");
-	gtk_style_context_add_class(gtk_widget_get_style_context(seg), "g4s-seg");
-	for (int i = 0; i < 2; i++) {
-		style_buttons[i] = i ? gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(style_buttons[0]), _("Modern"))
-				     : gtk_radio_button_new_with_label(NULL, _("Classic"));
-		gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(style_buttons[i]), FALSE);
-		gtk_widget_set_size_request(style_buttons[i], 90, -1);
-		g_signal_connect(style_buttons[i], "toggled", G_CALLBACK(on_style), GINT_TO_POINTER(i));
-		gtk_box_pack_start(GTK_BOX(seg), style_buttons[i], FALSE, FALSE, 0);
-	}
+	const char *looks[2] = {_("Classic"), _("Modern")};
+	GtkWidget *seg = segments(style_buttons, looks, 2, G_CALLBACK(on_style));
 	group_row(g, _("Style"), seg);
 	group_row(g, _("Glass"), slider_new(0, 100, 1, _("Light"), _("Dark"), &shade_scale));
 	g_signal_connect(shade_scale, "value-changed", G_CALLBACK(on_shade), NULL);
@@ -907,6 +966,9 @@ GtkWidget *desktop_build(void)
 	g_signal_connect(size_scale, "value-changed", G_CALLBACK(on_dock_scale), NULL);
 	g_signal_connect(mag_scale, "value-changed", G_CALLBACK(on_dock_scale), NULL);
 	g_signal_connect(mag_switch, "notify::active", G_CALLBACK(on_mag_switch), NULL);
+	const char *names[3] = {_("Left"), _("Bottom"), _("Right")};
+	seg = segments(side_buttons, names, 3, G_CALLBACK(on_side));
+	group_row(g, _("Position on screen"), seg);
 	ready_switch = switch_new(FALSE, G_CALLBACK(on_ready), NULL);
 	gtk_widget_set_sensitive(ready_switch, ready_fits());
 	group_row(g, _("Keep the Dock's programs ready"), ready_switch);

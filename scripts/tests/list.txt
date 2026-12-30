@@ -226,7 +226,10 @@ desktop-closed.sh              hand   -    shell                    # FOLDER: wi
 dock-cut-out.sh                test   300  shell
 dock-keep.sh                   test   300  shell
 dock-keys.sh                   test   300  shell
+dock-lib.sh                    part   -    dock-same.sh,dock-side.sh
 dock-menu-gone.sh              test   300  shell
+dock-same.sh                   hand   -    shell       # COMMIT: the Dock at the bottom, picture for picture as that commit has it
+dock-side.sh                   test   1500 shell,apps/wm,shell/g4-compositor.c,scripts/tests/dock-lib.sh
 dual-display.sh                test   900  shell,apps/wm,apps/settings
 dual-display/display_unplug.py      part  -  dual-display.sh
 dual-display/own_procs.py           part  -  dual-display.sh
@@ -256,7 +259,7 @@ menu-slide.sh                  test   300  shell,apps/text
 mock-iwd.py                    part   -    wifi-not-woken.sh
 opened-again.sh                test   300  apps/settings,apps/wm
 own-procs.sh                   part   -    -
-own-screen.sh                  part   -    camera.sh,desktop-closed.sh,dock-cut-out.sh,film-screen.sh,launchpad-dock.sh,lock-words.sh,ready-dock.sh,ready-files.sh,ready-programs.sh,scan.sh,today-weather-network.sh
+own-screen.sh                  part   -    camera.sh,desktop-closed.sh,dock-cut-out.sh,dock-lib.sh,film-screen.sh,launchpad-dock.sh,lock-words.sh,ready-dock.sh,ready-files.sh,ready-programs.sh,scan.sh,today-weather-network.sh
 polkit-agent-late.sh           test   300  apps/polkit
 polkit-agent.sh                quick  60   apps/polkit
 polkit-dialog.sh               test   300  apps/polkit
