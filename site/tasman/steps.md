@@ -29,6 +29,12 @@ Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times w
 - Fixed: **iMac G4 of 2002:** Its own graphics chip draws the desktop. The screen used to go dark, and only Safe graphics worked.
 - Fixed: **iMac G4 of 2003:** The screen's light keeps its strength with the chip's own driver.
 - Fixed: **iMac G4:** An empty plug for a second screen isn't taken for a screen.
+- Faster: **Desktop:** On the GeForce FX, windows move at 58 pictures a second, not 30, and open, close and slip into the Dock as smoothly.
+- Faster: **Films:** Beside a film in full screen the desktop's effects take 1 % of the processor, not 40. In 480p, picture and sound stay together.
+- Fixed: **Films:** On GeForce chips a film's picture is no longer cut off at times.
+- Fixed: **Desktop:** After a film or game in full screen, no old picture is left beside it.
+- Fixed: **Browser:** A page stops scrolling when the key is let go. A slow one went on for seconds.
+- Fixed: **iMac G4 of 2002:** The light goes off with the screen, and its brightness can be set.
 - New: **Older trackpads:** Two fingers scroll on PowerBooks and iBooks from before 2005. It's a switch in System Settings, off at first.
 - Faster: **Browser:** Moving pictures in a page have a share of the time. A page with four of them takes 18 % of the processor, not 66.
 - Fixed: **Browser:** Forums no longer take you for a stranger after each page, and accept posts and reactions again.
@@ -47,8 +53,11 @@ Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times w
 - Faster: **GeForce2 MX to GeForce4 MX:** Launchpad opens in a fifth of a second. It could take seven.
 - Fixed: **GeForce2 MX to GeForce4 MX:** Doom no longer ends as it opens.
 - Fixed: **Mail:** The arrow keys, Home and End move through the messages again.
+- Fixed: **Mail:** Setting up one's own mail server, it says which field is empty.
+- New: **Mail:** It finds out whether a server's port wants TLS or STARTTLS.
 - New: **Mail:** It knows the servers of Fasthosts and Livemail.
 - New: **Help:** Text in the team's messages can be copied.
+- Fixed: **Help:** The pointer stays in sight while an answer is written.
 - New: **Help:** A sound and a notification say that a message has come.
 - Fixed: **Battery:** A worn battery's nonsense no longer brings warnings that it's empty.
 - Fixed: **Energy:** The battery's power is shown again.
