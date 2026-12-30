@@ -52,6 +52,8 @@ A page with a lot in it can be slow on a G4. Try the lighter version, or the Rea
 
 {Command-D} bookmarks the page. Browser's menu has your bookmarks, and can show them in a bar under the address. Right-click one to rename or remove it.
 
+If you have ten bookmarks or more, the menu also opens a window with all of them. Hold {Shift} or {Command} to choose several, or press {Command-A} for all, then click **Remove**. **Undo** brings back the ones you removed last, until you close the window.
+
 **Import bookmarks…** in the menu reads the file that Firefox, Chrome, Brave or Safari exports, with the websites' small icons if they're in it. A bookmark without an icon gets the website's own when you next open it.
 
 ## Passwords {#passwords}

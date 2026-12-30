@@ -251,6 +251,9 @@ These are on the disc, and in Launchpad:
   Its Settings choose what the first window shows, and whether there's a bar with your bookmarks. Right-click a bookmark,
   there or in the menu, to rename or remove it. **Import bookmarks…** in the menu reads the file another browser exports,
   icons included; if you imported yours before there were icons, import the same file again and they're added.
+  **All … bookmarks…** in the menu, there when you have ten or more, opens a window with all of them: choose several with
+  Shift or Command, or all with Command-A, and remove them together. **Undo** brings back what you removed last, until you
+  close that window.
   When a page doesn't answer for 15 seconds, a bar offers to wait or to stop it.
 - **Mail**, **Calendar** and **Contacts**, with your own accounts: see [Mail and calendar
   accounts](#mail-and-calendar-accounts).

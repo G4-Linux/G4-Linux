@@ -2,17 +2,30 @@
  *
  * Bookmarks, when there are many: "Import bookmarks…", from the file that other browsers export (bookmarks-file.h), and a
  * window with all of them, to look through, open, rename and remove. And what a right click on one offers, wherever it is.
+ * In the window several can be chosen and removed together, and what went last can come back while it's open.
  * The menu has the first MENU_MARKS only. The window's list draws just the rows one sees, however many there are. */
 #include "bookmarks-file.h"
 
 static struct {
-	GtkWidget *window, *list, *open, *rename, *remove;
+	GtkWidget *window, *list, *open, *rename, *remove, *undo;
 	GtkCellRenderer *icon;         /* takes no room while there are none */
 	GtkListStore *store;           /* COL_TITLE, COL_URI, COL_SEEK */
 	GtkTreeModel *shown;           /* those that have what's looked for */
 	char *seek;
+	GPtrArray *gone;               /* what was removed last: each a Gone, in the order they had */
+	int place;                     /* while those that are chosen are being removed: the first one's row; otherwise -1 */
 	Browser *browser;
 } all;
+
+typedef struct { guint place; char *line; cairo_surface_t *icon; } Gone;      /* (icon may be NULL) */
+
+static void gone_free(gpointer p)
+{
+	Gone *g = p;
+	g_clear_pointer(&g->icon, cairo_surface_destroy);
+	g_free(g->line);
+	g_free(g);
+}
 
 /* ---- All of them, in a window ---- */
 
@@ -22,11 +35,11 @@ static void all_icons(void)
 	g_object_set(all.icon, "visible", g_hash_table_size(icons) > 0, NULL);
 }
 
-static void all_add(const char *line)
+static void all_add(const char *line, int row)
 {
 	const char *tab = strchr(line, '\t');
 	g_autofree char *uri = g_strndup(line, tab - line), *title = g_utf8_make_valid(tab + 1, -1), *seek = seekable(title, uri);
-	gtk_list_store_insert_with_values(all.store, NULL, -1, COL_TITLE, title, COL_URI, uri, COL_SEEK, seek, -1);
+	gtk_list_store_insert_with_values(all.store, NULL, row, COL_TITLE, title, COL_URI, uri, COL_SEEK, seek, -1);
 }
 
 static void all_fill(void)
@@ -35,7 +48,7 @@ static void all_fill(void)
 	g_clear_object(&all.shown);
 	gtk_list_store_clear(all.store);
 	for (guint i = 0; i < marks->len; i++)
-		all_add(marks->pdata[i]);
+		all_add(marks->pdata[i], -1);
 }
 
 /* The rows become what the bookmarks are now, and those that haven't changed aren't touched: so the list stays where it was, and
@@ -44,26 +57,32 @@ static void all_follow(void)
 {
 	GtkTreeModel *m = GTK_TREE_MODEL(all.store);
 	GtkTreeIter it;
+	g_autoptr(GHashTable) now = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	for (guint i = 0; i < marks->len; i++)
+		g_hash_table_add(now, g_strndup(marks->pdata[i], strcspn(marks->pdata[i], "\t")));
 	gboolean more = gtk_tree_model_get_iter_first(m, &it);
 	for (guint i = 0; i < marks->len; i++) {
 		const char *line = marks->pdata[i], *tab = strchr(line, '\t');
 		g_autofree char *title = g_utf8_make_valid(tab + 1, -1);
 		gboolean here = FALSE;
-		while (more && !here) {
+		while (more) {
 			g_autofree char *uri = NULL, *was = NULL;
 			gtk_tree_model_get(m, &it, COL_URI, &uri, COL_TITLE, &was, -1);
-			here = strlen(uri) == (gsize)(tab - line) && !strncmp(uri, line, tab - line);
-			if (!here) {
+			if (!g_hash_table_contains(now, uri)) {
 				more = gtk_list_store_remove(all.store, &it);
-			} else if (strcmp(was, title)) {
+				continue;
+			}
+			here = strlen(uri) == (gsize)(tab - line) && !strncmp(uri, line, tab - line);
+			if (here && strcmp(was, title)) {
 				g_autofree char *seek = seekable(title, uri);
 				gtk_list_store_set(all.store, &it, COL_TITLE, title, COL_SEEK, seek, -1);
 			}
+			break;
 		}
 		if (here)
 			more = gtk_tree_model_iter_next(m, &it);
 		else
-			all_add(line);
+			all_add(line, i);
 	}
 	while (more)
 		more = gtk_list_store_remove(all.store, &it);
@@ -86,28 +105,48 @@ static void all_show(void)
 	gtk_tree_view_set_model(GTK_TREE_VIEW(all.list), all.shown);
 }
 
-static char *all_chosen(void)
+static int all_count(void) { return gtk_tree_selection_count_selected_rows(gtk_tree_view_get_selection(GTK_TREE_VIEW(all.list))); }
+
+/* The addresses of those that are chosen, and a NULL; and which row is the first of them. */
+static GPtrArray *all_chosen(int *first)
 {
-	GtkTreeIter it;
 	GtkTreeModel *m;
-	char *uri = NULL;
-	if (gtk_tree_selection_get_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(all.list)), &m, &it))
-		gtk_tree_model_get(m, &it, COL_URI, &uri, -1);
-	return uri;
+	GPtrArray *uris = g_ptr_array_new_with_free_func(g_free);
+	GList *rows = gtk_tree_selection_get_selected_rows(gtk_tree_view_get_selection(GTK_TREE_VIEW(all.list)), &m);
+	if (first)
+		*first = rows ? gtk_tree_path_get_indices(rows->data)[0] : -1;
+	for (GList *l = rows; l; l = l->next) {
+		GtkTreeIter it;
+		char *uri = NULL;
+		if (gtk_tree_model_get_iter(m, &it, l->data))
+			gtk_tree_model_get(m, &it, COL_URI, &uri, -1);
+		if (uri)
+			g_ptr_array_add(uris, uri);
+	}
+	g_list_free_full(rows, (GDestroyNotify)gtk_tree_path_free);
+	g_ptr_array_add(uris, NULL);
+	return uris;
+}
+
+/* The one that's chosen; NULL: none is, or several are. */
+static char *all_one(void)
+{
+	g_autoptr(GPtrArray) uris = all_count() == 1 ? all_chosen(NULL) : NULL;
+	return uris ? g_strdup(uris->pdata[0]) : NULL;
 }
 
 static void on_all_chosen(GtkTreeSelection *s, gpointer unused)
 {
 	(void)unused;
-	gboolean one = gtk_tree_selection_get_selected(s, NULL, NULL);
-	gtk_widget_set_sensitive(all.open, one);
-	gtk_widget_set_sensitive(all.rename, one);
-	gtk_widget_set_sensitive(all.remove, one);
+	int n = gtk_tree_selection_count_selected_rows(s);
+	gtk_widget_set_sensitive(all.open, n == 1);
+	gtk_widget_set_sensitive(all.rename, n == 1);
+	gtk_widget_set_sensitive(all.remove, n > 0);
 }
 
 static void all_open(void)
 {
-	g_autofree char *uri = all_chosen();
+	g_autofree char *uri = all_one();
 	if (!uri)
 		return;
 	open_mark(all.browser, uri);
@@ -128,32 +167,83 @@ static void marks_says(GtkWidget *over, GtkMessageType type, const char *what, c
 	g_object_unref(d);
 }
 
-/* The bookmark with this address gets this name (NULL: it's removed), on the disk and in every window; if it can't be written it
- * is as it was, and they're told. A name is one line without tabs, whatever was typed or pasted. */
+/* The bookmark with this address gets this name, on the disk and in every window; if it can't be written it is as it was, and
+ * they're told. A name is one line without tabs, whatever was typed or pasted. */
 static void mark_change(GtkWidget *over, const char *uri, const char *name)
 {
 	int i = mark_index(uri);
 	if (i < 0)          /* (another window was quicker) */
 		return;
 	g_autoptr(GError) err = NULL;
-	g_autofree char *valid = name ? g_utf8_make_valid(name, -1) : NULL, *title = name ? marks_title(valid) : NULL, *was = marks->pdata[i];
-	if (name)
-		marks->pdata[i] = g_strdup_printf("%s\t%s", uri, *title ? title : uri);
-	else
-		g_ptr_array_steal_index(marks, i);
-	if (save_marks(&err)) {
-		if (!name && mark_index(uri) < 0)
-			icon_drop(uri);
+	g_autofree char *valid = g_utf8_make_valid(name, -1), *title = marks_title(valid), *was = marks->pdata[i];
+	marks->pdata[i] = g_strdup_printf("%s\t%s", uri, *title ? title : uri);
+	if (save_marks(&err))
 		return;
-	}
-	if (name) {
-		g_free(marks->pdata[i]);
-		marks->pdata[i] = g_steal_pointer(&was);
-	} else {
-		g_ptr_array_insert(marks, i, g_steal_pointer(&was));
-	}
+	g_free(marks->pdata[i]);
+	marks->pdata[i] = g_steal_pointer(&was);
 	marks_changed();
 	marks_says(over, GTK_MESSAGE_WARNING, "The bookmarks couldn’t be saved.", err->message);
+}
+
+/* These are the bookmarks now, on the disk and in every window; if they can't be written those that were stay, and it's told. */
+static gboolean marks_become(GtkWidget *over, GPtrArray *now)
+{
+	g_autoptr(GError) err = NULL;
+	GPtrArray *was = marks;
+	marks = now;
+	gboolean good = save_marks(&err);
+	if (!good) {
+		marks = was;
+		marks_changed();
+	}
+	g_ptr_array_unref(good ? was : now);
+	if (!good)
+		marks_says(over, GTK_MESSAGE_WARNING, "The bookmarks couldn’t be saved.", err->message);
+	return good;
+}
+
+static void all_can_undo(void) { gtk_widget_set_sensitive(all.undo, all.gone != NULL); }
+
+/* The bookmarks with these addresses go (the last address is NULL). While the window with all of them is open, they can come back. */
+static void marks_remove(GtkWidget *over, char **uris)
+{
+	g_autoptr(GHashTable) going = g_hash_table_new(g_str_hash, g_str_equal), went = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	g_autoptr(GPtrArray) gone = g_ptr_array_new_with_free_func(gone_free);
+	GPtrArray *stay = g_ptr_array_new_with_free_func(g_free);
+	while (*uris)
+		g_hash_table_add(going, *uris++);
+	for (guint i = 0; i < marks->len; i++) {
+		const char *line = marks->pdata[i];
+		g_autofree char *uri = g_strndup(line, strcspn(line, "\t"));
+		if (!g_hash_table_remove(going, uri)) {
+			g_hash_table_remove(went, uri);       /* (there's another one with this address: its icon stays) */
+			g_ptr_array_add(stay, g_strdup(line));
+			continue;
+		}
+		Gone *g = g_new0(Gone, 1);
+		cairo_surface_t *s = icon_of(uri);
+		g->place = i;
+		g->line = g_strdup(line);
+		g->icon = s ? cairo_surface_reference(s) : NULL;
+		g_ptr_array_add(gone, g);
+		g_hash_table_add(went, g_steal_pointer(&uri));
+	}
+	if (!gone->len) {          /* (another window was quicker) */
+		g_ptr_array_unref(stay);
+		return;
+	}
+	if (!marks_become(over, stay))
+		return;
+	GHashTableIter it;
+	gpointer uri;
+	g_hash_table_iter_init(&it, went);
+	while (g_hash_table_iter_next(&it, &uri, NULL))
+		icon_drop(uri);
+	if (all.window) {
+		g_clear_pointer(&all.gone, g_ptr_array_unref);
+		all.gone = g_steal_pointer(&gone);
+		all_can_undo();
+	}
 }
 
 static void mark_rename(GtkWidget *over, const char *address)
@@ -200,7 +290,15 @@ static void on_picked_tab(GtkMenuItem *x, gpointer unused)
 }
 
 static void on_picked_rename(GtkMenuItem *x, GtkWidget *over) { (void)x; mark_rename(over, picked.uri); }
-static void on_picked_remove(GtkMenuItem *x, GtkWidget *over) { (void)x; mark_change(over, picked.uri, NULL); }
+static void on_all_remove(GtkButton *x, gpointer unused);
+static void on_picked_remove(GtkMenuItem *x, GtkWidget *over)
+{
+	(void)x;
+	if (over == all.window)
+		on_all_remove(NULL, NULL);      /* (it's chosen there, and perhaps others with it) */
+	else
+		marks_remove(over, (char *[]){picked.uri, NULL});
+}
 
 static void mark_menu_at(Browser *b, GtkWidget *over, const char *uri, const GdkEvent *ev)
 {
@@ -217,6 +315,7 @@ static void mark_menu_at(Browser *b, GtkWidget *over, const char *uri, const Gdk
 	for (gsize i = 0; i < G_N_ELEMENTS(items); i++) {
 		GtkWidget *it = gtk_menu_item_new_with_label(items[i].label);
 		g_signal_connect(it, "activate", items[i].cb, over);
+		gtk_widget_set_sensitive(it, over != all.window || all_count() == 1 || i == G_N_ELEMENTS(items) - 1);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 	}
 	gtk_widget_show_all(menu);
@@ -241,19 +340,87 @@ static void all_choose(GtkTreePath *at)
 	}
 }
 
-/* The one that's chosen goes, and the next is chosen. */
+/* For a few there's no question: they can come back. */
+static gboolean all_sure(int n)
+{
+	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(all.window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "Remove all %d bookmarks?", n);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "Undo brings them back, until you close the window with your bookmarks.");
+	gtk_dialog_add_button(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL);
+	gtk_dialog_add_button(GTK_DIALOG(d), "Remove", GTK_RESPONSE_ACCEPT);
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
+	g_object_ref(d);
+	gboolean yes = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT;
+	gtk_widget_destroy(d);
+	g_object_unref(d);
+	return yes;
+}
+
+/* Those that are chosen go, and the next one is chosen. */
 static void on_all_remove(GtkButton *x, gpointer unused)
 {
 	(void)x; (void)unused;
-	g_autofree char *uri = all_chosen();
-	if (uri)
-		mark_change(all.window, uri, NULL);
+	int first, n = all_count();
+	if (!n || (n > 1 && n == (int)marks->len && !all_sure(n)))
+		return;
+	g_autoptr(GPtrArray) uris = all_chosen(&first);
+	all.place = first;
+	marks_remove(all.window, (char **)uris->pdata);
+	all.place = -1;
+}
+
+/* One step back: what went last is in its old places again, with its icons, and the first of it is chosen. What has been
+ * bookmarked anew in the meantime stays as it is. */
+static void on_all_undo(GtkButton *x, gpointer unused)
+{
+	(void)x; (void)unused;
+	if (!all.gone)
+		return;
+	g_autoptr(GPtrArray) gone = g_steal_pointer(&all.gone);
+	g_autoptr(GHashTable) here = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	g_autofree char *first = NULL;
+	for (guint i = 0; i < marks->len; i++)
+		g_hash_table_add(here, g_strndup(marks->pdata[i], strcspn(marks->pdata[i], "\t")));
+	GPtrArray *now = g_ptr_array_new_with_free_func(g_free);
+	for (guint i = 0, k = 0; i < marks->len || k < gone->len;) {
+		Gone *g = k < gone->len ? gone->pdata[k] : NULL;
+		if (!g || (i < marks->len && g->place > now->len)) {
+			g_ptr_array_add(now, g_strdup(marks->pdata[i++]));
+			continue;
+		}
+		k++;
+		g_autofree char *uri = g_strndup(g->line, strcspn(g->line, "\t"));
+		if (g_hash_table_contains(here, uri))
+			continue;
+		if (g->icon && !icon_of(uri))
+			icon_set(uri, cairo_surface_reference(g->icon));
+		g_ptr_array_add(now, g_strdup(g->line));
+		if (!first)
+			first = g_steal_pointer(&uri);
+	}
+	icons_save_soon();
+	if (!marks_become(all.window, now)) {
+		if (all.window && !all.gone)
+			all.gone = g_steal_pointer(&gone);
+		return;
+	}
+	all_can_undo();
+	GtkTreeIter it;
+	for (gboolean more = first && gtk_tree_model_get_iter_first(all.shown, &it); more; more = gtk_tree_model_iter_next(all.shown, &it)) {
+		g_autofree char *uri = NULL;
+		gtk_tree_model_get(all.shown, &it, COL_URI, &uri, -1);
+		if (strcmp(uri, first))
+			continue;
+		GtkTreePath *at = gtk_tree_model_get_path(all.shown, &it);
+		gtk_tree_view_set_cursor(GTK_TREE_VIEW(all.list), at, NULL, FALSE);
+		gtk_tree_path_free(at);
+		break;
+	}
 }
 
 static void on_all_rename(GtkButton *x, gpointer unused)
 {
 	(void)x; (void)unused;
-	g_autofree char *uri = all_chosen();
+	g_autofree char *uri = all_one();
 	if (uri)
 		mark_rename(all.window, uri);
 }
@@ -262,22 +429,25 @@ static gboolean on_all_press(GtkWidget *list, GdkEventButton *ev, gpointer unuse
 {
 	(void)unused;
 	GtkTreePath *at = NULL;
+	if (ev->state & (GDK_SUPER_MASK | GDK_MOD4_MASK))
+		ev->state |= GDK_CONTROL_MASK;      /* (one more with Command, as GTK has it with Ctrl) */
 	if (ev->button != 3 || ev->window != gtk_tree_view_get_bin_window(GTK_TREE_VIEW(list)) || !gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(list), ev->x, ev->y, &at, NULL, NULL, NULL))
 		return FALSE;
-	gtk_tree_view_set_cursor(GTK_TREE_VIEW(list), at, NULL, FALSE);
+	if (!gtk_tree_selection_path_is_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(list)), at))
+		gtk_tree_view_set_cursor(GTK_TREE_VIEW(list), at, NULL, FALSE);
 	gtk_tree_path_free(at);
-	g_autofree char *uri = all_chosen();
-	if (uri)
-		mark_menu_at(all.browser, all.window, uri, (GdkEvent *)ev);
+	g_autoptr(GPtrArray) uris = all_chosen(NULL);
+	if (uris->pdata[0])
+		mark_menu_at(all.browser, all.window, uris->pdata[0], (GdkEvent *)ev);
 	return TRUE;
 }
 
 static gboolean on_all_menu(GtkWidget *list, gpointer unused)
 {
 	(void)list; (void)unused;
-	g_autofree char *uri = all_chosen();
-	if (uri)
-		mark_menu_at(all.browser, all.window, uri, NULL);
+	g_autoptr(GPtrArray) uris = all_chosen(NULL);
+	if (uris->pdata[0])
+		mark_menu_at(all.browser, all.window, uris->pdata[0], NULL);
 	return TRUE;
 }
 
@@ -299,6 +469,17 @@ static gboolean on_all_key(GtkWidget *w, GdkEventKey *ev, gpointer unused)
 		on_all_rename(NULL, NULL);
 		return TRUE;
 	}
+	guint mods = ev->state & gtk_accelerator_get_default_mod_mask(), key = gdk_keyval_to_lower(ev->keyval);
+	gboolean cmd = mods == GDK_CONTROL_MASK || mods == GDK_SUPER_MASK || mods == GDK_MOD4_MASK;
+	if (cmd && key == GDK_KEY_z) {
+		on_all_undo(NULL, NULL);
+		return TRUE;
+	}
+	if (cmd && key == GDK_KEY_a && (gtk_widget_has_focus(all.list) || !all.seek || !*all.seek)) {      /* (else it's the words one looks for) */
+		gtk_widget_grab_focus(all.list);
+		gtk_tree_selection_select_all(gtk_tree_view_get_selection(GTK_TREE_VIEW(all.list)));
+		return TRUE;
+	}
 	return on_settings_key(w, ev, unused);      /* (Escape, and Ctrl or Command with W) */
 }
 
@@ -308,6 +489,7 @@ static void on_all_gone(GtkWidget *w, gpointer unused)
 	g_clear_object(&all.shown);
 	g_clear_object(&all.store);
 	g_clear_pointer(&all.seek, g_free);
+	g_clear_pointer(&all.gone, g_ptr_array_unref);
 	all.window = NULL;
 }
 
@@ -351,6 +533,7 @@ static void on_all_marks(GtkMenuItem *item, Browser *b)
 	if (all.window)
 		gtk_widget_destroy(all.window);
 	all.browser = b;
+	all.place = -1;
 	GtkWidget *w = all.window = gtk_window_new(GTK_WINDOW_TOPLEVEL), *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
 	gtk_window_set_title(GTK_WINDOW(w), "Bookmarks");
 	gtk_window_set_default_size(GTK_WINDOW(w), 640, 460);
@@ -378,9 +561,11 @@ static void on_all_marks(GtkMenuItem *item, Browser *b)
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	all.remove = gtk_button_new_with_label("Remove");
 	all.rename = gtk_button_new_with_label("Rename…");
+	all.undo = gtk_button_new_with_label("Undo");
 	all.open = gtk_button_new_with_label("Open");
 	gtk_box_pack_start(GTK_BOX(row), all.remove, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(row), all.rename, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(row), all.undo, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(row), all.open, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
 	all_icons();
@@ -388,12 +573,15 @@ static void on_all_marks(GtkMenuItem *item, Browser *b)
 	all_show();
 
 	GtkTreeSelection *s = gtk_tree_view_get_selection(GTK_TREE_VIEW(all.list));
+	gtk_tree_selection_set_mode(s, GTK_SELECTION_MULTIPLE);
 	on_all_chosen(s, NULL);
+	all_can_undo();
 	g_signal_connect(s, "changed", G_CALLBACK(on_all_chosen), NULL);
 	g_signal_connect(all.list, "row-activated", G_CALLBACK(on_all_row), NULL);
 	g_signal_connect(all.open, "clicked", G_CALLBACK(on_all_open), NULL);
 	g_signal_connect(all.remove, "clicked", G_CALLBACK(on_all_remove), NULL);
 	g_signal_connect(all.rename, "clicked", G_CALLBACK(on_all_rename), NULL);
+	g_signal_connect(all.undo, "clicked", G_CALLBACK(on_all_undo), NULL);
 	g_signal_connect(all.list, "button-press-event", G_CALLBACK(on_all_press), NULL);
 	g_signal_connect(all.list, "popup-menu", G_CALLBACK(on_all_menu), NULL);
 	g_signal_connect(seek, "search-changed", G_CALLBACK(on_all_seek), NULL);
@@ -410,16 +598,19 @@ static void marks_changed(void)
 	if (!all.window)
 		return;
 	GtkTreePath *at = NULL;
-	gtk_tree_view_get_cursor(GTK_TREE_VIEW(all.list), &at, NULL);
+	if (all.place >= 0)
+		at = gtk_tree_path_new_from_indices(all.place, -1);
+	else
+		gtk_tree_view_get_cursor(GTK_TREE_VIEW(all.list), &at, NULL);
 	all_icons();
 	int rows = gtk_tree_model_iter_n_children(GTK_TREE_MODEL(all.store), NULL);
-	if (ABS((int)marks->len - rows) > 50) {      /* (many are imported: that's quicker with no list looking on) */
+	if (ABS((int)marks->len - rows) > 50) {      /* (many are imported, or gone: that's quicker with no list looking on) */
 		all_fill();
 		all_show();
 	} else {
 		all_follow();
 	}
-	if (!gtk_tree_selection_get_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(all.list)), NULL, NULL))
+	if (!all_count())
 		all_choose(at);
 	g_clear_pointer(&at, gtk_tree_path_free);
 }
