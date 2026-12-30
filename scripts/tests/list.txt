@@ -399,6 +399,7 @@ modern-apps.sh                 look   -    apps
 modern-productivity-screens.sh look   -    apps
 modern-productivity.sh         look   -    apps
 music-cd.sh                    test   300  apps/music
+music-eject.sh                 quick  60   apps/music
 music-info-reread.sh           test   300  apps/music
 music-large-text.sh            test   300  apps/music
 music-library.sh               test   300  apps/music
