@@ -330,7 +330,7 @@ static void stats_fill(void)
 	if (s->gpu_temp > 0) g_string_append_printf(t, _("%s<span foreground='#f58c1a'>●</span> Graphics <b>%.0f %s</b>"), t->len ? "   " : "", g4_temp(s->gpu_temp), g4_temp_unit());
 	if (s->fan_rpm > 0) g_string_append_printf(t, _("\nFan <b>%.0f rpm</b>"), s->fan_rpm);
 	else if (s->fan_rpm == 0) g_string_append(t, _("\nFan off"));
-	stats_label(1, t->len ? t->str : _("No temperature sensors found"));
+	stats_label(1, t->len ? t->str : _("This Mac has no temperature sensors"));
 	g_string_free(t, TRUE);
 	g_autofree char *g = s->gpu_core > 0 ? g_strdup_printf(_("Core <b>%.0f MHz</b> · memory <b>%.0f MHz</b>"), s->gpu_core, s->gpu_mem)
 					    : g_strdup(_("Its clocks are read by Energy Saver (g4-power)"));
