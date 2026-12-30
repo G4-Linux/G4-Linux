@@ -94,13 +94,13 @@ def look(n, what=""):
         try:
             status = dict(l.split(":", 1) for l in open(f"/proc/{p}/status")); smaps = open(f"/proc/{p}/smaps").read(); fds = len(os.listdir(f"/proc/{p}/fd"))
         except OSError: continue
-        maps = [(int(a, 16), int(b, 16), r, dict((k, int(v)) for k, v in re.findall(r"(\w+): +(\d+) kB", rest))) for a, b, r, rest in re.findall(r"(?m)^(\w+)-(\w+) (\S+) (.*\n(?:[A-Z]\w+:.*\n)*)", smaps)]; private = sum(m[3].get("Private_Dirty", 0) + m[3].get("Private_Clean", 0) for m in maps)
+        maps = [(int(a, 16), int(b, 16), r, dict((k, int(v)) for k, v in re.findall(r"(\w+): +(\d+) kB", rest))) for a, b, r, rest in re.findall(r"(?m)^(\w+)-(\w+) (\S+) (.*\n(?:[A-Z]\w+:.*\n)*)", smaps)]; mine = lambda: sum(m[3].get("Private_Dirty", 0) + m[3].get("Private_Clean", 0) for m in maps) / 1024; everything = mine()
         code = sum(m[3].get("Rss", 0) for m in maps if m[2].startswith("rwx")); more = ""
-        if G4 or ON_G4: maps = [m for m in maps if m[0] < 1 << 31 and m[2][:3] != "---"]; more = f"   largest hole {max(b[0] - a[1] for a, b in zip(maps, maps[1:])) >> 20} MB"      # (the emulator has its own things above the 2 GB)
+        if G4 or ON_G4: maps = [m for m in maps if m[0] < 1 << 31 and m[2][:3] != "---"]; more = f"   largest hole {max(b[0] - a[1] for a, b in zip(maps, maps[1:])) >> 20} MB"      # (the emulator has its own things above the 2 GB: they count in the resident memory only)
         with open(LOG, errors="replace") as f: f.seek(read); new = f.read(); read = f.tell()
         pool = [int(x) // 1024 for x in re.findall(r"executable memory with (\d+) bytes allocated", new)]; full = re.findall(r"FullCollection.*?=> (\d+)kb", new); every = len(re.findall(r"=> \d+kb", new))
         if G4 and not pool: code = rows[-1]["code"] if rows else 0
-        row = dict(n=n, pid=p, heap=int(full[-1]) / 1024 if full else rows[-1]["heap"] if rows and rows[-1]["pid"] == p else None, private=private / 1024, size=sum(m[1] - m[0] for m in maps) / 1048576, fds=fds, threads=int(status["Threads"]), code=max(pool, default=code)); more += what; (row["window"], w), (row["network"], net) = held(b"/g4-browser\0"), held(b"WebKitNetworkProcess\0")
+        row = dict(n=n, pid=p, heap=int(full[-1]) / 1024 if full else rows[-1]["heap"] if rows and rows[-1]["pid"] == p else None, private=mine(), size=sum(m[1] - m[0] for m in maps) / 1048576, fds=fds, threads=int(status["Threads"]), code=max(pool, default=code)); more += what; (row["window"], w), (row["network"], net) = held(b"/g4-browser\0"), held(b"WebKitNetworkProcess\0")
         if p not in processes:
             if processes: more += "   ANOTHER PROCESS"
             processes.append(p)
@@ -108,6 +108,7 @@ def look(n, what=""):
             try: lib = re.search(r"/\S*/libwebkit2gtk-\S+", smaps)[0]; there = os.stat(f"/proc/{p}/root" + ("/usr/lib/" + os.path.basename(lib) if G4 else lib)); print(f"engine: {os.path.basename(lib)}, {there.st_size} bytes, of {time.strftime('%d %B %H:%M', time.localtime(there.st_mtime))}")
             except (OSError, TypeError) as e: print("engine: not known,", repr(e))
             print("round  process   resident  private  address  mappings  descriptors  threads  code KB   window, network: descriptors, MB   heap after a full collection, collections", flush=True)
+        if G4: more += f"   the emulator's own {everything - row['private']:.0f} MB"
         if not what: rows.append(row)
         print(f"{n:5d}  {p:7d}  {int(status['VmRSS'].split()[0]) / 1024:7.1f}  {row['private']:7.1f}  {row['size']:8.0f}  {len(maps):7d}  {fds:7d}  {row['threads']:7d}    {row['code']:7d}   {row['window']:4d} {w:4d}, {row['network']:4d} {net:4d}   {full and '%.1f MB' % (int(full[-1]) / 1024) or '-'}, {len(full)} of {every}{more}", flush=True)
 
@@ -120,8 +121,8 @@ def checks(ended):
     ok(len(processes) == 1 and ended != "page", "one page's process from the first round to the last" if ended != "page" else f"the page's process has ended by itself, in round {whole}"); ok(not os.path.exists(notes), "the Browser has no note of a page's end" + ("\n" + open(notes).read() if os.path.exists(notes) else ""))
     mine = [r for r in rows if r["pid"] == processes[0]]; quarter = len(mine) // 4; early, late = mine[quarter:2 * quarter], mine[-quarter:]
     if ROUNDS < 40 or len(mine) < 40: print("   (too few rounds to say what grows: from 40)"); return
-    # (under qemu private memory has the emulator's own in it; on a 64-bit machine addresses are taken in large pieces, more or less of them from run to run, and say nothing)
-    for k, name, room in (("heap", "the heap after a full collection, MB", 6), *([] if G4 else [("private", "private memory, MB", 30)]), *([("size", "address space, MB", 24)] if G4 or ON_G4 else []), ("fds", "descriptors", 3), ("threads", "threads", 4), ("window", "the window's descriptors", 4), ("network", "the network's descriptors", 4)):
+    # (on a 64-bit machine addresses are taken in large pieces, more or less of them from run to run, and say nothing)
+    for k, name, room in (("heap", "the heap after a full collection, MB", 6), ("private", "private memory, MB", 30), *([("size", "address space, MB", 24)] if G4 or ON_G4 else []), ("fds", "descriptors", 3), ("threads", "threads", 4), ("window", "the window's descriptors", 4), ("network", "the network's descriptors", 4)):
         a, b = (min((r[k] for r in some if r[k] is not None), default=None) for some in (early, late))
         if a is None or b is None: print(f"   ({name}: not known in both quarters)")
         else: ok(b <= a + room, f"{name}: {a:.0f} at the least in the second quarter, {b:.0f} in the last")
