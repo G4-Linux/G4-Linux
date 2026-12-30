@@ -2,8 +2,9 @@
 # Distributed under the terms of the GNU General Public License v2
 
 # G4 Linux: Gentoo's pbbuttonsd-0.8.1a-r1 with a screen that stays lit at the start and is bright as soon as a
-# lid opens, and a keyboard whose light goes off at rest (files/pbbuttonsd-0.8.1a-light.patch says how). Its own
-# revision, so that Macs that have -r1 are offered it.
+# lid opens, and a keyboard whose light goes off at rest (files/pbbuttonsd-0.8.1a-light.patch says how), and an eject
+# key that opens a drive udev has locked (files/pbbuttonsd-0.8.1a-eject.patch). Its own revision, so that Macs that
+# have -r1 are offered it.
 
 EAPI=8
 
@@ -42,6 +43,7 @@ PATCHES=(
 	"${FILESDIR}"/${P}-fix-build-with-dash.patch
 	"${FILESDIR}"/${P}-fix-build-with-gcc-15.patch
 	"${FILESDIR}"/${P}-light.patch
+	"${FILESDIR}"/${P}-eject.patch
 )
 
 src_prepare() {

@@ -121,6 +121,7 @@ kernel-switch/kit-stops.sh     hand   -    kernel/patches/linux       # what ker
 kernel-switch/kit.sh           hand   -    kernel/patches/linux       # a real Mac
 kernel-switch/qemu.sh          hand   -    kernel/patches/linux       # what kernel-switch/build.sh made
 light-sensor.sh                test   300  branding/system/g4-setup
+pbbuttonsd-eject.sh            quick  60   overlay/app-laptop/pbbuttonsd
 live-boot-chain.sh             part   -    disk-boot.sh,grub-cd.sh,macos-disk.sh
 live-late-disc.sh              hand   -    live/initramfs             # an emulated Mac
 live-welcome.sh                hand   -    shell,branding/desktop/g4-session      # the preview (scripts/preview.sh)
