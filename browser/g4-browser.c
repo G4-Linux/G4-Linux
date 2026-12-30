@@ -61,6 +61,8 @@ typedef struct {
 	int reader_shows;          /* Reader's button: 0 none, 1 offered, 2 lit */
 	gboolean drawn;            /* the window has been drawn: its pages may start */
 	guint first_pages;         /* first_pages(), when it's time for them */
+	GtkWidget *bar, *bar_row, *bar_more;   /* the bookmarks bar, if it's shown: marksbar.h */
+	guint bar_fit;             /* so many bookmarks are on it */
 } Browser;
 
 static WebKitWebContext *context;
@@ -231,6 +233,7 @@ enum { COL_TITLE, COL_URI, COL_SEEK, N_COLS };   /* COL_SEEK: both, as they are 
 static GtkListStore *visited;     /* the address box's suggestions, newest first */
 static GPtrArray *marks;          /* bookmarks, "address<TAB>title", in the order made */
 #define HISTORY_KEEP 2000
+static gboolean bar_on;           /* marksbar.h */
 #define MENU_MARKS 8              /* so many are in the menu itself, which then fits a screen of 768 lines; the others behind "All bookmarks" */
 static void marks_changed(void);  /* bookmarks.h */
 
@@ -1438,6 +1441,7 @@ static void on_menu_show(GtkWidget *menu, Browser *b)
 		if (g_object_get_data(G_OBJECT(l->data), "bookmark"))
 			gtk_widget_destroy(GTK_WIDGET(l->data));
 	g_list_free(kids);
+	gtk_check_menu_item_set_active(g_object_get_data(G_OBJECT(menu), "bar-item"), bar_on);
 	GtkWidget *mark = g_object_get_data(G_OBJECT(menu), "mark-item");
 	WebKitWebView *v = current_view(b);
 	const char *uri = v ? webkit_web_view_get_uri(v) : NULL;
@@ -1556,6 +1560,7 @@ static void on_jit(GtkCheckMenuItem *item, Browser *b)
 #define JIT_WORDS "Fast JavaScript engine (JIT)"
 #include "startpage.h"
 #include "settings.h"
+#include "marksbar.h"
 #include "bookmarks.h"
 
 static void on_settings(GtkMenuItem *i, Browser *b) { (void)i; open_settings(b); }
@@ -1727,6 +1732,11 @@ static GtkWidget *build_menu(Browser *b)
 	gtk_widget_set_tooltip_text(import, "From the file that Firefox, Chrome, Brave or Safari exports");
 	g_signal_connect(import, "activate", G_CALLBACK(on_import), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), import);
+	GtkWidget *bar = gtk_check_menu_item_new_with_label("Show bookmarks bar");
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(bar), bar_on);
+	g_signal_connect(bar, "toggled", G_CALLBACK(on_bar_wanted), b);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), bar);
+	g_object_set_data(G_OBJECT(menu), "bar-item", bar);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 	GtkWidget *rd = gtk_menu_item_new_with_label("Show Reader");
 	g_signal_connect_swapped(rd, "activate", G_CALLBACK(toggle_reader), b);
@@ -1927,6 +1937,8 @@ static Browser *new_window(GtkApplication *app)
 	gtk_box_pack_start(GTK_BOX(vbox), GTK_WIDGET(b->findbar), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox), GTK_WIDGET(b->tabs), TRUE, TRUE, 0);
 	gtk_container_add(GTK_CONTAINER(b->window), vbox);
+	if (bar_on)
+		bar_make(b);
 
 	g_signal_connect(b->address, "activate", G_CALLBACK(go), b);
 	g_signal_connect(b->address, "icon-press", G_CALLBACK(on_reader_icon), b);
@@ -2225,7 +2237,8 @@ static void setup(GApplication *app, gpointer data)
 	start_page_ready(context);
 	g_autoptr(GtkCssProvider) css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, "entry.reading image.left { color: @theme_selected_bg_color; }"
-		".g4-settings .note { font-size: 9pt; opacity: .75; } .g4-settings scale { padding: 4px 12px 0 0; }", -1, NULL);
+		".g4-settings .note { font-size: 9pt; opacity: .75; } .g4-settings scale { padding: 4px 12px 0 0; }"
+		".marks-bar { padding: 0 3px 3px; } .marks-bar button { padding: 0 8px; min-height: 22px; }", -1, NULL);
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 
@@ -2247,6 +2260,7 @@ static void setup(GApplication *app, gpointer data)
 	webkit_settings_set_enable_javascript(reader_settings, FALSE);   /* Reader: no scripts at all */
 	load_history();
 	load_marks();
+	bar_on = bar_wanted();
 	load_sites();
 	load_blocker();
 }

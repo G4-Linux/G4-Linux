@@ -192,6 +192,8 @@ static void on_all_marks(GtkMenuItem *item, Browser *b)
 /* One more, or one fewer, or many more: whatever shows them does so again. */
 static void marks_changed(void)
 {
+	if (bar_on)
+		bars_again();
 	if (all.window) {
 		all_fill();
 		all_show();
