@@ -144,7 +144,8 @@ struct Client {
 	bool name_dirty;            /* its title changed: to be read again */
 	bool visible_name;          /* _NET_WM_VISIBLE_NAME set on it (its title shown otherwise) */
 	bool user_time_stale;       /* _NET_WM_USER_TIME changed: read when wanted (user_time_fresh) */
-	bool move_said;             /* dragged: _G4_MOVE_TO on its frame, ahead of the real move */
+	bool move_said;             /* dragged: _G4_MOVE_TO on its frame, ahead of the real move... */
+	int said_x, said_y;         /* ...and what it says */
 	bool gtk_counters;          /* two sync counters (GTK's): its window's background is None */
 	int grip_cur;               /* the edges the grip's pointer shows now */
 	int ax, ay, aw, ah;         /* the geometry last given to the X server */
@@ -397,6 +398,7 @@ void census_event(XEvent *e);
 void census_wake(int why);           /* 0 X, 1 a timer, 2 a signal */
 void census_toggle(void);
 extern bool compositing;             /* a compositor holds _NET_WM_CM_S (desk.c) */
+bool moves_said(void);               /* ...and draws windows where _G4_MOVE_TO says they go */
 void desk_init(void);
 bool desk_selection_event(XEvent *e);
 bool reveal_cursor_event(XEvent *e);
