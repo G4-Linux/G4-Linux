@@ -31,6 +31,8 @@ To see what else you can do with something in the Dock, right-click it.
 
 The Dock can stand at the left or the right of the screen instead, which leaves windows more height. Open **System Settings**, choose **Desktop & Dock**, and then **Left** or **Right** beside **Position on screen**.
 
+To give your windows the whole screen, turn on **Hide the Dock automatically** there. The Dock slides away when you're not using it. To bring it back, move the pointer to its edge of the screen and hold it there for a moment. It stays away while a film or a game fills the screen.
+
 ## Clicking and scrolling
 
 - **Click** by pressing the trackpad's button, or by tapping the trackpad.

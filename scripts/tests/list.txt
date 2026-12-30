@@ -224,9 +224,10 @@ compositor-wobbly.sh           test   300  shell/g4-compositor.c
 context-menus.sh               test   900  apps,shell
 desktop-closed.sh              hand   -    shell                    # FOLDER: with g4-shell and g4-wm built for this machine in FOLDER/bin
 dock-cut-out.sh                test   300  shell
+dock-hide.sh                   test   1800 shell,apps/wm,scripts/tests/dock-lib.sh
 dock-keep.sh                   test   300  shell
 dock-keys.sh                   test   300  shell
-dock-lib.sh                    part   -    dock-same.sh,dock-side.sh
+dock-lib.sh                    part   -    dock-hide.sh,dock-same.sh,dock-side.sh
 dock-menu-gone.sh              test   300  shell
 dock-same.sh                   hand   -    shell       # COMMIT: the Dock at the bottom, picture for picture as that commit has it
 dock-side.sh                   test   1500 shell,apps/wm,shell/g4-compositor.c,scripts/tests/dock-lib.sh

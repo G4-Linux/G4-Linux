@@ -8,7 +8,7 @@
  *                                 Shade=0-100 (the glass, light to dark); g4-shell reads
  *                                 it as it starts, so it's restarted
  *   ~/.config/g4linux/dock-place  [Dock] Side=bottom (the default), left or right: the edge of
- *                                 the screen the Dock is at (g4-shell --open dock)
+ *                                 the screen the Dock is at; Hide=yes: it hides (g4-shell --open dock)
  *   ~/.config/g4linux/effects     shadows, fade, genie, cube, wobbly: =1 or =0
  *                                 (g4-compositor reads it again on SIGUSR1)
  *   ~/.config/g4linux/no-effects, effects-on   the compositor off, or on at each login
@@ -35,7 +35,7 @@
 #define THUMB_H 96
 
 static GtkWidget *flow, *size_scale, *mag_switch, *mag_scale, *fx_switch, *fx_checks[5], *style_buttons[2], *side_buttons[3];
-static GtkWidget *processor_switch, *programs_switch, *ready_switch;
+static GtkWidget *processor_switch, *programs_switch, *ready_switch, *hide_switch;
 static guint dock_timer, thumb_idle;
 static GPtrArray *thumb_queue;          /* flowbox children still to get their pictures */
 
@@ -563,8 +563,8 @@ static gboolean on_shade_release(GtkWidget *w, GdkEvent *e, gpointer u)
 	return FALSE;
 }
 
-/* The edge of the screen it's at, ~/.config/g4linux/dock-place. The menu bar reads it when told: the Dock and
- * the room it leaves the windows change at once. */
+/* The edge of the screen it's at, and whether it hides, ~/.config/g4linux/dock-place. The menu bar reads it when told:
+ * the Dock and the room it leaves the windows change at once. */
 static const char *sides[3] = {"left", "bottom", "right"};
 
 static GKeyFile *place_file(void)
@@ -600,6 +600,21 @@ static void on_side(GtkToggleButton *b, gpointer data)
 		return;
 	g_autoptr(GKeyFile) k = place_file();
 	g_key_file_set_string(k, "Dock", "Side", sides[want]);
+	place_save(k);
+}
+
+static gboolean dock_hides(void)
+{
+	g_autoptr(GKeyFile) k = place_file();
+	g_autofree char *hide = g_key_file_get_string(k, "Dock", "Hide", NULL);
+	return !g_strcmp0(hide, "yes");
+}
+
+static void on_hide(GObject *o, GParamSpec *ps, gpointer u)
+{
+	(void)ps; (void)u;
+	g_autoptr(GKeyFile) k = place_file();
+	g_key_file_set_string(k, "Dock", "Hide", gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(o)) ? "yes" : "no");
 	place_save(k);
 }
 
@@ -899,6 +914,9 @@ void desktop_shown(void)
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fx_checks[i]), effect_on(fx_keys[i], fx_default[i]));
 			block_signals(fx_checks[i], on_effect, FALSE);
 		}
+	block_signals(hide_switch, on_hide, TRUE);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(hide_switch), dock_hides());
+	block_signals(hide_switch, on_hide, FALSE);
 	block_signals(ready_switch, on_ready, TRUE);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ready_switch), ready_fits() && g4_ready_on());
 	block_signals(ready_switch, on_ready, FALSE);
@@ -969,6 +987,8 @@ GtkWidget *desktop_build(void)
 	const char *names[3] = {_("Left"), _("Bottom"), _("Right")};
 	seg = segments(side_buttons, names, 3, G_CALLBACK(on_side));
 	group_row(g, _("Position on screen"), seg);
+	hide_switch = switch_new(FALSE, G_CALLBACK(on_hide), NULL);
+	group_row(g, _("Hide the Dock automatically"), hide_switch);
 	ready_switch = switch_new(FALSE, G_CALLBACK(on_ready), NULL);
 	gtk_widget_set_sensitive(ready_switch, ready_fits());
 	group_row(g, _("Keep the Dock's programs ready"), ready_switch);

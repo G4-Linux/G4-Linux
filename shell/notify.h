@@ -418,7 +418,7 @@ static void note_place(void)
 			continue;
 		GtkAllocation a;
 		gtk_widget_get_allocation(n->banner, &a);
-		n->tx = SW - dock_deep(SIDE_RIGHT) - NOTE_W - 10;
+		n->tx = SW - dock_room(SIDE_RIGHT) - NOTE_W - 10;
 		n->ty = y;
 		y += MAX(a.height, 40) + NOTE_GAP;
 	}
@@ -651,7 +651,7 @@ static void note_banner(Note *n)
 	/* In from the right, at the top; the others move down to make room. */
 	n->x = SW + 10;
 	n->y = n->ty = BAR + NOTE_GAP;
-	n->tx = SW - dock_deep(SIDE_RIGHT) - NOTE_W - 10;
+	n->tx = SW - dock_room(SIDE_RIGHT) - NOTE_W - 10;
 	gtk_window_move(GTK_WINDOW(w), MX + n->x, MY + n->y);
 	note_shown = g_list_prepend(note_shown, n);
 	gtk_widget_show(w);

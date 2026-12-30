@@ -96,7 +96,9 @@ partitions you've made yourself.
   events, reminders, the weather, other cities' time, and the notices you've had.
 - **The Dock** opens and switches programs. Right-click an icon for its windows and more. Documents
   and Downloads, near the Trash, open in place to show what's new in them. It can stand at the left
-  or the right of the screen too: **System Settings ▸ Desktop & Dock ▸ Position on screen**.
+  or the right of the screen too: **System Settings ▸ Desktop & Dock ▸ Position on screen**. And it
+  can hide: **Hide the Dock automatically** gives windows the whole screen, and the Dock comes back
+  when you hold the pointer at its edge for a moment.
 - **Launchpad**, in the Dock, shows every program you have. **Search** (⌘ Space) finds programs,
   files and settings, does sums and converts units.
 - **Windows** close, minimise and fill the screen with the three buttons at their top left. Drag

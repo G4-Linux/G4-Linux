@@ -123,6 +123,9 @@ desktop() {
 	[ "$(value $C/dock-place Side)" = right ] && [ "$(root_prop _G4_OPEN)" = dock ] && pass "position Right: dock-place Side=right, the menu bar told" || fail "dock-place: $(cat $C/dock-place 2>&1), $(root_prop _G4_OPEN)"
 	printf 'Kept=1\n' >> $C/dock-place; start desktop; tab Dock; shot dock-side; radio Left .8
 	[ "$(value $C/dock-place Side)" = left ] && [ "$(value $C/dock-place Kept)" = 1 ] && pass "opened again and Left: Side=left, the file's other lines kept" || fail "dock-place: $(cat $C/dock-place)"
+	xprop -root -remove _G4_OPEN; check "Hide the Dock automatically" .8
+	[ "$(value $C/dock-place Hide)" = yes ] && [ "$(value $C/dock-place Side)" = left ] && [ "$(root_prop _G4_OPEN)" = dock ] && pass "hidden automatically: Hide=yes, still at the left, the menu bar told" || fail "dock-place: $(cat $C/dock-place), $(root_prop _G4_OPEN)"
+	shot dock-hide; check "Hide the Dock automatically" .8; [ "$(value $C/dock-place Hide)" = no ] && pass "and off again: Hide=no" || fail "dock-place: $(cat $C/dock-place)"
 	radio Bottom .8; [ "$(value $C/dock-place Side)" = bottom ] && pass "Bottom again: Side=bottom" || fail "dock-place: $(cat $C/dock-place)"
 	# The Dock's programs kept ready: off to begin with, written where g4-shell reads it, and the menu bar told.
 	rm -f $C/dock-ready; printf 'MemTotal: 1030000 kB\nMemAvailable: 800000 kB\n' > $T/meminfo; export G4_MEMINFO=$T/meminfo

@@ -54,6 +54,7 @@ static void kn_end(void)
 	kn_dock_item = -1;
 	grab_release();
 	redraw_dock();
+	dockhide_let_go();
 }
 
 static gboolean kn_idle(gpointer u)
@@ -327,6 +328,7 @@ static void dock_keys(void)
 	kn_end();
 	if (was || !items->len)
 		return;
+	dockhide_show();
 	kn_begin(KN_DOCK, dock);
 	kn_dock_choose(MIN(kn.dock, (int)items->len - 1));
 }

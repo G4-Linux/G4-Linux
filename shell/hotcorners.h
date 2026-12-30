@@ -111,6 +111,15 @@ static void hotcorners_moved(void)
 			hc_place(i, hc_spent[i] ? HC_NEAR : 1);
 }
 
+/* Windows came: a new one is above everything. (Beside a Dock at the side, or with one that hides, a window can reach
+ * the corners at the screen's foot.) */
+static void hotcorners_raise(void)
+{
+	for (int i = 0; i < 4; i++)
+		if (hc_win[i])
+			XRaiseWindow(dpy, hc_win[i]);
+}
+
 static void hotcorners_load(void)
 {
 	static gboolean filtering;

@@ -993,6 +993,7 @@ static void lp_close_now(void)
 	lp.folder = NULL;
 	lp.pressed = lp.dragging = lp.swiping = FALSE;
 	dock_still = FALSE;
+	dockhide_let_go();
 }
 
 /* ------------------------------------------------------------- Folders -- */
@@ -1537,6 +1538,7 @@ static void launchpad_open(void)
 	pick_close();
 	if (sr.win)
 		sr_close();
+	dockhide_show();                /* (it's part of Launchpad: programs are dragged there) */
 	lp.win = gtk_window_new(GTK_WINDOW_POPUP);
 	gtk_style_context_add_class(gtk_widget_get_style_context(lp.win), "g4-lp");
 	gtk_widget_set_app_paintable(lp.win, TRUE);

@@ -1149,13 +1149,31 @@ static int dock_bar_x(void)
 }
 static int dock_bar_y(void) { return dock_side == SIDE_BOTTOM ? SH - DOCK_H - DOCK_UP : dock_win_y() - MY + dock_bx; }
 
-/* How far the Dock reaches into the main display at this edge, for what's laid out beside it: 0 at the others. */
+/* How far the Dock reaches into the main display at this edge, for what's laid out beside it: 0 at the others. And
+ * for what's there when a Dock that hides isn't. */
 static int dock_deep(int side) { return dock_side == side ? DOCK_H + DOCK_UP : 0; }
 
-/* The room at its edge that windows leave it. */
+/* A Dock that hides (dockhide.h). */
+static gboolean dock_hides;     /* it does */
+static gboolean dock_away;      /* it's out of sight, or on its way: what of it's drawn isn't the window's */
+static gboolean dock_reshape;   /* its window's shape isn't what shape_dock last made it */
+static double dock_l, dock_r;   /* the bar's ends as last shaped, along it */
+static void dockhide_front(Window w);
+static void dockhide_let_go(void);
+static void dockhide_gone(void);
+static gboolean dockhide_over(double at);
+static void dockhide_settle(void);
+static void dockhide_composited(void);
+static void dockhide_menu(GtkWidget *menu);
+static void dockhide_shaped(void);
+
+static void dockhide_show(void);
+static int dock_room(int side) { return dock_hides ? 0 : dock_deep(side); }
+
+/* The room at its edge that windows leave it: none for one that hides. */
 static void dock_reserve(void)
 {
-	int room = DOCK_H + DOCK_UP + 3;
+	int room = dock_hides ? 0 : DOCK_H + DOCK_UP + 3;
 	reserve(dock, dock_side == SIDE_LEFT ? room : 0, dock_side == SIDE_RIGHT ? room : 0, 0, dock_side == SIDE_BOTTOM ? room : 0);
 }
 
@@ -1457,6 +1475,7 @@ static void on_composited_changed(GdkScreen *s, gpointer u)
 {
 	(void)s; (void)u;
 	shape_dock();
+	dockhide_composited();
 	gtk_widget_queue_draw(dock);
 }
 
@@ -1607,11 +1626,10 @@ static void cut_dock(const cairo_region_t *shape)
 
 static void launchpad_dock_changed(void);
 
-/* The Dock window is cut to the bar and the magnified icons above it. */
-static void shape_dock(void)
+/* Where the Dock takes clicks (REG: the bar, and the magnified icons above it), and what of it shows when it's cut to
+ * shape (VIS: what is drawn). */
+static void dock_shapes(cairo_region_t **reg_out, cairo_region_t **vis_out)
 {
-	if (!gtk_widget_get_realized(dock))
-		return;
 	guint n = items->len;
 	double x[n ? n : 1], size[n ? n : 1], l, r;
 	dock_geometry(x, size, &l, &r);
@@ -1631,21 +1649,30 @@ static void shape_dock(void)
 		cairo_rectangle_int_t q = {dock_bx + (int)l + in, dock_head + y, bw - 2 * in, 1};
 		cairo_region_union_rectangle(reg, &q);
 	}
-	/* Cut to shape (without a compositor), it's what is drawn that shows (vis); clicks are
-	 * taken only on the bar and icons (reg). */
-	gboolean through = dock_see_through();
 	cairo_region_t *vis = cairo_region_copy(reg);
-	if (!through)
+	if (!dock_see_through())
 		region_add_icons(vis, n, x, size);
 	for (guint i = 0; i < n; i++)
 		if (size[i] > ICON + 0.5) {
 			cairo_rectangle_int_t q = dock_rect((int)x[i], PAD - 1 + ICON - (int)size[i], (int)ceil(size[i]), (int)size[i] - ICON + PAD);
 			cairo_region_union_rectangle(reg, &q);
 		}
+	dock_l = l; dock_r = r;
+	*reg_out = reg; *vis_out = vis;
+}
+
+/* The Dock window is cut to the bar and the magnified icons above it. */
+static void shape_dock(void)
+{
+	if (!gtk_widget_get_realized(dock) || dock_away)
+		return;
+	cairo_region_t *reg, *vis;
+	gboolean through = dock_see_through();
+	dock_shapes(&reg, &vis);
 	/* (Sent to the X server only when it's changed.) */
 	static cairo_region_t *last, *last_vis;
 	static gboolean last_through;
-	if (last && through == last_through && cairo_region_equal(reg, last) && cairo_region_equal(vis, last_vis)) {
+	if (last && !dock_reshape && through == last_through && cairo_region_equal(reg, last) && cairo_region_equal(vis, last_vis)) {
 		cairo_region_destroy(reg);
 		cairo_region_destroy(vis);
 		return;
@@ -1657,7 +1684,9 @@ static void shape_dock(void)
 	last = cairo_region_copy(reg);
 	last_vis = cairo_region_copy(vis);
 	last_through = through;
+	dock_reshape = FALSE;
 	GdkWindow *gw = gtk_widget_get_window(dock);
+	/* (Cut to shape, without a compositor, it's what is drawn that shows; clicks are taken only on the bar and icons.) */
 	if (through) {
 		/* Drawn see-through and blended by the compositor: the window keeps its
 		 * shape (none), and only where it takes clicks follows the icons. */
@@ -1669,6 +1698,7 @@ static void shape_dock(void)
 	}
 	cairo_region_destroy(reg);
 	cairo_region_destroy(vis);
+	dockhide_shaped();
 	launchpad_dock_changed();
 }
 
@@ -1723,6 +1753,7 @@ static void layout_dock(void)
 	    cairo_image_surface_get_height(dock_back) != dock_win_h())
 		paint_dock_glass();
 	if (resized) {
+		dockhide_settle();
 		gtk_widget_set_size_request(dock, dock_win_w(), dock_win_h());
 		gtk_window_resize(GTK_WINDOW(dock), dock_win_w(), dock_win_h());
 		gtk_window_move(GTK_WINDOW(dock), dock_win_x(), dock_win_y());
@@ -2143,7 +2174,7 @@ static void launch(Item *it)
 		return;
 	}
 	run(it->cmd);
-	if (motion_reduced() || ready_at_once(it->cmd))
+	if (motion_reduced() || dock_away || ready_at_once(it->cmd))
 		return;
 	it->hop = 54;                           /* (1.8 s, a hop every 0.45 s, at 30 a second) */
 	g_timeout_add(33, hop, NULL);
@@ -2226,6 +2257,8 @@ static gboolean motion_step(gpointer u)
  * (the same kept sizes either way), its name over the one under it. */
 static void dock_follow(double ex)
 {
+	if (dockhide_over(ex))
+		return;                 /* (not there yet: once it is) */
 	gboolean magnify = mag_px > ICON && !dock_still;
 	if (magnify)
 		dock_px = dock_last = ex - dock_bx;   /* (first: what's under it is then as it's drawn) */
@@ -2261,6 +2294,9 @@ static gboolean on_dock_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 /* Gone from the Dock (the pointer, or a drag that left or was dropped). */
 static void dock_unfollow(void)
 {
+	dockhide_gone();
+	if (dock_away)
+		return;
 	hover = -1;
 	show_tag(-1);
 	if (mag_px > ICON && dock_px >= 0) {
@@ -2273,8 +2309,19 @@ static void dock_unfollow(void)
 static gboolean on_dock_leave(GtkWidget *w, GdkEventCrossing *e, gpointer u)
 {
 	(void)w; (void)u;
-	if (e->detail == GDK_NOTIFY_INFERIOR || kn_dock_item >= 0) return FALSE;
-	dock_unfollow();
+	if (e->detail == GDK_NOTIFY_INFERIOR) return FALSE;
+	if (kn_dock_item >= 0)
+		dockhide_gone();
+	else
+		dock_unfollow();
+	return FALSE;
+}
+
+static gboolean on_dock_enter(GtkWidget *w, GdkEventCrossing *e, gpointer u)
+{
+	(void)w; (void)u;
+	if (dock_hides && e->detail != GDK_NOTIFY_INFERIOR)
+		dockhide_over(dock_along(e->x, e->y));
 	return FALSE;
 }
 
@@ -2365,6 +2412,7 @@ static void menu_by_dock(GtkMenu *menu, int middle, int up, gint *x, gint *y)
 {
 	GtkRequisition r;
 	gtk_widget_get_preferred_size(GTK_WIDGET(menu), NULL, &r);
+	dockhide_menu(GTK_WIDGET(menu));
 	if (dock_side == SIDE_BOTTOM) {
 		*x = MX + CLAMP(middle - r.width / 2, 4, SW - r.width - 4);
 		*y = MY + SH - DOCK_H - DOCK_UP - up - r.height;
@@ -2451,6 +2499,7 @@ static gboolean on_dock_release(GtkWidget *w, GdkEventButton *e, gpointer u)
 	gtk_widget_queue_draw(dock);
 	if (e->button == 1 && was >= 0 && i == was)
 		click_item(items->pdata[i]);
+	dockhide_let_go();
 	return TRUE;
 }
 
@@ -4067,7 +4116,7 @@ static void load_dock_size(void)
 	mag_px = mag > icon_want ? MIN(mag, ICON_SRC) : 0;
 }
 
-/* The edge it's at (System Settings > Desktop & Dock > Position on screen). A file of its own: the size's is
+/* The edge it's at, and whether it hides (System Settings > Desktop & Dock: Position on screen, Hide the Dock automatically). A file of its own: the size's is
  * written anew each time. */
 static void load_dock_place(void)
 {
@@ -4076,6 +4125,8 @@ static void load_dock_place(void)
 	g_key_file_load_from_file(k, f, G_KEY_FILE_NONE, NULL);
 	g_autofree char *side = g_key_file_get_string(k, "Dock", "Side", NULL);
 	dock_side = !g_strcmp0(side, "left") ? SIDE_LEFT : !g_strcmp0(side, "right") ? SIDE_RIGHT : SIDE_BOTTOM;
+	g_autofree char *hide = g_key_file_get_string(k, "Dock", "Hide", NULL);
+	dock_hides = !g_strcmp0(hide, "yes");
 }
 
 static void save_dock_size(void)
@@ -5899,6 +5950,7 @@ static GtkWidget *panel(const char *role)
 #include "controlclick.h"
 #include "bluetooth.h"
 #include "keynav.h"
+#include "dockhide.h"
 #include "backup.h"
 
 static void make_bar(void)
@@ -6138,12 +6190,14 @@ static void update_active(void)
 		gtk_widget_show(app_item);
 		gm_front(a);
 		cc_front(a);
+		dockhide_front(a);
 	} else {
 		/* Nothing in front: only the G4 menu. */
 		last_active = None;
 		gtk_widget_hide(app_item);
 		gm_front(None);
 		cc_front(None);
+		dockhide_front(None);
 	}
 }
 
@@ -6157,6 +6211,8 @@ static gboolean later(gpointer u)
 	 * in front, and the Dock's windows are as they were */
 	if (list_changed) {
 		list_changed = FALSE;
+		hotcorners_raise();
+		dockhide_raise();
 		update_windows();
 	}
 	update_active();
@@ -6359,6 +6415,7 @@ static gboolean screen_settled(gpointer u)
 	if (wall_file)
 		set_wallpaper(wall_file, FALSE);
 	/* The menu bar, the screen's width again; the Dock centred at its foot; their struts. */
+	dockhide_settle();
 	bar_place();
 	layout_dock();
 	gtk_widget_set_size_request(dock, dock_win_w(), dock_win_h());
@@ -6370,6 +6427,7 @@ static gboolean screen_settled(gpointer u)
 	dock_reserve();
 	place_icons();
 	hotcorners_moved();
+	dockhide_moved();
 	note_place();
 	gtk_widget_queue_draw(bar);
 	gtk_widget_queue_draw(dock);
@@ -6460,12 +6518,14 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 			else if (!g_strcmp0(what, "wifi"))
 				on_wifi_settings(NULL, NULL);
 			else if (!g_strcmp0(what, "dock")) {
-				/* System Settings changed the Dock's size, its magnification or its place. */
+				/* System Settings changed the Dock's size, its magnification or its place, or whether it hides. */
+				dockhide_settle();
 				load_dock_size();
 				if (mag_px && mag_px <= icon_want) mag_px = MIN(icon_want + 16, ICON_SRC);
 				layout_dock();
 				dock_reserve();
 				place_icons();
+				dockhide_setting();
 			} else if (!g_strcmp0(what, "ready")) {
 				/* ... whether the Dock's programs are kept ready (ready.h). */
 				ready_setting();
@@ -6601,9 +6661,10 @@ static void make_dock(void)
 		dock_rgba = TRUE;
 	}
 	g_signal_connect(gtk_widget_get_screen(dock), "composited-changed", G_CALLBACK(on_composited_changed), NULL);
-	gtk_widget_add_events(dock, GDK_POINTER_MOTION_MASK | GDK_LEAVE_NOTIFY_MASK | GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
+	gtk_widget_add_events(dock, GDK_POINTER_MOTION_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK | GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
 	g_signal_connect(dock, "draw", G_CALLBACK(on_dock_draw), NULL);
 	g_signal_connect(dock, "motion-notify-event", G_CALLBACK(on_dock_motion), NULL);
+	g_signal_connect(dock, "enter-notify-event", G_CALLBACK(on_dock_enter), NULL);
 	g_signal_connect(dock, "leave-notify-event", G_CALLBACK(on_dock_leave), NULL);
 	keynav_start();
 	g_signal_connect(dock, "button-press-event", G_CALLBACK(on_dock_press), NULL);
@@ -6801,6 +6862,7 @@ int main(int argc, char **argv)
 	dock_reserve();
 	dock_w = 0;
 	update_windows();
+	dockhide_begin();
 	gtk_widget_show(dock);
 	gdk_window_move(gtk_widget_get_window(dock), dock_win_x(), dock_win_y());
 	shape_dock();

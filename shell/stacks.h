@@ -811,6 +811,7 @@ static void sp_close(void)
 	sp.win = NULL;
 	g_clear_pointer(&sp.back, cairo_surface_destroy);
 	sp.s = NULL;
+	dockhide_let_go();
 }
 
 static int fan_hit(double x, double y)
