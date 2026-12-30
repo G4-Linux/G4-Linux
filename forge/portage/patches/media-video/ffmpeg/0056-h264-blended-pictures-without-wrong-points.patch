@@ -1,0 +1,145 @@
+G4 Linux: H.264, two pictures blended with weights and an offset, without wrong points
+
+A B picture may be blended from two others with weights and an offset that the film gives. The AltiVec
+code added the offset to the first product before the second one, in 16 bits that stop at the largest
+value: where that was passed on the way the point came out wrong, though the sum fitted.
+
+FFmpeg mends that since 3f77ce4dee (September 2026) by adding both products first. With a weight's
+denominator of 7 and a large offset that still passes the largest value: 255 * 127 + 16512. Here a
+part of the offset is added after the shift instead, which gives the same and always fits.
+
+With a test for checkasm: blending with one and two weights, all sizes, weights as H.264 allows them.
+
+For FFmpeg 8.1.3, under the licence of the files (LGPL 2.1 or later; the test GPL 2 or later).
+
+--- a/libavcodec/ppc/h264dsp.c
++++ b/libavcodec/ppc/h264dsp.c
+@@ -1128,14 +1128,22 @@
+ void biweight_h264_W_altivec(uint8_t *dst, uint8_t *src, int stride, int height,
+                              int log2_denom, int weightd, int weights, int offset, int w)
+ {
+-    int y, dst_aligned, src_aligned;
++    int y, dst_aligned, src_aligned, bias;
+     vec_u8 vsrc, vdst;
+-    vec_s16 vtemp, vweights, vweightd, voffset, v0, v1, v2, v3;
++    vec_s16 vtemp, vweights, vweightd, voffset, vback, v0, v1, v2, v3;
+     vec_u16 vlog2_denom;
+     DECLARE_ALIGNED(16, int32_t, temp)[4];
++    DECLARE_ALIGNED(16, int16_t, back)[8];
+     LOAD_ZERO;
+ 
+     offset = ((offset + 1) | 1) * (1 << log2_denom);
++    /* The weights together are at most 128 (H.264, 8.4.2.3), so both products
++     * added fit 16 bits, whatever their signs. The offset may take them past
++     * that: a part of it that the shift divides evenly comes after the shift. */
++    bias    = offset > 0 ? 1 << 14 : 0;
++    offset -= bias;
++    back[0] = bias >> (log2_denom + 1);
++    vback   = vec_splat(vec_ld(0, back), 0);
+     temp[0] = log2_denom+1;
+     temp[1] = weights;
+     temp[2] = weightd;
+@@ -1172,17 +1180,17 @@
+             v0 = vec_mladd(v0, vweightd, zero_s16v);
+             v2 = vec_mladd(v2, vweights, zero_s16v);
+ 
+-            v0 = vec_adds(v0, voffset);
+             v0 = vec_adds(v0, v2);
+-            v0 = vec_sra(v0, vlog2_denom);
++            v0 = vec_adds(v0, voffset);
++            v0 = vec_add(vec_sra(v0, vlog2_denom), vback);
+         }
+         if (w == 16 || !dst_aligned) {
+             v1 = vec_mladd(v1, vweightd, zero_s16v);
+             v3 = vec_mladd(v3, vweights, zero_s16v);
+ 
+-            v1 = vec_adds(v1, voffset);
+             v1 = vec_adds(v1, v3);
+-            v1 = vec_sra(v1, vlog2_denom);
++            v1 = vec_adds(v1, voffset);
++            v1 = vec_add(vec_sra(v1, vlog2_denom), vback);
+         }
+         vdst = vec_packsu(v0, v1);
+         vec_st(vdst, 0, dst);
+--- a/tests/checkasm/h264dsp.c
++++ b/tests/checkasm/h264dsp.c
+@@ -500,6 +500,71 @@
+     }
+ }
+ 
++/* Explicit weights with an offset, as a stream may have them. */
++static void check_weight(void)
++{
++    LOCAL_ALIGNED_16(uint8_t, src,  [32 * 18]);
++    LOCAL_ALIGNED_16(uint8_t, dst,  [32 * 18]);
++    LOCAL_ALIGNED_16(uint8_t, dst0, [32 * 18]);
++    LOCAL_ALIGNED_16(uint8_t, dst1, [32 * 18]);
++    H264DSPContext h;
++
++    ff_h264dsp_init(&h, 8, 1);
++    for (int i = 0; i < 4; i++) {
++        int w = 16 >> i;
++        declare_func(void, uint8_t *block, ptrdiff_t stride, int height,
++                     int log2_denom, int weight, int offset);
++        if (check_func(h.weight_pixels_tab[i], "weight_h264_pixels%d_8bpp", w)) {
++            for (int j = 0; j < 300; j++) {
++                int denom = rnd() % 8, weight = (int)(rnd() % 256) - 128, offset = (int)(rnd() % 256) - 128;
++                int height = i == 3 ? 2 << (rnd() % 3) : w >> 1 << (rnd() % 3), off = w >= 8 ? (rnd() & 1) * (w & 8) : (rnd() & 3) * 4;
++                if (height > 16) height = 16;
++                for (int k = 0; k < 32 * 18; k++) dst[k] = j & 1 ? rnd() : (rnd() & 1) * 255;
++                memcpy(dst0, dst, 32 * 18);
++                memcpy(dst1, dst, 32 * 18);
++                call_ref(dst0 + 32 + off, 32, height, denom, weight, offset);
++                call_new(dst1 + 32 + off, 32, height, denom, weight, offset);
++                if (memcmp(dst0, dst1, 32 * 18)) {
++                    fprintf(stderr, "weight %d: denom %d weight %d offset %d\n", w, denom, weight, offset);
++                    fail();
++                    break;
++                }
++            }
++            bench_new(dst1 + 32, 32, w, 5, 40, 3);
++        }
++    }
++    for (int i = 0; i < 4; i++) {
++        int w = 16 >> i;
++        declare_func(void, uint8_t *dst, uint8_t *src, ptrdiff_t stride, int height,
++                     int log2_denom, int weightd, int weights, int offset);
++        if (check_func(h.biweight_pixels_tab[i], "biweight_h264_pixels%d_8bpp", w)) {
++            for (int j = 0; j < 600; j++) {
++                int denom = rnd() % 8, wd, ws, offset = (int)(rnd() % 256) - 128;
++                int height = i == 3 ? 2 << (rnd() % 3) : w >> 1 << (rnd() % 3), off = w >= 8 ? (rnd() & 1) * (w & 8) : (rnd() & 3) * 4;
++                if (height > 16) height = 16;
++                do {
++                    wd = (int)(rnd() % 256) - 128;
++                    ws = (int)(rnd() % 256) - 128;
++                } while (wd + ws < -128 || wd + ws > (denom == 7 ? 127 : 128));
++                for (int k = 0; k < 32 * 18; k++) {
++                    dst[k] = j & 1 ? rnd() : (rnd() & 1) * 255;
++                    src[k] = j & 1 ? rnd() : (rnd() & 1) * 255;
++                }
++                memcpy(dst0, dst, 32 * 18);
++                memcpy(dst1, dst, 32 * 18);
++                call_ref(dst0 + 32 + off, src + 32 + off, 32, height, denom, wd, ws, offset);
++                call_new(dst1 + 32 + off, src + 32 + off, 32, height, denom, wd, ws, offset);
++                if (memcmp(dst0, dst1, 32 * 18)) {
++                    fprintf(stderr, "biweight %d: denom %d weights %d %d offset %d\n", w, denom, wd, ws, offset);
++                    fail();
++                    break;
++                }
++            }
++            bench_new(dst1 + 32, src + 32, 32, w, 5, 40, 24, 1);
++        }
++    }
++}
++
+ void checkasm_check_h264dsp(void)
+ {
+     check_idct();
+@@ -512,4 +577,7 @@
+ 
+     check_loop_filter_intra();
+     report("loop_filter_intra");
++
++    check_weight();
++    report("weight");
+ }
