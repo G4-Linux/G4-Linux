@@ -16,7 +16,8 @@
  * looked at once where the pointer is: still at the edge and no button held, and the Dock
  * comes. So a scroll bar at the edge can be reached and used. Something dragged there (a
  * file: XDND) brings it too. No looking at intervals, ever. In front of a window that fills
- * the screen, a film or a game, there's no edge at all.
+ * the screen, a film or a game, there's no edge at all; nor under what covers the screen
+ * without being in front, as a locked one's does, until that has gone.
  *
  * It goes DH_LEAVE after the pointer has left it, if it isn't in use: not while one of its
  * menus or folders is open, something's dragged over it, the keyboard has it or Launchpad's
@@ -47,6 +48,7 @@ static struct {
 	int menus;                  /* of its menus, open */
 	Window front;
 	gboolean full;              /* the window in front fills the Dock's screen */
+	Window cover;               /* what fills it though it isn't in front: watched, till it goes */
 	Pixmap pic;                 /* the Dock at rest, with as much of nothing on its inner side */
 	GC gc;
 	cairo_rectangle_int_t r;    /* where it is in the window */
@@ -79,8 +81,9 @@ static void dh_edge_place(void)
 		XChangeProperty(dpy, dh.edge, atom("XdndAware"), XA_ATOM, 32, PropModeReplace, (unsigned char *)&version, 1);
 	}
 	int deep = dh.state == DH_OUT ? MAX(DOCK_UP, 1) : 1;
-	XRectangle at = dock_side == SIDE_BOTTOM ? (XRectangle){MX + 1, MY + SH - deep, SW - 2, deep}
-		      : (XRectangle){MX + (dock_side == SIDE_LEFT ? 0 : SW - deep), MY + BAR, deep, SH - BAR - 1};
+	/* (As far from the corners as a Hot Corner is large once it has acted: over it, this would hide from it that the pointer goes.) */
+	XRectangle at = dock_side == SIDE_BOTTOM ? (XRectangle){MX + HC_NEAR, MY + SH - deep, SW - 2 * HC_NEAR, deep}
+		      : (XRectangle){MX + (dock_side == SIDE_LEFT ? 0 : SW - deep), MY + BAR, deep, SH - BAR - HC_NEAR};
 	XMoveResizeWindow(dpy, dh.edge, at.x, at.y, at.width, at.height);
 	if (dh.state == DH_OUT && !DOCK_UP) {
 		/* (Modern sits on the edge: beside it only, or its last row couldn't be clicked.) */
@@ -138,6 +141,28 @@ static gboolean dh_fills(Window top)
 	return fills;
 }
 
+/* From now on this window says when it goes. FALSE: it has gone already. */
+static gboolean dh_watched(Window w)
+{
+	XWindowAttributes a;
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	gboolean there = XGetWindowAttributes(dpy, w, &a) && XSelectInput(dpy, w, a.your_event_mask | StructureNotifyMask) &&
+			 XGetWindowAttributes(dpy, w, &a) && a.map_state == IsViewable;
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+	return there;
+}
+
+/* Something's dragged at the edge, still: a program that ends in the middle of it says nothing, but then no button is held. */
+static gboolean dh_dragging(void)
+{
+	Window r, c;
+	int x, y, wx, wy;
+	unsigned int held = 0;
+	if (dh.dragged && XQueryPointer(dpy, root, &r, &c, &x, &y, &wx, &wy, &held) && !(held & (Button1Mask | Button2Mask | Button3Mask)))
+		dh.dragged = FALSE;
+	return dh.dragged;
+}
+
 static gboolean dh_arrived(gpointer u)
 {
 	(void)u;
@@ -150,9 +175,10 @@ static gboolean dh_arrived(gpointer u)
 	y -= MY;
 	int off = dock_side == SIDE_LEFT ? x : dock_side == SIDE_RIGHT ? SW - 1 - x : SH - 1 - y;
 	here = here && off >= 0 && off < 3 && x >= 0 && x < SW && y >= 0 && y < SH &&
-	       (dh.dragged || !(held & (Button1Mask | Button2Mask | Button3Mask)));
-	if (here && dh_fills(under)) {
-		/* (A film that isn't in front: not before another window is.) */
+	       (dh_dragging() || !(held & (Button1Mask | Button2Mask | Button3Mask)));
+	if (here && dh_fills(under) && dh_watched(under)) {
+		/* (A film that isn't in front, a locked screen: not before that has gone, or another window is in front.) */
+		dh.cover = under;
 		dh.full = TRUE;
 		here = FALSE;
 	}
@@ -196,6 +222,10 @@ static GdkFilterReturn dh_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 	XEvent *ev = (XEvent *)x;
 	if (ev->type == PropertyNotify && dh.front && ev->xproperty.window == dh.front && ev->xproperty.atom == atom("_NET_WM_STATE"))
 		dockhide_front(dh.front);
+	if (dh.cover && ev->xany.window == dh.cover && (ev->type == UnmapNotify || ev->type == DestroyNotify)) {
+		dh.cover = None;
+		dockhide_front(dh.front);
+	}
 	if (!dh.edge || ev->xany.window != dh.edge)
 		return GDK_FILTER_CONTINUE;
 	if (ev->type == ClientMessage)
@@ -452,7 +482,7 @@ static void dh_go(gboolean at_once)
 
 static gboolean dh_in_use(void)
 {
-	return dh.inside || dh.at_edge || dh.dragged || dh.menus || kn.mode == KN_DOCK || sp.win || lp.win || pressed >= 0;
+	return dh.inside || dh.at_edge || dh_dragging() || dh.menus || kn.mode == KN_DOCK || sp.win || lp.win || pressed >= 0;
 }
 
 static gboolean dh_left(gpointer u)
