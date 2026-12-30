@@ -1707,6 +1707,16 @@ static void t_index(void)
 		CHECK(popbox_op(b, &o, folders, NULL) && in_box(a, "Family") == 800, "800 moved");
 		popbox_close(b);
 		CHECK(spoil("sqlite_autoindex_msgs_1", AT[k]), "a leaf of the index is spoiled");
+		/* (a clock that says the same as the last time: damaged stores of these seconds are there already) */
+		for (int i = 0; !k && i < 60; i++) {
+			GDateTime *t = g_date_time_new_now_local(), *then = g_date_time_add_seconds(t, i);
+			char *name = g_date_time_format(then, "cache-damaged-%Y-%m-%d-%H%M%S.db"), *f = g_build_filename(dir_data(), name, NULL);
+			g_file_set_contents(f, "an earlier one", -1, NULL);
+			g_free(f);
+			g_free(name);
+			g_date_time_unref(then);
+			g_date_time_unref(t);
+		}
 		ui_db = store_open();
 		for (int i = 1; i <= 3; i++) {
 			start_and_visit(a);
