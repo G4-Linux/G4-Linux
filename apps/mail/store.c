@@ -403,6 +403,17 @@ char *store_check(void)
 			char *when = g_date_time_format(t, "%Y-%m-%d-%H%M%S");
 			g_free(name);
 			name = g_strdup_printf("cache-damaged-%s.db", when);
+			/* (never the name of an earlier one, whatever the clock says: put_aside would take that for this one, and this one
+			 * for what's left of it) */
+			for (int i = 2;; i++) {
+				char *was = g_build_filename(dir_data(), name, NULL);
+				gboolean taken = there(was, "") || there(was, "-wal");
+				g_free(was);
+				if (!taken)
+					break;
+				g_free(name);
+				name = g_strdup_printf("cache-damaged-%s-%d.db", when, i);
+			}
 			g_free(when);
 			g_date_time_unref(t);
 			/* (on the disk before anything's moved) */
