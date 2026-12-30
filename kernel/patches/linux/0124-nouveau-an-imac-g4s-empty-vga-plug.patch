@@ -1,0 +1,46 @@
+nouveau: nothing is plugged into an iMac G4's empty VGA plug
+
+An iMac G4 has a panel of its own and a small plug for a second screen. When the plug's load is measured, an empty one
+looks as if a screen were there (PowerMac6,3): the desktop is made for two.
+
+On iMac G4s only a VGA screen that says what it is (EDID) counts. One that doesn't can still be switched on by hand.
+
+Not tried on a Mac yet.
+
+--- a/drivers/gpu/drm/nouveau/nouveau_connector.c	2026-12-30 22:18:05.876472320 +1300
++++ b/drivers/gpu/drm/nouveau/nouveau_connector.c	2026-12-30 22:18:05.888603360 +1300
+@@ -560,6 +560,24 @@
+ 	}
+ }
+ 
++/* An iMac G4's empty VGA plug looks like one with a screen on it when its load is
++ * measured. There, only a screen that says what it is counts.
++ */
++static bool
++nouveau_connector_needs_edid(struct drm_device *dev)
++{
++#ifdef __powerpc__
++	return dev_is_pci(dev->dev) &&
++	       pci_device_to_OF_node(to_pci_dev(dev->dev)) &&
++	       (of_machine_is_compatible("PowerMac4,2") ||
++		of_machine_is_compatible("PowerMac4,5") ||
++		of_machine_is_compatible("PowerMac6,1") ||
++		of_machine_is_compatible("PowerMac6,3"));
++#else
++	return false;
++#endif
++}
++
+ static enum drm_connector_status
+ nouveau_connector_detect(struct drm_connector *connector, bool force)
+ {
+@@ -660,6 +678,9 @@
+ 	nv_encoder = find_encoder(connector, DCB_OUTPUT_ANALOG);
+ 	if (!nv_encoder && !nouveau_tv_disable)
+ 		nv_encoder = find_encoder(connector, DCB_OUTPUT_TV);
++	if (nv_encoder && nv_encoder->dcb->type == DCB_OUTPUT_ANALOG &&
++	    nouveau_connector_needs_edid(dev))
++		nv_encoder = NULL;
+ 	if (nv_encoder && force) {
+ 		struct drm_encoder *encoder = to_drm_encoder(nv_encoder);
+ 		const struct drm_encoder_helper_funcs *helper =

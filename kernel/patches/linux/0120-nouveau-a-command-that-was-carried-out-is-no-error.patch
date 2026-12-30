@@ -1,0 +1,33 @@
+nouveau: a command that was carried out is no error
+
+Chips from NV04 to NV1x leave a few commands to the driver: they stop and ask. nv04_gr_mthd() and nv10_gr_mthd() say
+true when they have carried one out and false when it was wrong. Both callers have it the other way round, so a command
+that was carried out is written to the log as an error (ILLEGAL_MTHD), and one that was really wrong isn't.
+
+Seen on a dual 1 GHz QuickSilver with a GeForce4 MX: a 3D program that ran well filled the log with ILLEGAL_MTHD for
+class 0099, methods 1638 to 1658, which the driver does carry out.
+
+Only what is written to the log changes.
+
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv04.c	2026-12-30 22:18:05.787511361 +1300
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv04.c	2026-12-30 22:18:05.803686081 +1300
+@@ -1294,7 +1294,7 @@
+ 
+ 	if (stat & NV_PGRAPH_INTR_NOTIFY) {
+ 		if (chan && (nsource & NV03_PGRAPH_NSOURCE_ILLEGAL_MTHD)) {
+-			if (!nv04_gr_mthd(device, inst, mthd, data))
++			if (nv04_gr_mthd(device, inst, mthd, data))
+ 				show &= ~NV_PGRAPH_INTR_NOTIFY;
+ 		}
+ 	}
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c	2026-12-30 22:18:05.787511361 +1300
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c	2026-12-30 22:18:05.803686081 +1300
+@@ -1102,7 +1102,7 @@
+ 
+ 	if (stat & NV_PGRAPH_INTR_ERROR) {
+ 		if (chan && (nsource & NV03_PGRAPH_NSOURCE_ILLEGAL_MTHD)) {
+-			if (!nv10_gr_mthd(chan, class, mthd, data))
++			if (nv10_gr_mthd(chan, class, mthd, data))
+ 				show &= ~NV_PGRAPH_INTR_ERROR;
+ 		}
+ 	}

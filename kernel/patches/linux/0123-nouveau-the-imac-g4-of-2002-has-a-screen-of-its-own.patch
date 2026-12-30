@@ -1,0 +1,56 @@
+nouveau: the iMac G4 of 2002 has a screen of its own
+
+An iMac G4 with a GeForce2 MX (PowerMac4,2, NV11) goes dark as nouveau takes over, for two reasons:
+
+- Open Firmware has its picture on the second head: the panel's 65 MHz are on the second PLL, and the first head has no
+  size at all. nouveau looks at the first head only, takes the chip for one that nobody has set up, and runs the ROM's
+  start scripts over Open Firmware's settings. On a Mac with this chip the second head counts as well now.
+- The ROM's BMP image (5.16) has no table of outputs and is too short for the pointers nouveau knows a flat panel by. So
+  only a VGA output is made up, on the bus where the panel answers. Open Firmware says what is there: the panel on I2C
+  bus 0, the VGA plug on bus 1. It is made up like that now, and where the digital output goes is read from
+  Open Firmware's routing, as on the GeForce4 MX.
+
+Not tried on a Mac yet.
+
+--- a/drivers/gpu/drm/nouveau/nouveau_bios.c	2026-12-30 22:18:05.856253921 +1300
++++ b/drivers/gpu/drm/nouveau/nouveau_bios.c	2026-12-30 22:18:05.868384960 +1300
+@@ -1829,6 +1829,13 @@
+ 		return;
+ 	}
+ 
++	/* The iMac G4 of 2002 with a GeForce2 MX */
++	if (nouveau_drm(dev)->client.device.info.chipset == 0x11 &&
++	    of_machine_is_compatible("PowerMac4,2")) {
++		fabricate_dcb_apple_nv17(dev, dcb, DCB_OUTPUT_B);
++		return;
++	}
++
+ 	if ((nouveau_drm(dev)->client.device.info.chipset == 0x17 ||
+ 	     nouveau_drm(dev)->client.device.info.chipset == 0x18) &&
+ 	    pci_device_to_OF_node(to_pci_dev(dev->dev))) {
+@@ -2155,6 +2162,11 @@
+ 	htotal |= (NVReadVgaCrtc(dev, 0, 0x07) & 0x20) << 4;
+ 	htotal |= (NVReadVgaCrtc(dev, 0, 0x25) & 0x01) << 10;
+ 	htotal |= (NVReadVgaCrtc(dev, 0, 0x41) & 0x01) << 11;
++#ifdef __powerpc__
++	/* Open Firmware may have its picture on the second head only */
++	if (!htotal && drm->client.device.info.chipset == 0x11)
++		htotal = NVReadVgaCrtc(dev, 1, 0x06);
++#endif
+ 	return (htotal != 0);
+ }
+ 
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/devinit/nv04.c	2026-12-30 22:18:05.856253921 +1300
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/devinit/nv04.c	2026-12-30 22:18:05.868384960 +1300
+@@ -417,6 +417,11 @@
+ 		htotal |= (nvkm_rdvgac(device, 0, 0x07) & 0x20) << 4;
+ 		htotal |= (nvkm_rdvgac(device, 0, 0x25) & 0x01) << 10;
+ 		htotal |= (nvkm_rdvgac(device, 0, 0x41) & 0x01) << 11;
++#ifdef CONFIG_PPC_PMAC
++		/* Open Firmware may have its picture on the second head only */
++		if (!htotal && device->chipset == 0x11)
++			htotal = nvkm_rdvgac(device, 1, 0x06);
++#endif
+ 		if (!htotal) {
+ 			nvkm_debug(subdev, "adaptor not initialised\n");
+ 			init->base.post = true;
