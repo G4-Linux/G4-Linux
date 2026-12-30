@@ -63,6 +63,8 @@ typedef struct {
 	guint first_pages;         /* first_pages(), when it's time for them */
 	GtkWidget *bar, *bar_row, *bar_more;   /* the bookmarks bar, if it's shown: marksbar.h */
 	guint bar_fit;             /* so many bookmarks are on it */
+	GtkWidget *silent_bar;     /* the page in front doesn't answer: noanswer.h */
+	guint silent_soon;
 } Browser;
 
 static WebKitWebContext *context;
@@ -202,7 +204,10 @@ static void page_ended(gpointer v, Rest *r, gboolean gone)
 	}
 }
 
+static void silent_look(Browser *b);
+static void silent_over(WebKitWebView *v);
 #include "giveway.h"
+#include "noanswer.h"
 
 /* ---- What the person typed: an address, or a search ---- */
 
@@ -974,8 +979,10 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 		g_object_set_data(G_OBJECT(v), "readable", NULL);
 		rest_of(v)->begun = g_get_monotonic_time() / G_USEC_PER_SEC;
 	}
-	if (ev == WEBKIT_LOAD_COMMITTED)
+	if (ev == WEBKIT_LOAD_COMMITTED) {
 		written_in(v, FALSE);
+		silent_over(v);   /* (another process perhaps, and what the last one was asked has no answer) */
+	}
 	WebKitWebResource *page = ev == WEBKIT_LOAD_COMMITTED || ev == WEBKIT_LOAD_FINISHED ?
 		webkit_web_view_get_main_resource(v) : NULL;
 	if (page && ev == WEBKIT_LOAD_COMMITTED)
@@ -993,6 +1000,7 @@ static gboolean on_chrome_soon(gpointer b)
 {
 	((Browser *)b)->chrome_soon = 0;
 	update_chrome(b);
+	silent_front(b);
 	return G_SOURCE_REMOVE;
 }
 
@@ -1041,6 +1049,7 @@ static void on_window_gone(GtkWidget *w, Browser *b)
 {
 	(void)w;
 	g_clear_handle_id(&b->first_pages, g_source_remove);
+	g_clear_handle_id(&b->silent_soon, g_source_remove);
 	g_signal_handlers_disconnect_by_func(b->tabs, on_switch_page, b);
 	g_clear_handle_id(&b->chrome_soon, g_source_remove);
 }
@@ -1062,17 +1071,17 @@ static void on_close_request(WebKitWebView *v, Browser *b)
 		gtk_widget_destroy(GTK_WIDGET(b->window));
 }
 
-/* A page of the browser's own, where one could not be shown. */
+/* A page of the browser's own, where one could not be shown. again: the words of the link to it, or NULL. */
 static void notice(WebKitWebView *v, const char *uri, const char *title, const char *colour,
-		   const char *heading, const char *text, gboolean again)
+		   const char *heading, const char *text, const char *again)
 {
 	g_autofree char *page = g_markup_printf_escaped(
 		"<!DOCTYPE html><meta charset=utf-8><title>%s</title>"
 		"<style>body{font:15px DejaVu Sans,sans-serif;background:#1b1d23;color:#e4e6ea;"
 		"max-width:36em;margin:4em auto}h1{color:%s;font-size:1.4em}a{color:#6cb2ff}</style>"
 		"<h1>%s</h1><p>%s</p>", title, colour, heading, text);
-	g_autofree char *link = g_markup_printf_escaped("<p><a href=\"%s\">Try again</a></p>", uri);
-	g_autofree char *html = g_strconcat(page, again ? link : "", NULL);
+	g_autofree char *link = again ? g_markup_printf_escaped("<p><a href=\"%s\">%s</a></p>", uri, again) : NULL;
+	g_autofree char *html = g_strconcat(page, link, NULL);
 	rest_of(v)->ours_next = TRUE;
 	webkit_web_view_load_alternate_html(v, html, uri, NULL);
 }
@@ -1092,7 +1101,7 @@ static gboolean on_tls_error(WebKitWebView *v, char *uri, GTlsCertificate *cert,
 	g_autofree char *heading = g_strdup_printf("This connection to %s isn't safe", host);
 	g_autofree char *text = g_strconcat(why, " Someone could be pretending to be the site, "
 					    "so G4 Linux's browser stopped here.", NULL);
-	notice(v, uri, "Not a safe connection", "#e03a3e", heading, text, FALSE);
+	notice(v, uri, "Not a safe connection", "#e03a3e", heading, text, NULL);
 	return TRUE;
 }
 
@@ -1106,7 +1115,7 @@ static gboolean on_load_failed(WebKitWebView *v, WebKitLoadEvent ev, char *uri, 
 		return FALSE;
 	gboolean online = g_network_monitor_get_network_available(g_network_monitor_get_default());
 	notice(v, uri, "This page didn't open", "#e4e6ea", "This page didn't open", online ? err->message :
-	       "This computer isn't online. Choose a network from the Wi-Fi menu in the menu bar.", TRUE);
+	       "This computer isn't online. Choose a network from the Wi-Fi menu in the menu bar.", "Try Again");
 	return TRUE;
 }
 
@@ -1150,11 +1159,12 @@ static gboolean without_compiler(WebKitWebView *v, const char *uri)
 	return TRUE;
 }
 
-/* The page's own process died: say so, rather than leave a blank window. */
+/* The page's own process died, or somebody stopped it (noanswer.h): say so, rather than leave a blank window. */
 static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, Browser *b)
 {
 	(void)b;
 	page_ended(v, rest_of(v), FALSE);
+	silent_over(v);
 	if (why == WEBKIT_WEB_PROCESS_TERMINATED_BY_API && rest_of(v)->asleep)
 		return;
 	/* (standstill.h ends the largest page when it's needed, or the kernel does, and WebKit calls that a crash) */
@@ -1165,10 +1175,14 @@ static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, 
 	g_autofree char *uri = g_strdup(now && *now ? now : wanted ? wanted : START_PAGE);
 	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory && without_compiler(v, uri))
 		return;
+	if (why == WEBKIT_WEB_PROCESS_TERMINATED_BY_API) {
+		notice(v, uri, "This page was stopped", "#e4e6ea", "This page was stopped", "It wasn't answering. The rest of the browser is fine.", "Open Again");
+		return;
+	}
 	notice(v, uri, "This page stopped working", "#e4e6ea", "This page stopped working",
 	       memory ?
 	       "It needed more memory than this computer could spare." :
-	       "Something on it crashed. The rest of the browser is fine.", TRUE);
+	       "Something on it crashed. The rest of the browser is fine.", "Open Again");
 }
 
 static void on_download_finished(WebKitDownload *d, gpointer data)
@@ -1323,6 +1337,8 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 	g_signal_connect(v, "load-failed", G_CALLBACK(on_load_failed), b);
 	g_signal_connect(v, "load-failed-with-tls-errors", G_CALLBACK(on_tls_error), b);
 	g_signal_connect(v, "web-process-terminated", G_CALLBACK(on_crashed), b);
+	g_signal_connect(v, "notify::is-web-process-responsive", G_CALLBACK(on_answers), b);
+	g_signal_connect(v, "button-press-event", G_CALLBACK(on_press), b);
 	g_signal_connect(v, "decide-policy", G_CALLBACK(on_decide_policy), b);
 	g_signal_connect(v, "context-menu", G_CALLBACK(on_context_menu), b);
 	g_signal_connect(v, "print", G_CALLBACK(on_page_prints), b);
