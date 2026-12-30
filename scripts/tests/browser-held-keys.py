@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""A page stops when an arrow or page key is let go, also one that takes longer to draw than the key to repeat (our engine's patch 0292).
+"""A page stops when an arrow or page key is let go, also one that takes longer to draw than the key to repeat (our engine's patch 0292), and so does deleting (0293).
 
   browser-held-keys.py               with a Browser built here from browser/g4-browser.c, on this computer's own WebKitGTK; needs Xvfb and a compiler
   BROWSER=PATH browser-held-keys.py  with that one, on the X server and the message bus there are (for a G4's own Browser and engine)
@@ -96,7 +96,7 @@ def hold(name, during=None):   # held for .3 s and then for HOLD, in which the X
 def held(what, slow, name, first, even=True):   # even: each step goes as far as the others
     if os.environ.get("ONLY", "") not in what: return
     fresh(slow, *first); begin = len(state["log"]) if state else 0; was = state["where"]; n, end = hold(name); time.sleep(3 if LONG == 1 else 6); log = ask()["log"][begin:]
-    downs = [e for e in log if e[0] == "down" and e[3] != "F9"]; pictures = [e for e in log if e[0] == "picture"]; after = sum(e[1] > end + 5 for e in downs); shown = sum(e[1] <= end for e in pictures); far = abs(state["where"] - was); even = not even or bool(downs and far and far % len(downs) == 0)
+    downs = [e for e in log if e[0] == "down" and e[3] != "F9"]; pictures = [e for e in log if e[0] == "picture"]; after = sum(e[1] > end + 5 for e in downs); shown = sum(e[1] <= end for e in pictures); far = max(abs(state["where"] - was), *(abs(80 - len(state[k])) for k in ("field", "text"))); even = not even or bool(downs and far and far % len(downs) == 0)
     at = [e[2] for e in log if e[1] <= end + 5]; print(f"      {what}, {slow}: sent some {n}, held {len(downs) - after}, after {after}; pictures {shown}, after {len(pictures) - shown}; moved {far:.0f}, after the key {abs(state['where'] - at[-1]) if at else 0:.0f}", flush=True)
     good = after <= 2 and even and sum(e[0] == "keyup" and e[3] == downs[0][3] for e in log) == 1; ok(good, f"{what}, {slow}: it stops with the key" if good else f"{what}, {slow}: {after} steps after the key was let go; it moved by {far:.0f} with {len(downs)} steps")
     if slow == "150": ok(len(downs) - after >= 1.5 * shown, f"{what}, {slow}: {len(downs) - after} steps in {shown} pictures while it was held")
@@ -121,6 +121,7 @@ try:
     for slow in os.environ.get("SLOW", "150,0,page,keys").split(","):
         held("Down", slow, "Down", [body]); held("Up", slow, "Up", [body, ("End",)]); held("Page Down", slow, "Next", [body], False)
         held("Right in a field", slow, "Right", [field, ("Home",)]); held("Right in an editor", slow, "Right", [editor, ("Home",)])
+        held("Backspace in a field", slow, "BackSpace", [field, ("End",)]); held("Delete in a field", slow, "Delete", [field, ("Home",)]); held("Backspace in an editor", slow, "BackSpace", [editor, ("End",)])
     if os.environ.get("ONLY", "letter") in "letter":
         fresh("150", field, ("Home",)); n, _ = hold("a"); got = ask()["field"].count("a"); ok(abs(got - n) < 6, f"a letter sent some {n} times arrives {got} times")
     if os.environ.get("ONLY", "order") in "order":
