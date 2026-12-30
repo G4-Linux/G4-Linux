@@ -32,7 +32,11 @@ static void page_found(int pid);
 #include <unistd.h>
 
 #define APP_ID "org.g4linux.Browser"
-#define DEFAULT_START "file:///usr/share/g4-browser/start.html"
+#ifndef START_FILE
+#define START_FILE "/usr/share/g4-browser/start.html"
+#endif
+#define DEFAULT_START "g4-start:page"    /* START_FILE, with the bookmarks in it: startpage.h */
+#define BLANK_PAGE "g4-start:blank"
 #define SEARCH "https://html.duckduckgo.com/html/?q="
 #ifndef FILTERS
 #define FILTERS "/usr/share/g4-browser/filters"   /* the blocker's lists, compiled */
@@ -57,6 +61,8 @@ typedef struct {
 	int reader_shows;          /* Reader's button: 0 none, 1 offered, 2 lit */
 	gboolean drawn;            /* the window has been drawn: its pages may start */
 	guint first_pages;         /* first_pages(), when it's time for them */
+	GtkWidget *bar, *bar_row, *bar_more;   /* the bookmarks bar, if it's shown: marksbar.h */
+	guint bar_fit;             /* so many bookmarks are on it */
 } Browser;
 
 static WebKitWebContext *context;
@@ -67,6 +73,14 @@ static WebKitCookieManager *cookie_manager;
 static gboolean javascript = TRUE;
 static gboolean jit_forced_off;   /* /etc/g4linux/browser-no-jit: turned off for this Mac */
 static char *START_PAGE;   /* the person's own start page, or ours */
+
+static gboolean tabs_blank;   /* new tabs have BLANK_PAGE, not the start page */
+
+/* A page of the Browser's own that a new tab may have: its address is nobody's business. */
+static gboolean own_page(const char *uri)
+{
+	return uri && (!strcmp(uri, START_PAGE) || !strcmp(uri, BLANK_PAGE));
+}
 
 static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *related, gboolean focus);
 static void update_chrome(Browser *b);
@@ -219,6 +233,9 @@ enum { COL_TITLE, COL_URI, COL_SEEK, N_COLS };   /* COL_SEEK: both, as they are 
 static GtkListStore *visited;     /* the address box's suggestions, newest first */
 static GPtrArray *marks;          /* bookmarks, "address<TAB>title", in the order made */
 #define HISTORY_KEEP 2000
+static gboolean bar_on;           /* marksbar.h */
+#define MENU_MARKS 8              /* so many are in the menu itself, which then fits a screen of 768 lines; the others behind "All bookmarks" */
+static void marks_changed(void);  /* bookmarks.h */
 
 static char *data_path(const char *name)
 {
@@ -367,6 +384,18 @@ static int mark_index(const char *uri)
 	return -1;
 }
 
+static gboolean save_marks(GError **err)
+{
+	GString *out = g_string_new(NULL);
+	for (guint k = 0; k < marks->len; k++)
+		g_string_append_printf(out, "%s\n", (char *)marks->pdata[k]);
+	g_autofree char *path = data_path("bookmarks.tsv");
+	gboolean good = g_file_set_contents(path, out->str, out->len, err);
+	g_string_free(out, TRUE);
+	marks_changed();
+	return good;
+}
+
 /* The page in front: bookmarked if it wasn't, and not if it was. */
 static void toggle_mark(Browser *b)
 {
@@ -381,12 +410,7 @@ static void toggle_mark(Browser *b)
 		g_autofree char *title = one_line(webkit_web_view_get_title(v));
 		g_ptr_array_add(marks, g_strdup_printf("%s\t%s", uri, *title ? title : uri));
 	}
-	GString *out = g_string_new(NULL);
-	for (guint k = 0; k < marks->len; k++)
-		g_string_append_printf(out, "%s\n", (char *)marks->pdata[k]);
-	g_autofree char *path = data_path("bookmarks.tsv");
-	g_file_set_contents(path, out->str, out->len, NULL);
-	g_string_free(out, TRUE);
+	save_marks(NULL);
 }
 
 /* ---- Per-site choices: the blocker off, or the lighter version ---- */
@@ -878,7 +902,7 @@ static void update_chrome(Browser *b)
 	gboolean in_reader = reading(uri);
 	const char *shown = in_reader ? uri + strlen(READER) : uri;
 	if (!gtk_widget_has_focus(GTK_WIDGET(b->address)))
-		gtk_entry_set_text(b->address, shown && strcmp(shown, START_PAGE) ? shown : "");
+		gtk_entry_set_text(b->address, shown && !own_page(shown) ? shown : "");
 	/* Reader's button, where the page looks like an article (lit while Reader shows it). */
 	int reader = in_reader ? 2 : g_object_get_data(G_OBJECT(v), "readable") ? 1 : 0;
 	if (reader != b->reader_shows) {
@@ -916,7 +940,7 @@ static void tab_title(WebKitWebView *v)
 	GtkWidget *label = g_object_get_data(G_OBJECT(v), "label");
 	const char *t = webkit_web_view_get_title(v);
 	const char *u = webkit_web_view_get_uri(v);
-	const char *text = t && *t ? t : u && strcmp(u, START_PAGE) ? u : "New tab";
+	const char *text = t && *t ? t : u && !own_page(u) ? u : "New tab";
 	if (strcmp(text, gtk_label_get_text(GTK_LABEL(label)))) {   /* (setting it lays the window out again) */
 		gtk_label_set_text(GTK_LABEL(label), text);
 		gtk_widget_set_tooltip_text(label, t);
@@ -1309,10 +1333,11 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 	gtk_notebook_set_show_tabs(b->tabs, gtk_notebook_get_n_pages(b->tabs) > 1);
 	if (focus)
 		gtk_notebook_set_current_page(b->tabs, n);
+	const char *first = uri ? uri : tabs_blank ? BLANK_PAGE : START_PAGE;
 	if (!related)
-		g_object_set_data_full(G_OBJECT(v), "first-page", g_strdup(uri ? uri : START_PAGE), g_free);
+		g_object_set_data_full(G_OBJECT(v), "first-page", g_strdup(first), g_free);
 	if (!related && b->drawn && v == current_view(b))
-		load_in(v, uri ? uri : START_PAGE);
+		load_in(v, first);
 	else if (!related && b->drawn)
 		tab_waits(v);
 	if (!uri && !related)
@@ -1350,13 +1375,52 @@ static gboolean on_suggestion(GtkEntryCompletion *c, GtkTreeModel *m, GtkTreeIte
 
 static void on_mark(GtkMenuItem *i, Browser *b) { (void)i; toggle_mark(b); }
 
-static void on_open_mark(GtkMenuItem *item, Browser *b)
+/* In the tab in front; in a new one with a middle click, or with Ctrl or Command held, as links do. */
+static void open_mark(Browser *b, const char *uri)
 {
-	const char *uri = g_object_get_data(G_OBJECT(item), "uri");
+	g_autoptr(GdkEvent) ev = gtk_get_current_event();
+	GdkModifierType held = 0;
+	guint button = 0;
+	if (ev) {
+		gdk_event_get_state(ev, &held);
+		gdk_event_get_button(ev, &button);
+	}
 	WebKitWebView *v = current_view(b);
-	if (!v)
-		v = new_tab(b, NULL, NULL, TRUE);
-	load_in(v, uri);
+	if (!v || button == 2 || held & (GDK_CONTROL_MASK | GDK_SUPER_MASK | GDK_MOD4_MASK))
+		new_tab(b, uri, NULL, !v);
+	else
+		load_in(v, uri);
+}
+
+static void on_open_mark(GtkMenuItem *item, Browser *b) { open_mark(b, g_object_get_data(G_OBJECT(item), "uri")); }
+static void on_all_marks(GtkMenuItem *item, Browser *b);
+static void on_import(GtkMenuItem *item, Browser *b);
+
+/* An item for each bookmark from this one on, MENU_MARKS at most (hundreds would take a G4 seconds, and nobody finds theirs
+ * among them), and one that leads to all if that isn't all. */
+static void add_marks(GtkWidget *menu, int pos, guint from, Browser *b)
+{
+	guint to = marks->len - from > MENU_MARKS + 1 ? from + MENU_MARKS : marks->len;      /* (no item in place of a single one) */
+	for (guint i = from; i < to; i++) {
+		const char *line = marks->pdata[i], *tab = strchr(line, '\t');
+		GtkWidget *it = gtk_menu_item_new_with_label(tab + 1);
+		GtkWidget *label = gtk_bin_get_child(GTK_BIN(it));
+		gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+		gtk_label_set_max_width_chars(GTK_LABEL(label), 40);
+		g_object_set_data(G_OBJECT(it), "bookmark", GINT_TO_POINTER(1));
+		g_object_set_data_full(G_OBJECT(it), "uri", g_strndup(line, tab - line), g_free);
+		g_signal_connect(it, "activate", G_CALLBACK(on_open_mark), b);
+		gtk_menu_shell_insert(GTK_MENU_SHELL(menu), it, pos++);
+		gtk_widget_show(it);
+	}
+	if (to == marks->len)
+		return;
+	g_autofree char *all = g_strdup_printf("All %u bookmarks…", marks->len);
+	GtkWidget *it = gtk_menu_item_new_with_label(all);
+	g_object_set_data(G_OBJECT(it), "bookmark", GINT_TO_POINTER(1));
+	g_signal_connect(it, "activate", G_CALLBACK(on_all_marks), b);
+	gtk_menu_shell_insert(GTK_MENU_SHELL(menu), it, pos);
+	gtk_widget_show(it);
 }
 
 static void on_clear_history(GtkMenuItem *i, Browser *b)
@@ -1377,6 +1441,7 @@ static void on_menu_show(GtkWidget *menu, Browser *b)
 		if (g_object_get_data(G_OBJECT(l->data), "bookmark"))
 			gtk_widget_destroy(GTK_WIDGET(l->data));
 	g_list_free(kids);
+	gtk_check_menu_item_set_active(g_object_get_data(G_OBJECT(menu), "bar-item"), bar_on);
 	GtkWidget *mark = g_object_get_data(G_OBJECT(menu), "mark-item");
 	WebKitWebView *v = current_view(b);
 	const char *uri = v ? webkit_web_view_get_uri(v) : NULL;
@@ -1396,18 +1461,7 @@ static void on_menu_show(GtkWidget *menu, Browser *b)
 	kids = gtk_container_get_children(GTK_CONTAINER(menu));
 	int pos = g_list_index(kids, mark) + 1;
 	g_list_free(kids);
-	for (guint i = 0; i < marks->len; i++) {
-		const char *line = marks->pdata[i], *tab = strchr(line, '\t');
-		GtkWidget *it = gtk_menu_item_new_with_label(tab + 1);
-		GtkWidget *label = gtk_bin_get_child(GTK_BIN(it));
-		gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
-		gtk_label_set_max_width_chars(GTK_LABEL(label), 40);
-		g_object_set_data(G_OBJECT(it), "bookmark", GINT_TO_POINTER(1));
-		g_object_set_data_full(G_OBJECT(it), "uri", g_strndup(line, tab - line), g_free);
-		g_signal_connect(it, "activate", G_CALLBACK(on_open_mark), b);
-		gtk_menu_shell_insert(GTK_MENU_SHELL(menu), it, pos++);
-		gtk_widget_show(it);
-	}
+	add_marks(menu, pos, 0, b);
 }
 
 static void on_back(GtkButton *x, Browser *b) { (void)x; if (current_view(b)) webkit_web_view_go_back(current_view(b)); }
@@ -1504,7 +1558,10 @@ static void on_jit(GtkCheckMenuItem *item, Browser *b)
 }
 
 #define JIT_WORDS "Fast JavaScript engine (JIT)"
+#include "startpage.h"
 #include "settings.h"
+#include "marksbar.h"
+#include "bookmarks.h"
 
 static void on_settings(GtkMenuItem *i, Browser *b) { (void)i; open_settings(b); }
 
@@ -1671,6 +1728,15 @@ static GtkWidget *build_menu(Browser *b)
 	g_signal_connect(mark, "activate", G_CALLBACK(on_mark), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mark);
 	g_object_set_data(G_OBJECT(menu), "mark-item", mark);
+	GtkWidget *import = gtk_menu_item_new_with_label("Import bookmarks…");
+	gtk_widget_set_tooltip_text(import, "From the file that Firefox, Chrome, Brave or Safari exports");
+	g_signal_connect(import, "activate", G_CALLBACK(on_import), b);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), import);
+	GtkWidget *bar = gtk_check_menu_item_new_with_label("Show bookmarks bar");
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(bar), bar_on);
+	g_signal_connect(bar, "toggled", G_CALLBACK(on_bar_wanted), b);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), bar);
+	g_object_set_data(G_OBJECT(menu), "bar-item", bar);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 	GtkWidget *rd = gtk_menu_item_new_with_label("Show Reader");
 	g_signal_connect_swapped(rd, "activate", G_CALLBACK(toggle_reader), b);
@@ -1871,6 +1937,8 @@ static Browser *new_window(GtkApplication *app)
 	gtk_box_pack_start(GTK_BOX(vbox), GTK_WIDGET(b->findbar), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(vbox), GTK_WIDGET(b->tabs), TRUE, TRUE, 0);
 	gtk_container_add(GTK_CONTAINER(b->window), vbox);
+	if (bar_on)
+		bar_make(b);
 
 	g_signal_connect(b->address, "activate", G_CALLBACK(go), b);
 	g_signal_connect(b->address, "icon-press", G_CALLBACK(on_reader_icon), b);
@@ -2166,9 +2234,11 @@ static void setup(GApplication *app, gpointer data)
 	webkit_security_manager_register_uri_scheme_as_display_isolated(
 		webkit_web_context_get_security_manager(context), "g4-reader");
 	kept = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)g_bytes_unref);
+	start_page_ready(context);
 	g_autoptr(GtkCssProvider) css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, "entry.reading image.left { color: @theme_selected_bg_color; }"
-		".g4-settings .note { font-size: 9pt; opacity: .75; } .g4-settings scale { padding: 4px 12px 0 0; }", -1, NULL);
+		".g4-settings .note { font-size: 9pt; opacity: .75; } .g4-settings scale { padding: 4px 12px 0 0; }"
+		".marks-bar { padding: 0 3px 3px; } .marks-bar button { padding: 0 8px; min-height: 22px; }", -1, NULL);
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 
@@ -2190,6 +2260,7 @@ static void setup(GApplication *app, gpointer data)
 	webkit_settings_set_enable_javascript(reader_settings, FALSE);   /* Reader: no scripts at all */
 	load_history();
 	load_marks();
+	bar_on = bar_wanted();
 	load_sites();
 	load_blocker();
 }
@@ -2197,8 +2268,12 @@ static void setup(GApplication *app, gpointer data)
 static void activate(GtkApplication *app, gpointer data)
 {
 	(void)data;
+	gboolean first = !gtk_application_get_windows(app);
+	g_autofree char *home = first ? home_page() : NULL;      /* (for the first window of a start) */
 	Browser *b = new_window(app);
-	new_tab(b, NULL, NULL, TRUE);
+	WebKitWebView *v = new_tab(b, home ? home : first ? START_PAGE : NULL, NULL, TRUE);
+	/* (A page of their own has the keyboard, as with an address on the command line.) */
+	gtk_widget_grab_focus(home ? GTK_WIDGET(v) : GTK_WIDGET(b->address));
 }
 
 static void open_uris(GApplication *app, GFile **files, int n, const char *hint, gpointer data)

@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  *
- * The Browser's settings, a small window (Settings… in its menu, Ctrl+comma): JavaScript's compiler (compiler.h) and the
- * space for scripts that are kept ready (kept.h). Made when it's opened, gone when it's closed.
+ * The Browser's settings, a small window (Settings… in its menu, Ctrl+comma): what it opens with (startpage.h), JavaScript's
+ * compiler (compiler.h) and the space for scripts that are kept ready (kept.h). Made when it's opened, gone when it's closed.
  *
- * Both are read by a page's process when it starts, from its environment. So a choice is written to settings.ini and put
+ * The last two are read by a page's process when it starts, from its environment. So a choice is written to settings.ini and put
  * into the Browser's own environment at once, and new tabs have it. A tab keeps its process, whatever is opened in it, and
  * shares it with the tabs that its page opens (all but those of another site). What the window shows is what's in
  * settings.ini; opening it writes nothing. */
@@ -15,6 +15,9 @@ static struct {
 	GtkWidget *automatic, *space, *amount, *use, *limit;
 	gint64 used, free;             /* bytes, on the disk; -1: not counted yet */
 	guint write_soon;
+	Browser *browser;              /* whose window it belongs to */
+	GtkWidget *start, *own, *home, *here, *home_note, *blank;
+	guint home_soon;               /* what's typed is written once there's a pause */
 	gboolean showing;              /* the controls are being set, not used */
 } prefs;
 
@@ -52,6 +55,76 @@ static void count_scripts(GTask *t, gpointer window, gpointer dir, GCancellable 
 	g_autoptr(GFileInfo) i = g_file_query_filesystem_info(f, G_FILE_ATTRIBUTE_FILESYSTEM_FREE, NULL, NULL);
 	n[1] = i ? (gint64)g_file_info_get_attribute_uint64(i, G_FILE_ATTRIBUTE_FILESYSTEM_FREE) : -1;
 	g_task_return_pointer(t, n, g_free);
+}
+
+/* ---- What the Browser opens with ---- */
+
+/* The page in front, if it can be opened again: Reader's without Reader. */
+static const char *page_here(void)
+{
+	WebKitWebView *v = current_view(prefs.browser);
+	const char *uri = v ? webkit_web_view_get_uri(v) : NULL;
+	if (reading(uri))
+		uri += strlen(READER);
+	return uri && (worth_keeping(uri) || (g_str_has_prefix(uri, "file://") && !own_page(uri))) ? uri : NULL;
+}
+
+static void show_home(void)
+{
+	const char *typed = gtk_entry_get_text(GTK_ENTRY(prefs.home));
+	gboolean own = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(prefs.own));
+	g_autofree char *uri = home_address(typed);
+	gtk_widget_set_sensitive(prefs.here, page_here() != NULL);
+	gtk_label_set_text(GTK_LABEL(prefs.home_note), !own || uri ? "" :      /* (its line is there from the start) */
+	                   *typed ? "That’s not the address of a page, so the start page is opened." : "Until there’s an address, the start page is opened.");
+}
+
+static gboolean write_home(gpointer unused)
+{
+	prefs.home_soon = 0;
+	start_choose("home", gtk_entry_get_text(GTK_ENTRY(prefs.home)));
+	return G_SOURCE_REMOVE;
+}
+
+static void on_opens_with(GtkToggleButton *own, gpointer unused)
+{
+	if (!prefs.showing)
+		start_choose("opens-with", gtk_toggle_button_get_active(own) ? "home" : "start");
+	show_home();
+}
+
+static void on_home(GtkEditable *e, gpointer unused)
+{
+	if (prefs.showing)
+		return;
+	if (prefs.home_soon)
+		g_source_remove(prefs.home_soon);
+	prefs.home_soon = g_timeout_add(600, write_home, NULL);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(prefs.own), TRUE);
+	show_home();
+}
+
+static void on_here(GtkButton *b, gpointer unused)
+{
+	const char *uri = page_here();
+	if (!uri)
+		return;
+	gtk_entry_set_text(GTK_ENTRY(prefs.home), uri);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(prefs.own), TRUE);
+	show_home();
+}
+
+static void on_blank(GtkToggleButton *t, gpointer unused)
+{
+	tabs_blank = gtk_toggle_button_get_active(t);
+	start_choose("new-tabs", tabs_blank ? "blank" : "start");
+}
+
+/* (Another page may be in front by now.) */
+static void on_settings_active(GtkWindow *w, GParamSpec *p, gpointer unused)
+{
+	if (gtk_window_is_active(w))
+		show_home();
 }
 
 /* ---- What the window shows ---- */
@@ -248,6 +321,10 @@ static gboolean on_settings_close(GtkWidget *w, gpointer unused)
 		g_source_remove(prefs.write_soon);
 		write_space(NULL);
 	}
+	if (prefs.home_soon) {
+		g_source_remove(prefs.home_soon);
+		write_home(NULL);
+	}
 	return FALSE;
 }
 
@@ -262,6 +339,60 @@ static GtkWidget *words(const char *text, const char *class)
 	return l;
 }
 
+static void settings_line(GtkWidget *grid, int row, int above, int below)
+{
+	GtkWidget *line = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+	gtk_widget_set_margin_top(line, above);
+	gtk_widget_set_margin_bottom(line, below);
+	gtk_grid_attach(GTK_GRID(grid), line, 0, row, 3, 1);
+}
+
+/* What it opens with: the first part of the window. */
+static int add_start(GtkWidget *g, int row)
+{
+	GtkWidget *l = gtk_label_new("The Browser opens with:");
+	gtk_label_set_xalign(GTK_LABEL(l), 1);
+	gtk_grid_attach(GTK_GRID(g), l, 0, row, 1, 1);
+	prefs.start = gtk_radio_button_new_with_label(NULL, "Its start page");
+	prefs.own = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(prefs.start), "A page of your own");
+	prefs.home = gtk_entry_new();
+	prefs.here = gtk_button_new_with_label("Use This Page");
+	prefs.home_note = words(NULL, "note");
+	gtk_widget_set_halign(prefs.start, GTK_ALIGN_START);
+	gtk_widget_set_halign(prefs.own, GTK_ALIGN_START);
+	gtk_entry_set_placeholder_text(GTK_ENTRY(prefs.home), "Web address");
+	gtk_entry_set_input_purpose(GTK_ENTRY(prefs.home), GTK_INPUT_PURPOSE_URL);
+	gtk_widget_set_margin_start(prefs.home, 24);
+	gtk_widget_set_margin_start(prefs.home_note, 24);
+	gtk_widget_set_tooltip_text(prefs.here, "The page in front");
+	gtk_grid_attach(GTK_GRID(g), prefs.start, 1, row++, 2, 1);
+	gtk_widget_set_margin_top(prefs.own, 4);
+	gtk_widget_set_margin_bottom(prefs.own, 4);
+	gtk_grid_attach(GTK_GRID(g), prefs.own, 1, row++, 2, 1);
+	gtk_grid_attach(GTK_GRID(g), prefs.home, 1, row, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), prefs.here, 2, row++, 1, 1);
+	gtk_widget_set_margin_top(prefs.home_note, 2);
+	gtk_grid_attach(GTK_GRID(g), prefs.home_note, 1, row++, 2, 1);
+	prefs.blank = gtk_check_button_new_with_label("New tabs are blank");
+	gtk_widget_set_halign(prefs.blank, GTK_ALIGN_START);
+	gtk_widget_set_margin_top(prefs.blank, 4);
+	gtk_grid_attach(GTK_GRID(g), prefs.blank, 1, row++, 2, 1);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(prefs.blank), tabs_blank);
+
+	g_autofree char *with = start_choice("opens-with"), *typed = start_choice("home");
+	prefs.showing = TRUE;
+	gtk_entry_set_text(GTK_ENTRY(prefs.home), typed ? typed : "");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(g_strcmp0(with, "home") ? prefs.start : prefs.own), TRUE);
+	prefs.showing = FALSE;
+	show_home();
+	g_signal_connect(prefs.own, "toggled", G_CALLBACK(on_opens_with), NULL);
+	g_signal_connect(prefs.home, "changed", G_CALLBACK(on_home), NULL);
+	g_signal_connect(prefs.here, "clicked", G_CALLBACK(on_here), NULL);
+	g_signal_connect(prefs.blank, "toggled", G_CALLBACK(on_blank), NULL);
+	g_signal_connect(prefs.window, "notify::is-active", G_CALLBACK(on_settings_active), NULL);
+	return row;
+}
+
 static void open_settings(Browser *b)
 {
 	if (prefs.window) {
@@ -270,6 +401,7 @@ static void open_settings(Browser *b)
 	}
 	memset(&prefs, 0, sizeof prefs);
 	prefs.used = prefs.free = -1;
+	prefs.browser = b;
 	GtkWidget *w = prefs.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	gtk_window_set_title(GTK_WINDOW(w), "Settings");
 	gtk_window_set_resizable(GTK_WINDOW(w), FALSE);
@@ -287,14 +419,16 @@ static void open_settings(Browser *b)
 	gtk_container_set_border_width(GTK_CONTAINER(g), 20);
 	gtk_container_add(GTK_CONTAINER(w), g);
 
+	int row = add_start(g, 0);
+	settings_line(g, row++, 8, 14);
+
 	struct { CompilerMode mode; const char *name, *note; } modes[] = {
 		{COMPILER_AUTO, "Automatic", "What a page uses a lot is turned into fast code. Some pages get faster, others a little slower."},
 		{COMPILER_OFF, "Off", "Nothing is turned into fast code."},
 	};
 	GtkWidget *l = gtk_label_new("JavaScript compiler:");
 	gtk_label_set_xalign(GTK_LABEL(l), 1);
-	gtk_grid_attach(GTK_GRID(g), l, 0, 0, 1, 1);
-	int row = 0;
+	gtk_grid_attach(GTK_GRID(g), l, 0, row, 1, 1);
 	for (size_t i = 0; i < G_N_ELEMENTS(modes); i++) {
 		int m = modes[i].mode;
 		prefs.mode[m] = gtk_radio_button_new_with_label_from_widget(i ? GTK_RADIO_BUTTON(prefs.mode[modes[0].mode]) : NULL, modes[i].name);
@@ -311,10 +445,7 @@ static void open_settings(Browser *b)
 	gtk_grid_attach(GTK_GRID(g), prefs.state, 1, row++, 2, 1);
 	/* (Row left free for one line about the page in front: what's being turned into fast code.) */
 	row++;
-	GtkWidget *line = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
-	gtk_widget_set_margin_top(line, 10);
-	gtk_widget_set_margin_bottom(line, 14);
-	gtk_grid_attach(GTK_GRID(g), line, 0, row++, 3, 1);
+	settings_line(g, row++, 10, 14);
 
 	l = gtk_label_new("Space for scripts kept ready:");
 	gtk_label_set_xalign(GTK_LABEL(l), 1);
@@ -343,11 +474,8 @@ static void open_settings(Browser *b)
 	gtk_widget_set_margin_start(prefs.limit, 6);
 	gtk_widget_set_margin_top(prefs.limit, 4);
 	gtk_grid_attach(GTK_GRID(g), prefs.limit, 1, row++, 2, 1);
-	line = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
-	gtk_widget_set_margin_top(line, 14);
-	gtk_widget_set_margin_bottom(line, 10);
-	gtk_grid_attach(GTK_GRID(g), line, 0, row++, 3, 1);
-	l = words("New tabs use what's chosen here. Open tabs keep what they had, and so may tabs opened by their pages.", "note");
+	settings_line(g, row++, 14, 10);
+	l = words("For JavaScript, new tabs use what's chosen here. Open tabs keep what they had, and so may tabs opened by their pages.", "note");
 	gtk_label_set_max_width_chars(GTK_LABEL(l), 80);
 	gtk_grid_attach(GTK_GRID(g), l, 0, row++, 3, 1);
 
