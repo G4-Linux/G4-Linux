@@ -138,7 +138,7 @@ says what a given one has. Dual processors are marked "dual".
 | PowerMac3,5 | Power Mac G4 (QuickSilver), 2001 and 2002 | 733/867 MHz 7450, dual 800 (2001); 800/933 MHz 7455, dual 1 GHz (2002) | GeForce2 MX / GeForce4 MX 32-64 MB; or Radeon 7500 (the kernel's "G4 Silver" table), GeForce3, GeForce4 Ti | ADC, VGA or DVI |
 | PowerMac3,6 | Power Mac G4 (Mirrored Drive Doors), 2002 and 2003 (FireWire 800) | dual 867 MHz/1 GHz/1.25 GHz 7455 (2002); 1 GHz or dual 1.25/1.42 GHz (2003) | GeForce4 MX / Radeon 9000 Pro 64 MB; or GeForce4 Ti 4600, Radeon 9600 Pro / 9700 Pro / 9800 Pro | ADC, DVI |
 | PowerMac5,1 | Power Mac G4 Cube, Jul 2000 (and 2001) | 450/500 MHz 7400 | Rage 128 Pro 16 MB; or Radeon 32 MB, GeForce2 MX | ADC, VGA |
-| PowerMac4,2 | iMac G4 15-inch, 2002 | 700/800 MHz G4 | GeForce2 MX 32 MB (NV11) | 15" LCD 1024x768; mini-VGA (mirror) |
+| PowerMac4,2 | iMac G4 15-inch, 2002 | 700/800 MHz 7450 (an owner's: 700) | GeForce2 MX 32 MB (NV11, PCI 10de:0110, a ROM with BMP 5.16 and no table of outputs) | 15" LCD 1024x768, 65 MHz: its EDID is in the chip's own node, its transmitter listens to the second head (TMDS 04 = 0x88, SEL_CLK 0x50000; kernel 0123, 0126); mini-VGA (mirror) |
 | PowerMac4,5 | iMac G4 17-inch, 2002 | 800 MHz G4 | GeForce4 MX 32 MB (NV17) | 17" LCD 1440x900; mini-VGA |
 | PowerMac6,1 | iMac G4 17-inch 1 GHz, early 2003 | 1 GHz 7455 | GeForce4 MX 64 MB | 17" LCD 1440x900; mini-VGA |
 | PowerMac6,3 | iMac G4 USB 2.0, late 2003 (15" 1 GHz, 17"/20" 1.25 GHz) | 1/1.25 GHz G4 (the 15": 7455) | 15": GeForce4 MX (NV18, PCI 10de:0189, seen in a report); 17" and 20": GeForce FX 5200 Ultra 64 MB (NV34: the 12-inch PowerBook's family) | 15" 1024x768, 17" 1440x900, 20" 1680x1050 LCD; mini-VGA |
