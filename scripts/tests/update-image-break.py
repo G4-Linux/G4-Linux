@@ -5,6 +5,8 @@
   update-image-break.py TOOL kill N ARGUMENT...     killed (SIGKILL) as the journal's step N begins, or halfway through it
   update-image-break.py TOOL wait N FILE ARGUMENT...  stops as step N begins, makes FILE, and waits to be killed (as the power goes)
                                                     (N is negative: as the new file -N is written, long before there's a journal)
+  update-image-break.py TOOL tell N ARGUMENT...     goes on to its end, and says "TURN 1 CUT ..." at the moments the power may go: step (as step N begins), menu (GRUB's
+                                                    new menu has just taken its place), kernels (an older one is half gone), lists (the first of them is made)
   update-image-break.py TOOL full N ARGUMENT...     from step N on the disk is full until the spare room is given back
   update-image-break.py TOOL noroom 0 ARGUMENT...   doesn't look first whether there's room: another program fills the disk after that
   update-image-break.py TOOL steps ARGUMENT...      says how many steps there were
@@ -46,9 +48,21 @@ def take(step):
         os.kill(os.getpid(), signal.SIGKILL)
     if what == "wait" and count >= at > 0:
         gone()
+    if what == "tell" and count == at:
+        tell("step")
+    if what == "tell" and old and step[0] == "del":
+        old.append(step)
+        len(old) != 3 or tell("kernels")
     if what == "full" and count >= at and image.look(image.HOME + "/spare"):
         raise OSError(errno.ENOSPC, "No space left on device")
     really(step)
+
+
+old = []
+
+
+def tell(where):
+    print(f"TURN 1 CUT {where}", flush=True)
 
 
 def gone():
@@ -59,6 +73,23 @@ def gone():
 
 
 image.take = take
+if what == "tell":
+    replace, old_kernels, make_list = os.replace, image.old_kernels, image.make_list
+
+    def replaced(a, b):
+        replace(a, b)
+        if b.endswith("/grub.cfg") and not old:
+            tell("menu")
+
+    def goes(j):
+        old.append("begins")
+        old_kernels(j)
+
+    def lists(name):
+        "lists" in old or tell("lists")
+        old.append("lists")
+        make_list(name)
+    os.replace, image.old_kernels, image.make_list = replaced, goes, lists
 if at < 0:
     left, fchmod = -at, os.fchmod
 
@@ -72,7 +103,7 @@ if at < 0:
 if os.environ.get("BARE"):
     image.make_list = image.like_portage = lambda *a: None
     image.new_kernel = lambda j: True
-    image.after = lambda revision: image.replace("/etc/g4linux/revision", f"{revision}\n")
+    image.after = lambda: None
 if what == "noroom":
     image.room = lambda *a: None
 if what == "times":

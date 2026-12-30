@@ -83,7 +83,7 @@ def furnish():
     os.symlink("libb.so.1.3", "/opt/libb.so.1")
     os.chmod("/opt/b-root", 0o4755), os.utime("/opt/b-root", (1000, 1000))
     write("/var/lib/portage/world", f"a/b\n{K}\n{K}:7.3.9-r17\n")
-    write("/etc/g4linux/revision", "24\n"), write("/etc/init.d/g4-update-boot", "g4-update-image finish\n"), write("/etc/runlevels/boot/g4-update-boot", "")
+    write("/etc/os-release", 'NAME="G4 Linux"\nVERSION_ID="2027"\n'), write("/etc/g4linux/revision", "24\n"), write("/etc/init.d/g4-update-boot", "g4-update-image finish\n"), write("/etc/runlevels/boot/g4-update-boot", "")
     write("/stubs/depmod", "#!/bin/sh\n", 0o755)
     # (As the real one ends: beside, then written over what's there.)
     write("/stubs/grub-mkconfig", """#!/bin/bash
@@ -136,7 +136,7 @@ def inside(what, tool):
     loader.exec_module(I)
     I.SPARE, I.ROOM, I.like_portage = MB, 0, lambda: None
     real, uname = subprocess.run, os.uname()
-    I.after = lambda revision: I.replace("/etc/g4linux/revision", f"{revision}\n")
+    I.after = lambda: None
 
     def run(a, *r, **k):
         if "g4-update-needs" in " ".join(a):
@@ -302,7 +302,7 @@ def doubts(W, _):
         m.has = lambda p: open(m.at + p).read() if os.path.exists(m.at + p) else None
         m.kernels = lambda: " ".join(sorted(f.rsplit("-", 1)[1] for f in os.listdir(m.at + "/boot") if f.startswith("vmlinux")))
         m.old = lambda: (m.has("/etc/b.conf"), m.has("/etc/g4linux/revision"), m.kernels(), os.path.exists(m.at + HOME)) == ("old\n", "24\n", "r17 r24", False)
-        m.new = lambda kernels="r17 r25": (m.has("/etc/b.conf"), m.has("/etc/g4linux/revision"), m.kernels(), os.path.exists(m.at + HOME)) == ("new\n", "25\n", kernels, False)
+        m.new = lambda kernels="r17 r25", update="25": (m.has("/etc/b.conf"), m.has("/etc/g4linux/revision"), m.kernels(), os.path.exists(m.at + HOME)) == ("new\n", update + "\n", kernels, False)
         return m
     HOME = "/var/lib/g4linux/image"
     # Stopped as step N begins, as if the power went. (What was begun in this start is of another one after it: BOOT.)
@@ -343,14 +343,16 @@ def doubts(W, _):
         sh("cp", "-a", f"{m.at}{HOME}", f"{m.at}/saved"), shutil.rmtree(f"{m.at}{HOME}"), os.rename(f"{m.at}/saved", f"{m.at}{HOME}")
     for what, do, conf in (("came back from a backup", backup, "old\n"), ("... on a Mac that has update 27 by now", lambda m: (backup(m), later(m)), "from update 27\n"),
                            ("lay there as update 27 came", later, "from update 27\n"), ("is written another way", lambda m: note(m, lambda j: j.update(format=2)), "old\n"),
-                           ("doesn't say from which update", lambda m: note(m, lambda j: j.pop("from")), "old\n")):
+                           ("doesn't say from which update", lambda m: note(m, lambda j: j.pop("from")), "old\n"),
+                           ("lay there as release 2028 came, with an update 24 of its own", lambda m: write(m.at + "/etc/os-release", "VERSION_ID=2028\n"), "old\n"),
+                           ("had a package in it that was removed since", lambda m: shutil.rmtree(m.at + "/var/db/pkg/a/b-1"), "old\n")):
         m = mac()
         assert m.run("apply", also=cut(1)).returncode == 9
         do(m)
         was = (m.has("/etc/g4linux/revision"), m.kernels(), m.has("/boot/grub/grub.cfg"))
         r = m.run("finish", also=boot)
         said(not r.returncode and "can't be finished this way" in r.stdout and m.has("/etc/b.conf") == conf and was == (m.has("/etc/g4linux/revision"), m.kernels(), m.has("/boot/grub/grub.cfg"))
-             and not os.path.exists(m.at + HOME) and "a/b-2" in m.has(HOME + "-packages"), f"one that was cut off {what}: nothing is done, it's Portage's ({why(m)})", r.returncode, r.stdout, m.has("/etc/b.conf"))
+             and not os.path.exists(m.at + HOME) and not os.path.exists(m.at + "/var/db/pkg/a/b-2") and "a/b-2" in m.has(HOME + "-packages"), f"one that was cut off {what}: nothing is done, it's Portage's ({why(m)})", r.returncode, r.stdout, m.has("/etc/b.conf"))
         m.close()
 
     # Waits.
@@ -389,6 +391,20 @@ def doubts(W, _):
     r = m.run("finish", also=boot + "\n" + cut(1))
     said(codes == [9] * 5 and not r.returncode and not os.path.exists(m.at + HOME), f"five starts that stop the Mac: the sixth leaves it to Portage ({why(m)})", codes, r.stdout)
     m.close()
+    stops = "I.after = lambda: os._exit(9)"
+    for n in (8, 9):
+        m = mac()
+        codes = [m.run("apply", also=stops).returncode, *(m.run("finish", also=f"{boot}\n{stops}").returncode for _ in range(n))]
+        r = m.run("finish", also=boot)
+        said(codes == [9] * (n + 1) and not r.returncode and m.new(update="25" if n < 9 else "24") and os.path.exists(m.at + HOME + "-packages") == (n == 9),
+             f"switched off {n} times as the lists are made: the next start {'makes them' if n < 9 else f'leaves it to Portage ({why(m)})'}", codes, r.stdout)
+        m.close()
+    m = mac()
+    m.run("apply", also=cut(4))
+    r = m.run("finish", also=boot + "\np = I.progress\ndef progress(x):\n    p(x); print('SHOWN', open(I.PROGRESS).read().strip())\nI.progress = progress")
+    shown = re.findall("^SHOWN ([0-9.]+) Finishing the update$", r.stdout, re.M)
+    said(m.new() and len(shown) > 8 and shown == sorted(shown) and not os.path.exists(m.at + "/run/g4linux/update-progress"), f"as a start finishes it g4-splash is told how far it is: {shown[0]} to {shown[-1]}, and nothing is left of that", r.stdout)
+    m.close()
 
     # A folder that's mounted, of the same disk; a list with odd names.
     for what in ("/opt", "/boot/grub/../../opt/b-root", "/var"):
@@ -422,14 +438,30 @@ def doubts(W, _):
     # GRUB's menu.
     real = "/stubs/grub-mkconfig"
     for what, stub in (("can't be made", "#!/bin/sh\necho 'no disk' >&2; exit 1\n"), ("is only half there", "#!/bin/bash\n/stubs/really \"$@\"; head -c 900 \"$2\" > /tmp/half; cat /tmp/half > \"$2\"\n"),
-                       ("doesn't have the new kernel", "#!/bin/bash\n/stubs/really \"$@\"; sed -i /r25/d \"$2\"\n"), ("is empty", "#!/bin/sh\n: > \"$2\"\n")):
+                       ("doesn't have the new kernel", "#!/bin/bash\n/stubs/really \"$@\"; sed -i /r25/d \"$2\"\n"), ("is empty", "#!/bin/sh\n: > \"$2\"\n"),
+                       ("says nothing after root=", "#!/bin/bash\n/stubs/really \"$@\"; sed -i 's/root=[^ ]*/root=/' \"$2\"\n"), ("names the disk another way", "#!/bin/bash\n/stubs/really \"$@\"; sed -i 's/root=[^ ]*/root=sda3/' \"$2\"\n"),
+                       ("has no root= for the new kernel", "#!/bin/bash\n/stubs/really \"$@\"; sed -i '/r25/s/root=[^ ]*//' \"$2\"\n")):
         m = mac()
         os.rename(m.at + real, m.at + "/stubs/really"), write(m.at + real, stub, 0o755)
         menu = m.has("/boot/grub/grub.cfg")
         r = m.run("apply")
-        said(not r.returncode and m.new("r17 r24 r25") and m.has("/boot/grub/grub.cfg") == menu and os.listdir(m.at + "/boot/grub") == ["grub.cfg"]
-             and os.path.exists(f"{m.at}/var/db/pkg/{K}-7.3.9-r24"), f"GRUB's new menu {what}: {r.stdout.strip()}", r.returncode, m.kernels(), os.listdir(m.at + "/boot/grub"))
+        said(not r.returncode and m.new("r17 r24 r25", "24") and r.stdout.count("stays as it was") == 2 and m.has("/boot/grub/grub.cfg") == menu and os.listdir(m.at + "/boot/grub") == ["grub.cfg"]
+             and os.path.exists(f"{m.at}/var/db/pkg/{K}-7.3.9-r24"), f"GRUB's new menu {what}, asked twice: it's not yet update 25 ({r.stdout.strip().splitlines()[-1:]})", r.returncode, r.stdout, m.kernels(), os.listdir(m.at + "/boot/grub"))
         m.close()
+    m = mac()
+    os.rename(m.at + real, m.at + "/stubs/really"), write(m.at + real, "#!/bin/sh\necho 'a mistake in /etc/default/grub' >&2; exit 1\n", 0o755)
+    r = m.run("apply", also="I.after = lambda: os.rename('/stubs/really', '/stubs/grub-mkconfig')")
+    said(not r.returncode and m.new() and r.stdout.count("stays as it was") == 1, "... and once the settings are those of this update it can be: all is as it should be", r.stdout, m.kernels())
+    m.close()
+    m = mac()
+    os.rename(m.at + real, m.at + "/stubs/really"), write(m.at + real, "#!/bin/bash\n[ -e /tmp/room ] || head -c 99M /dev/zero > /filler 2> /dev/null\nexec /stubs/really \"$@\"\n", 0o755)
+    menu = m.has("/boot/grub/grub.cfg")
+    codes = [m.run("apply").returncode, *(m.run("finish", also=boot).returncode for _ in range(7))]
+    was = m.kernels(), m.has("/boot/grub/grub.cfg") == menu, m.has("/etc/g4linux/revision"), json.loads(m.has(HOME + "/journal").splitlines()[0])["state"]
+    os.unlink(m.at + "/filler"), write(m.at + "/tmp/room", "")
+    r = m.run("finish", also=boot)
+    said(codes == [6] * 8 and was == ("r17 r24 r25", True, "24\n", "menu") and not r.returncode and m.new(), "there's no room for it: it waits, eight times, and with room it's made", codes, was, r.stdout, m.kernels())
+    m.close()
     # (With these the menu starts r24 for good: the new one names it too, so it stays.)
     chosen = lambda how: "#!/bin/bash\n/stubs/really \"$@\"; " + how + "\n"
     for what, how, env in (("by its entry's name", """sed -i "1s/.*/set default='gnulinux-7.3.9-g4linux-r24'/" "$2\"""", ""),
@@ -467,6 +499,11 @@ def g4(W, _):
         write(f"{W}/tool/answers", f"#!/bin/sh\nexit {code}\n", 0o755)
         came = [subprocess.run(["bash", "-c", f'set -uo pipefail; die() {{ echo "$*"; exit 1; }}\n{ask}\nno_update_half_way {w} && echo goes on'], stdout=subprocess.PIPE, text=True).stdout.strip() for w in ("install", "remove")]
         said(all((words in c if words else c == "goes on") for c, words in zip(came, (install, remove))), f"the answer is {code}. install: {came[0]}; remove: {came[1]}")
+    held = re.search(r"^\t\t# \(An update that waits for room.*?^\t\tdone$", g, re.S | re.M)[0].replace("/var/lib/g4linux/image", f"{W}/there")
+    for atoms, stays in (("a/b-c a/b", "a/b"), ("a/b-c a/bXc", ""), ("games/tux+", "games/tux+")):
+        write(f"{W}/there/packages", "a/b-1.2\na/b.c-3\ngames/tux+-2-r1\n")
+        r = subprocess.run(["bash", "-c", f'die() {{ echo "$*"; exit 1; }}\natoms=({atoms})\n{held}\necho all'], stdout=subprocess.PIPE, text=True).stdout.strip()
+        said(r.startswith(f"{stays} is part of the update") if stays else r == "all", f"it waits for room, and somebody removes {atoms}: {r}")
     # g4-update: a big file over a line that breaks, from a server that can go on in the middle, and one that can't.
     whole = re.search(r"^\twhole\(\) \{.*?^\t\}", u, re.S | re.M)[0]
     body = os.urandom(3 * MB)

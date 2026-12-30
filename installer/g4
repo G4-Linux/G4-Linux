@@ -221,6 +221,11 @@ for line in sys.stdin:
 			[[ " ${atoms[*]} " == *" ${c%%:*} "* && " ${atoms[*]} " != *" ${c#*:} "* ]] || continue
 			compgen -G "/var/db/pkg/${c#*:}-[0-9]*" >/dev/null && atoms+=("${c#*:}")
 		done
+		# (An update that waits for room has these still to put in their places: removed now, they'd come back in part.)
+		for a in "${atoms[@]}"; do
+			! grep -qs "^${a//./\\.}-[0-9]" /var/lib/g4linux/image/packages ||
+				die "$a is part of the update that waits for room: remove something else, or restart the Mac once there is some"
+		done
 		chosen=$(grep -xF "$(printf '%s\n' "${atoms[@]}")" /var/lib/portage/world 2>/dev/null)
 		emerge --deselect --ask=n --quiet "${atoms[@]}" >/dev/null 2>&1
 		# depclean removes them only if nothing else needs them, and (--verbose) says what does;

@@ -37,6 +37,7 @@ Ends with 0: done. 3: not for this Mac, or something is being installed at this 
 download), nothing is changed. 5: it has begun and couldn't finish: "finish" goes on. 6: the same, as there's no room.
 """
 import base64
+import contextlib
 import ctypes
 import errno
 import fcntl
@@ -64,6 +65,8 @@ VERSION = re.compile(r"^([^-].*?)-(\d[^-]*(?:-r\d+)?)$")
 SPARE = 8 << 20
 ROOM = 64 << 20                                     # to be left free
 STARTS = 5                                          # so many that never came to an end of it: it isn't tried again
+STARTS_LISTS = 9                                    # ... with every file in its place already, and only lists and settings to be made
+PROGRESS = "/run/g4linux/update-progress"           # how far it is, for g4-splash (see g4-major)
 
 
 class Not(Exception):
@@ -637,6 +640,16 @@ def belongs(j):
         raise ValueError("it was begun somewhere else, or came back from a backup")
     if (has := word("/etc/g4linux/revision")) not in (str(j["from"]), str(j["revision"])):
         raise ValueError(f"it was from update {j['from']} to {j['revision']}, and this Mac has {has or 'none'} by now")
+    if (has := release()) != j["release"]:
+        raise ValueError(f"it was for release {j['release']}, and this Mac has {has or 'none'} by now")
+    # (As long as a package's new entry isn't there its old one is, unless somebody removed the package since: its files must not come back.)
+    for new, old in j["had"]:
+        if j["state"] == "steps" and look(f"{HOME}/new/{new}") and not look(f"{VDB}/{old}") and not look(f"{HOME}/old/{new}"):
+            raise ValueError(f"{old} was removed since")
+
+
+def release():
+    return next((m[1] for m in re.finditer(r"""^VERSION_ID=["']?([^"'\n]*)""", word("/etc/os-release"), re.M)), "")
 
 
 def this_start():
@@ -687,7 +700,9 @@ def take(step):
     elif what == "entry":
         name, cpv = rest
         if look(f"{HOME}/new/{name}"):
-            unentry(cpv)                                # (the same version, built again)
+            if look(f"{VDB}/{cpv}"):                    # (the same version, built again: the old one stays at hand, so that belongs knows who took it)
+                os.makedirs(HOME + "/old", 0o700, exist_ok=True)
+                os.rename(f"{VDB}/{cpv}", f"{HOME}/old/{name}")
             os.makedirs(f"{VDB}/{cpv.split('/')[0]}", 0o755, exist_ok=True)
             os.rename(f"{HOME}/new/{name}", f"{VDB}/{cpv}")
     elif what == "unentry":
@@ -718,7 +733,8 @@ def unentry(cpv):
 
 def go_on(j):
     if j["state"] == "steps":
-        for step in j["steps"]:
+        for n, step in enumerate(j["steps"]):
+            progress(0.05 + 0.45 * n / len(j["steps"]))
             try:
                 take(step)
             except OSError as e:
@@ -733,20 +749,44 @@ def go_on(j):
         j["state"], j["steps"] = "menu", []
         write_journal(j)
     if j["state"] == "menu":
+        progress(0.5)
         j["state"] = "kernels" if new_kernel(j) else "lists"
+        j["unmade"] = j["state"] == "lists"
         write_journal(j)
     if j["state"] == "kernels":
         old_kernels(j)
         j["state"] = "lists"
         write_journal(j)
-    for h in j["lists"]:
+    for n, h in enumerate(j["lists"]):
+        progress(0.6 + 0.2 * n / len(j["lists"]))
         make_list(h)
+    progress(0.8)
     like_portage()
+    progress(0.85)
     if not j["again"]:
-        after(j["revision"])
+        after()
+    # GRUB's menu couldn't be made: once more, now that the settings are as this update has them. If it still can't be, the Mac has all of the update, but not
+    # its number: g4-update says so, and the next one tries again.
+    if j["unmade"] and new_kernel(j):
+        old_kernels(j)
+        j["unmade"] = False
+    if not j["again"] and not j["unmade"]:
+        replace("/etc/g4linux/revision", f"{j['revision']}\n")
     flush()
     os.rename(HOME, HOME + ".done")
     clear()
+
+
+at_start = False                                    # (g4-update-boot asks: g4-splash shows it)
+
+
+def progress(part):
+    if at_start:
+        with contextlib.suppress(OSError):              # (it's only to look at)
+            os.makedirs(os.path.dirname(PROGRESS), exist_ok=True)
+            with open(PROGRESS + ".new", "w") as f:
+                f.write(f"{part:.3f} Finishing the update\n")
+            os.rename(PROGRESS + ".new", PROGRESS)
 
 
 def finish():
@@ -760,9 +800,9 @@ def finish():
         if begun:
             tried = try_again()
             try:
-                if tried >= STARTS:
-                    raise ValueError(f"{tried} starts never came to its end")
                 j = read_journal()
+                if tried >= (STARTS_LISTS if j["state"] == "lists" else STARTS):
+                    raise ValueError(f"{tried} starts never came to its end")
                 belongs(j)
                 go_on(j)
                 print("The update that was cut off is finished.")
@@ -774,6 +814,8 @@ def finish():
         elif only:
             print("An update that had only begun was taken back.")
     finally:
+        if at_start and look(PROGRESS):
+            os.unlink(PROGRESS)
         unlock(lock)
 
 
@@ -932,12 +974,16 @@ def new_menu(kernel=None):
     try:
         r = shell('grub-mkconfig -o "$G4_MENU"', G4_MENU=new)
         if r.returncode:
-            raise Cannot(last_words(r))
+            raise failed(r, os.path.dirname(at), 256 << 10)
         text = word(new)
         names = in_menu(text)
-        # (On a full disk grub-mkconfig may leave half a menu and say that all is well.)
         if not names or not look(f"/boot/vmlinux-{names[0]}") or kernel and kernel not in names or not text.splitlines()[-1].startswith("### END "):
             raise Cannot("the new one isn't whole")
+        # (And it says where the system is, GRUB's own way, as the installer wrote it: g4-major looks at the same.)
+        for l in re.findall(r"^\s*linux\S*\s.*", text, re.M):
+            roots, ours = re.findall(r"\sroot=(\S*)", l), any(look(f"/boot/vmlinux-{n}") for n in in_menu(l))
+            if "" in roots or ours and not (roots and all(re.match("/dev/|UUID=|PARTUUID=", r) for r in roots)):
+                raise Cannot("the new one doesn't say where the system is")
         os.chmod(new, stat.S_IMODE(s.st_mode))
         os.chown(new, s.st_uid, s.st_gid)
         checkpoint(os.path.dirname(at))
@@ -955,17 +1001,26 @@ def new_menu(kernel=None):
                 os.unlink(f)
 
 
+def failed(r, folder, needs):
+    """What went wrong with a program. (It only says that it failed: whether for want of room is told by the disk.)"""
+    s = os.statvfs(folder)
+    return OSError(errno.ENOSPC, os.strerror(errno.ENOSPC)) if s.f_bavail * s.f_frsize < needs else Cannot(last_words(r))
+
+
 def new_kernel(j):
-    """Whether the older ones may go: all is ready for the new one, or there is none. If not, the old menu stays, with all that's in it."""
+    """Whether the older ones may go: all is ready for the new one, or there is none. If not, the old menu stays, with all that's in it. (Without
+    room it's none of both: what's left waits until there is some.)"""
     try:
         name = (j["kernel"] or {}).get("name")
         if "depmod" in j["first"] and (r := shell('depmod -a "$KV"', KV=name or "")).returncode:
-            raise Cannot(last_words(r))
+            raise failed(r, "/lib/modules", 4 << 20)
         if "grub" in j["first"] and os.path.isfile(MENU):
             shell(GRUB_DISK)
             new_menu(name)
         return True
     except (OSError, Cannot) as e:
+        if no_room(e):
+            raise
         print(f"(GRUB's menu stays as it was, and so do its kernels: {e})")
         return False
 
@@ -1005,7 +1060,7 @@ def old_kernels(j):
     if menu and any(not look(f"/boot/vmlinux-{n}") for n in in_menu(word(MENU))) and not look("/boot/g4-start-kit") and not look("/boot/g4-trial"):
         try:
             new_menu()
-        except (OSError, Cannot) as e:
+        except (OSError, Cannot) as e:                  # (no room is no reason to wait here: what it starts by itself is there)
             print(f"(GRUB's menu still names a kernel that went: {e})")
     flush()
 
@@ -1015,7 +1070,7 @@ def like_portage():
     shell("ROOT=/; [ ! -f /etc/portage/bashrc ] || { . /etc/portage/bashrc; ! declare -F post_pkg_postinst > /dev/null || post_pkg_postinst; }")
 
 
-def after(revision):
+def after():
     """What g4-update does once the packages are in."""
     here = os.path.dirname(os.path.realpath(__file__))
     for name, args in (("g4-setup", ["--update"]), ("g4-migrate", ["--system", "--quiet"])):
@@ -1023,7 +1078,6 @@ def after(revision):
             r = subprocess.run(["timeout", "-k", "10", "1800", f"{here}/{name}", *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
             if r.returncode:
                 print(f"({name}: {last_words(r)})")
-    replace("/etc/g4linux/revision", f"{revision}\n")
 
 
 LOCK = "/var/db/.pkg.portage_lockfile"
@@ -1065,9 +1119,10 @@ def apply(where, data, index):
             raise Cannot(e.strerror or str(e))
         hold = os.open(HOME, os.O_RDONLY)               # (until this process ends, however it does: see waits)
         fcntl.flock(hold, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        olds = {p["new"]: p["old"] for p in image["packages"]}
         j = {"format": JOURNAL, "start": this_start(), "place": place(), "release": image["release"], "from": image["from"], "revision": image["revision"],
              "again": image["again"], "kernel": image["kernel"], "state": "steps", "steps": plan.steps, "first": [h for h in image["hooks"] if h in AT_START],
-             "old": plan.old, "lists": [h for h in image["hooks"] if h not in AT_START]}
+             "had": [[f"d{i}", olds[e["package"]]] for i, e in enumerate(image["entries"]) if olds.get(e["package"])], "old": plan.old, "lists": [h for h in image["hooks"] if h not in AT_START]}
         write_journal(j, plan.unchanged)
         go_on(j)
     except BaseException:
@@ -1079,6 +1134,8 @@ def apply(where, data, index):
 
 def main(args):
     if args == ["finish"]:
+        global at_start
+        at_start = True
         finish()
         return 0
     if args == ["waits"]:
