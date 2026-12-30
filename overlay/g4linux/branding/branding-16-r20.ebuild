@@ -124,6 +124,9 @@ src_install() {
 	doexe fetch/fetch-info system/g4-setup system/g4-graphics system/g4-start-graphics system/g4-fb-size system/g4-applications-sync system/g4-macos-boot
 	# The fan controller's limits per model, run by g4-power's service (docs/models.md).
 	doexe system/g4-thermal
+	# A notebook's hard disk on the power adapter; pbbuttonsd runs it too, as the adapter comes or goes and after sleep.
+	doexe system/g4-disk-rest
+	dosym ../../../usr/libexec/g4linux/g4-disk-rest /etc/power/event.d/g4-disk-rest
 	# Portage runs g4-applications-sync after each install and removal.
 	insinto /etc/portage
 	newins system/portage-bashrc bashrc

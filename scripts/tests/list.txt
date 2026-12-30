@@ -330,6 +330,7 @@ backup-engine.sh               test   3600 apps/backups
 backups-app.sh                 look   -    apps/backups
 backups-erase.sh               test   600  apps/diskutil,apps/backups
 desktop-dialogue.sh            test   300  apps/files
+disk-rest.sh                  quick  60   branding/system/g4-disk-rest
 diskutil-app.sh                hand   -    apps/diskutil              # isolate.sh --disks, for loop devices of its own: diskutil-app.sh all
 diskutil-helper.sh             part   -    diskutil-app.sh
 diskutil-identity.sh           hand   -    apps/diskutil              # isolate.sh --disks, for loop devices of its own
