@@ -139,6 +139,7 @@ macos-burn.py                  part   -    full-run.sh,grub-memory.sh
 macos-disk.sh                  part   -    macos-menu.sh
 macos-menu.sh                  hand   -    branding/system/g4-macos-boot       # an emulated Mac
 nouveau-transfer.sh            quick  60   forge/portage/patches/x11-drivers
+xv-colours.py                  hand   -    forge/portage/patches/x11-drivers       # on a Mac with a GeForce FX or 6, on its desktop
 ofw-probe.sh                   look   -    forge/iso.sh
 ofw-type.sh                    look   -    forge/iso.sh
 radeon-commands.sh             hand   -    forge/portage/patches      # OLD NEW: two builds of Mesa
@@ -177,6 +178,8 @@ gnutls-start.sh                test   300  forge/portage/env/gnutls-replaceable.
 gst-colours.sh                 test   600  forge/portage/patches
 gst-film-colours.c             part   -    gst-film-colours.sh
 gst-film-colours.sh            test   300  forge/portage/patches/media-libs/gst-plugins-base
+gst-film-pools.py              part   -    gst-film-pools.sh
+gst-film-pools.sh              test   400  forge/portage/patches/media-plugins/gst-plugins-libav       # the preview's system has to have the patch
 gst-film-smoothing.sh          test   300  forge/portage/patches/media-plugins/gst-plugins-libav       # the preview's system has to have the patch
 web-connections.sh             test   400  forge/portage/patches      # libsoup from its own source, built for the machine this runs on
 web-connections/kinds.py       part   -    web-connections.sh
@@ -552,6 +555,7 @@ browser-drag-past-quote.py     hand   -    browser,forge/portage/patches       #
 browser-drive.py               hand   -    browser                    # the live preview (scripts/preview.sh start)
 browser-film-changes-size.py   test   900  browser,forge/portage/patches       # BROWSER=PATH with our engine
 browser-film-shown.py          test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine; without, only the pictures
+browser-frame-locks.py         test   180  browser,forge/portage/patches       # some 40 s, with the engine in the build root; without qemu-ppc or that engine it ends with 2
 browser-give-way.py            test   300  browser
 browser-held-keys.py           hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its rounds on slow pages say BAD, and rightly
 browser-import.sh              quick  60   browser
@@ -569,6 +573,7 @@ browser-pages-first.sh         test   300  browser
 browser-reader-look.sh         quick  60   browser
 browser-reader.sh              test   600  browser
 browser-right-click.sh         test   600  browser
+browser-rounds.py              test   480  browser                    # ROUNDS_G4=ROOT: our own engine, under qemu; ROUNDS_HERE=1: on a G4 itself
 browser-scripts.py             quick  120  browser
 browser-settings.py            test   900  browser
 browser-sites.sh               look   -    browser
@@ -579,5 +584,6 @@ browser-putaway.sh             hand   -    browser/putaway.h,branding/system/zra
 browser-streams.py             hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its round with events says BAD, and rightly
 browser-tabs-sleep.py          test   1800 browser
 browser_test.py                part   -    browser-checks.py,browser-drive.py
+rounds-script.py               part   -    browser-rounds.py,browser-frame-locks.py
 webkit-be.sh                   test   900  browser,forge/portage/patches
 webkit-positioned-boxes.py     hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its last part, the time, says BAD, and rightly

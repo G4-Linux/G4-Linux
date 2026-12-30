@@ -1,0 +1,790 @@
+G4 Linux: films in BT.709 have their colours on GeForce FX and 6 (xf86-video-nouveau 1.0.18)
+
+The texture adaptors turned every film into RGB by BT.601's figures. Films in HD, and most of the web's
+whatever their size, are in BT.709: they came out up to 20 of 255 levels off, green the most. Now both pairs of
+programs are in the card's memory, and the port attribute XV_ITURBT_709 says which one draws; it's the
+name that the overlay of GeForce2 and 4 has here already, and that mpv and GStreamer's sink set by themselves.
+
+Who doesn't ask gets BT.601, as before. A port has a setting of its own (all 32 shared one record; the memory
+the pictures go through is still one for all), so that two films at a time don't change each other's colours. And the
+setting is the program's that made it: the X server doesn't tell a texture adaptor when a port's user has
+gone (xf86xv.c does so for overlays only), and the next one would have got the last film's colours.
+
+GeForce FX (nv30) and GeForce 6 (nv40, the same change, not seen on a Mac).
+
+Test: scripts/tests/xv-colours.py, on a Mac. Under the driver's licence (MIT).
+
+--- a/src/nouveau_xv.c
++++ b/src/nouveau_xv.c
+@@ -151,11 +151,12 @@
+ 	{XvSettable | XvGettable, 0, 1, "XV_SYNC_TO_VBLANK"}
+ };
+ 
+-#define NUM_TEXTURED_ATTRIBUTES 2
++#define NUM_TEXTURED_ATTRIBUTES 3
+ XF86AttributeRec NVTexturedAttributes[NUM_TEXTURED_ATTRIBUTES] =
+ {
+ 	{XvSettable             , 0, 0, "XV_SET_DEFAULTS"},
+-	{XvSettable | XvGettable, 0, 1, "XV_SYNC_TO_VBLANK"}
++	{XvSettable | XvGettable, 0, 1, "XV_SYNC_TO_VBLANK"},
++	{XvSettable | XvGettable, 0, 1, "XV_ITURBT_709"}
+ };
+ 
+ #define NUM_TEXTURED_ATTRIBUTES_NV50 7
+@@ -1097,6 +1098,46 @@
+ 
+ 
+ /**
++ * NVTexturePortUser
++ * A port's colours are those its present user asked for. Who doesn't ask gets
++ * BT.601, whatever the one before wanted.
++ */
++void
++NVTexturePortUser(NVPortPrivPtr pPriv)
++{
++	ClientPtr client = GetCurrentClient();
++
++	if (client && client != pPriv->user) {
++		pPriv->user = client;
++		pPriv->iturbt_709 = FALSE;
++	}
++}
++
++static void
++NVTextureClientGone(CallbackListPtr *list, void *data, void *info)
++{
++	NVPtr pNv = data;
++	ClientPtr client = ((NewClientInfoRec *)info)->client;
++	int i, j;
++
++	if (client->clientState != ClientStateGone)
++		return;
++
++	for (i = 0; i < 2; i++) {
++		XF86VideoAdaptorPtr adapt = pNv->textureAdaptor[i];
++
++		for (j = 0; adapt && j < adapt->nPorts; j++) {
++			NVPortPrivPtr pPriv = adapt->pPortPrivates[j].ptr;
++
++			if (pPriv->user == client) {
++				pPriv->user = NULL;
++				pPriv->iturbt_709 = FALSE;
++			}
++		}
++	}
++}
++
++/**
+  * NVPutImage
+  * PutImage is "the" important function of the Xv extension.
+  * a client (e.g. video player) calls this function for every
+@@ -1128,6 +1169,7 @@
+ 	   Bool Sync, RegionPtr clipBoxes, pointer data, DrawablePtr pDraw)
+ {
+ 	NVPortPrivPtr pPriv = (NVPortPrivPtr)data;
++	NVPortPrivPtr mem = pPriv->shared ? pPriv->shared : pPriv;
+ 	NVPtr pNv = NVPTR(pScrn);
+ 	PixmapPtr ppix;
+ 	/* source box */
+@@ -1159,6 +1201,9 @@
+ 	if (width > pPriv->max_image_dim || height > pPriv->max_image_dim)
+ 		return BadMatch;
+ 
++	if (pPriv->shared)
++		NVTexturePortUser(pPriv);
++
+ 	NV_set_action_flags(pScrn, pDraw, pPriv, id, drw_x, drw_y, drw_w,
+ 			    drw_h, &action_flags);
+ 
+@@ -1192,15 +1237,15 @@
+ 	}
+ 
+ 	ret = nouveau_xv_bo_realloc(pScrn, NOUVEAU_BO_VRAM, newFBSize,
+-				    &pPriv->video_mem);
++				    &mem->video_mem);
+ 	if (ret)
+ 		return BadAlloc;
+ 
+ #ifdef NVOVL_SUPPORT
+ 	if (action_flags & USE_OVERLAY) {
+-		ret = nouveau_bo_pin(pPriv->video_mem, NOUVEAU_BO_VRAM);
++		ret = nouveau_bo_pin(mem->video_mem, NOUVEAU_BO_VRAM);
+ 		if (ret) {
+-			nouveau_bo_ref(NULL, &pPriv->video_mem);
++			nouveau_bo_ref(NULL, &mem->video_mem);
+ 			return BadAlloc;
+ 		}
+ 	}
+@@ -1240,27 +1285,27 @@
+ 	 * data we are interested in - because the stuff in the GART is
+ 	 * written contiguously
+ 	 */
+-	if (pPriv->currentHostBuffer != NO_PRIV_HOST_BUFFER_AVAILABLE) {
++	if (mem->currentHostBuffer != NO_PRIV_HOST_BUFFER_AVAILABLE) {
+ 		ret = nouveau_xv_bo_realloc(pScrn, NOUVEAU_BO_GART, newTTSize,
+-					    &pPriv->TT_mem_chunk[0]);
++					    &mem->TT_mem_chunk[0]);
+ 		if (ret == 0) {
+ 			ret = nouveau_xv_bo_realloc(pScrn, NOUVEAU_BO_GART,
+ 						    newTTSize,
+-						    &pPriv->TT_mem_chunk[1]);
++						    &mem->TT_mem_chunk[1]);
+ 			if (ret) {
+-				nouveau_bo_ref(NULL, &pPriv->TT_mem_chunk[0]);
+-				pPriv->currentHostBuffer =
++				nouveau_bo_ref(NULL, &mem->TT_mem_chunk[0]);
++				mem->currentHostBuffer =
+ 					NO_PRIV_HOST_BUFFER_AVAILABLE;
+ 			}
+ 		} else {
+-			pPriv->currentHostBuffer =
++			mem->currentHostBuffer =
+ 				NO_PRIV_HOST_BUFFER_AVAILABLE;
+ 		}
+ 	}
+ 
+-	if (pPriv->currentHostBuffer != NO_PRIV_HOST_BUFFER_AVAILABLE) {
++	if (mem->currentHostBuffer != NO_PRIV_HOST_BUFFER_AVAILABLE) {
+ 		destination_buffer =
+-			pPriv->TT_mem_chunk[pPriv->currentHostBuffer];
++			mem->TT_mem_chunk[mem->currentHostBuffer];
+ 	}
+ 	if (!destination_buffer) {
+ 		if (pNv->Architecture >= NV_TESLA) {
+@@ -1316,20 +1361,20 @@
+ 				    line_len * nlines, uv_offset,
+ 				    destination_buffer, NOUVEAU_BO_GART,
+ 				    line_len, nlines >> 1, 0, 0,
+-				    pPriv->video_mem, NOUVEAU_BO_VRAM,
++				    mem->video_mem, NOUVEAU_BO_VRAM,
+ 				    dstPitch, nlines >> 1, 0, 0);
+ 		}
+ 
+ 		NVAccelM2MF(pNv, line_len, nlines, 1, 0, 0,
+ 			    destination_buffer, NOUVEAU_BO_GART,
+ 			    line_len, nlines, 0, 0,
+-			    pPriv->video_mem, NOUVEAU_BO_VRAM,
++			    mem->video_mem, NOUVEAU_BO_VRAM,
+ 			    dstPitch, nlines, 0, 0);
+ 
+ 	} else {
+ CPU_copy:
+-		nouveau_bo_map(pPriv->video_mem, NOUVEAU_BO_WR, pNv->client);
+-		map = pPriv->video_mem->map + offset;
++		nouveau_bo_map(mem->video_mem, NOUVEAU_BO_WR, pNv->client);
++		map = mem->video_mem->map + offset;
+ 
+ 		if (action_flags & IS_YV12) {
+ 			if (action_flags & CONVERT_TO_YUY2) {
+@@ -1399,8 +1444,8 @@
+ 	if (skip)
+ 		return Success;
+ 
+-	if (pPriv->currentHostBuffer != NO_PRIV_HOST_BUFFER_AVAILABLE)
+-		pPriv->currentHostBuffer ^= 1;
++	if (mem->currentHostBuffer != NO_PRIV_HOST_BUFFER_AVAILABLE)
++		mem->currentHostBuffer ^= 1;
+ 
+ 	/* If we're not using the hw overlay, we're rendering into a pixmap
+ 	 * and need to take a couple of additional steps...
+@@ -1431,13 +1476,13 @@
+ 
+ 	if (action_flags & USE_OVERLAY) {
+ 		if (pNv->Architecture == NV_ARCH_04) {
+-			NV04PutOverlayImage(pScrn, pPriv->video_mem, offset,
++			NV04PutOverlayImage(pScrn, mem->video_mem, offset,
+ 					    id, dstPitch, &dstBox, 0, 0,
+ 					    xb, yb, npixels, nlines,
+ 					    src_w, src_h, drw_w, drw_h,
+ 					    clipBoxes);
+ 		} else {
+-			NV10PutOverlayImage(pScrn, pPriv->video_mem, offset,
++			NV10PutOverlayImage(pScrn, mem->video_mem, offset,
+ 					    uv_offset, id, dstPitch, &dstBox,
+ 					    0, 0, xb, yb,
+ 					    npixels, nlines, src_w, src_h,
+@@ -1450,7 +1495,7 @@
+ 		ret = BadImplementation;
+ 
+ 		if (pNv->Architecture == NV_ARCH_30) {
+-			ret = NV30PutTextureImage(pScrn, pPriv->video_mem,
++			ret = NV30PutTextureImage(pScrn, mem->video_mem,
+ 						  offset, uv_offset,
+ 						  id, dstPitch, &dstBox, 0, 0,
+ 						  xb, yb, npixels, nlines,
+@@ -1458,7 +1503,7 @@
+ 						  clipBoxes, ppix, pPriv);
+ 		} else
+ 		if (pNv->Architecture == NV_ARCH_40) {
+-			ret = NV40PutTextureImage(pScrn, pPriv->video_mem, 
++			ret = NV40PutTextureImage(pScrn, mem->video_mem, 
+ 						  offset, uv_offset,
+ 						  id, dstPitch, &dstBox, 0, 0,
+ 						  xb, yb, npixels, nlines,
+@@ -1466,14 +1511,14 @@
+ 						  clipBoxes, ppix, pPriv);
+ 		} else
+ 		if (pNv->Architecture == NV_TESLA) {
+-			ret = nv50_xv_image_put(pScrn, pPriv->video_mem,
++			ret = nv50_xv_image_put(pScrn, mem->video_mem,
+ 						offset, uv_offset,
+ 						id, dstPitch, &dstBox, 0, 0,
+ 						xb, yb, npixels, nlines,
+ 						src_w, src_h, drw_w, drw_h,
+ 						clipBoxes, ppix, pPriv);
+ 		} else {
+-			ret = nvc0_xv_image_put(pScrn, pPriv->video_mem,
++			ret = nvc0_xv_image_put(pScrn, mem->video_mem,
+ 						offset, uv_offset,
+ 						id, dstPitch, &dstBox, 0, 0,
+ 						xb, yb, npixels, nlines,
+@@ -1484,7 +1529,7 @@
+ 		if (ret != Success)
+ 			return ret;
+ 	} else {
+-		ret = NVPutBlitImage(pScrn, pPriv->video_mem, offset, id,
++		ret = NVPutBlitImage(pScrn, mem->video_mem, offset, id,
+ 				     dstPitch, &dstBox, 0, 0, xb, yb, npixels,
+ 				     nlines, src_w, src_h, drw_w, drw_h,
+ 				     clipBoxes, ppix);
+@@ -2009,8 +2054,8 @@
+ 	int i;
+ 
+ 	if (!(adapt = calloc(1, sizeof(XF86VideoAdaptorRec) +
+-				 sizeof(NVPortPrivRec) +
+-				 (sizeof(DevUnion) * NUM_TEXTURE_PORTS)))) {
++				 (sizeof(NVPortPrivRec) + sizeof(DevUnion)) *
++				 NUM_TEXTURE_PORTS))) {
+ 		return NULL;
+ 	}
+ 
+@@ -2029,7 +2074,7 @@
+ 
+ 	pPriv = (NVPortPrivPtr)(&adapt->pPortPrivates[NUM_TEXTURE_PORTS]);
+ 	for(i = 0; i < NUM_TEXTURE_PORTS; i++)
+-		adapt->pPortPrivates[i].ptr = (pointer)(pPriv);
++		adapt->pPortPrivates[i].ptr = (pointer)(&pPriv[i]);
+ 
+ 	adapt->pAttributes		= NVTexturedAttributes;
+ 	adapt->nAttributes		= NUM_TEXTURED_ATTRIBUTES;
+@@ -2055,6 +2100,12 @@
+ 	pPriv->SyncToVBlank		= TRUE;
+ 	pPriv->max_image_dim            = 4096;
+ 
++	/* A port of its own for each client's settings */
++	pPriv->shared			= pPriv;
++	for(i = 1; i < NUM_TEXTURE_PORTS; i++)
++		pPriv[i] = pPriv[0];
++	xvITURBT709 = MAKE_ATOM("XV_ITURBT_709");
++
+ 	if (bicubic)
+ 		pNv->textureAdaptor[1]	= adapt;
+ 	else
+@@ -2091,8 +2142,8 @@
+ 	int i;
+ 
+ 	if (!(adapt = calloc(1, sizeof(XF86VideoAdaptorRec) +
+-				 sizeof(NVPortPrivRec) +
+-				 (sizeof(DevUnion) * NUM_TEXTURE_PORTS)))) {
++				 (sizeof(NVPortPrivRec) + sizeof(DevUnion)) *
++				 NUM_TEXTURE_PORTS))) {
+ 		return NULL;
+ 	}
+ 
+@@ -2111,7 +2162,7 @@
+ 
+ 	pPriv = (NVPortPrivPtr)(&adapt->pPortPrivates[NUM_TEXTURE_PORTS]);
+ 	for(i = 0; i < NUM_TEXTURE_PORTS; i++)
+-		adapt->pPortPrivates[i].ptr = (pointer)(pPriv);
++		adapt->pPortPrivates[i].ptr = (pointer)(&pPriv[i]);
+ 
+ 	adapt->pAttributes		= NVTexturedAttributes;
+ 	adapt->nAttributes		= NUM_TEXTURED_ATTRIBUTES;
+@@ -2137,6 +2188,12 @@
+ 	pPriv->SyncToVBlank		= TRUE;
+ 	pPriv->max_image_dim            = 4096;
+ 
++	/* A port of its own for each client's settings */
++	pPriv->shared			= pPriv;
++	for(i = 1; i < NUM_TEXTURE_PORTS; i++)
++		pPriv[i] = pPriv[0];
++	xvITURBT709 = MAKE_ATOM("XV_ITURBT_709");
++
+ 	if (bicubic)
+ 		pNv->textureAdaptor[1]	= adapt;
+ 	else
+@@ -2269,6 +2326,9 @@
+ 		}
+ 
+ 		NVSetupTexturedVideo(pScreen, textureAdaptor);
++		if (textureAdaptor[0])
++			AddCallback(&ClientStateCallback,
++				    NVTextureClientGone, pNv);
+ 	}
+ 
+ 	num_adaptors = xf86XVListGenericAdaptors(pScrn, &adaptors);
+@@ -2341,6 +2401,8 @@
+ {
+ 	NVPtr pNv = NVPTR(pScrn);
+ 
++	DeleteCallback(&ClientStateCallback, NVTextureClientGone, pNv);
++
+ 	if (pNv->blitAdaptor)
+ 		NVFreePortMemory(pScrn, GET_BLIT_PRIVATE(pNv));
+ 	if (pNv->textureAdaptor[0]) {
+--- a/src/nv04_accel.h
++++ b/src/nv04_accel.h
+@@ -16,6 +16,8 @@
+ #define PFP_C_A8          0x00000600
+ #define PFP_NV12_BILINEAR 0x00000700
+ #define PFP_NV12_BICUBIC  0x00000800
++#define PFP_NV12_BICUBIC_709  0x00000a00
++#define PFP_NV12_BILINEAR_709 0x00000c00
+ #define XV_TABLE          0x00001000
+ #define SOLID(i)         (0x00002000 + (i) * 0x100)
+ 
+--- a/src/nv30_exa.c
++++ b/src/nv30_exa.c
+@@ -972,5 +972,138 @@
+ 	PUSH_DATAs(push, 0x00000000);
+ 	PUSH_DATAs(push, 0x00000000);
+ 
++	/* The same for films in BT.709 */
++	PUSH_DATAu(push, pNv->scratch, PFP_NV12_BILINEAR_709, 8 * 4);
++	PUSH_DATAs(push, 0x17028200); /* texr r0.x, a[tex0], t[1] */
++	PUSH_DATAs(push, 0x1c9dc801);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x3fe1c800);
++	PUSH_DATAs(push, 0x04000e02); /* madr r1.xyz, r0.x, imm.x, imm.yzww */
++	PUSH_DATAs(push, 0x1c9c0000);
++	PUSH_DATAs(push, 0x00000002);
++	PUSH_DATAs(push, 0x0001f202);
++	PUSH_DATAs(push, 0x3f950a85); /* { 1.16, -0.97, 0.30, -1.13 } */
++	PUSH_DATAs(push, 0xbf7912ee);
++	PUSH_DATAs(push, 0x3e9a5bf0);
++	PUSH_DATAs(push, 0xbf911353);
++	PUSH_DATAs(push, 0x1704ac80); /* texr r0.yz, a[tex1], t[2] */
++	PUSH_DATAs(push, 0x1c9dc801);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x3fe1c800);
++	PUSH_DATAs(push, 0x04000e02); /* madr r1.xyz, r0.y, imm, r1 */
++	PUSH_DATAs(push, 0x1c9cab00);
++	PUSH_DATAs(push, 0x0001c802);
++	PUSH_DATAs(push, 0x0001c804);
++	PUSH_DATAs(push, 0x00000000); /* { 0.00, -0.21, 2.11, 0.00 } */
++	PUSH_DATAs(push, 0xbe5a5dd8);
++	PUSH_DATAs(push, 0x40073197);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x04000e81); /* madr r0.xyz, r0.z, imm, r1 */
++	PUSH_DATAs(push, 0x1c9d5500);
++	PUSH_DATAs(push, 0x0001c802);
++	PUSH_DATAs(push, 0x0001c804);
++	PUSH_DATAs(push, 0x3fe5788a); /* { 1.79, -0.53, 0.00, 0.00 } */
++	PUSH_DATAs(push, 0xbf086cbf);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x00000000);
++
++	PUSH_DATAu(push, pNv->scratch, PFP_NV12_BICUBIC_709, 24 * 4);
++	PUSH_DATAs(push, 0x01008604); /* movr r2.xy, a[tex0] */
++	PUSH_DATAs(push, 0x1c9dc801);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x03000600); /* addr r0.xy, r2, imm.x */
++	PUSH_DATAs(push, 0x1c9dc808);
++	PUSH_DATAs(push, 0x00000002);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x3f000000); /* { 0.50, 0.00, 0.00, 0.00 } */
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x17000e06); /* texr r3.xyz, r0, t[0] */
++	PUSH_DATAs(push, 0x1c9dc800);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x17000e00); /* texr r0.xyz, r0.y, t[0] */
++	PUSH_DATAs(push, 0x1c9caa00);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x02000a02); /* mulr r1.xz, r3.xxyy, imm.xxyy */
++	PUSH_DATAs(push, 0x1c9ca00c);
++	PUSH_DATAs(push, 0x0000a002);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0xbf800000); /* { -1.00, 1.00, 0.00, 0.00 } */
++	PUSH_DATAs(push, 0x3f800000);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x02001402); /* mulr r1.yw, r0.xxyy, imm.xxyy */
++	PUSH_DATAs(push, 0x1c9ca000);
++	PUSH_DATAs(push, 0x0000a002);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0xbf800000); /* { -1.00, 1.00, 0.00, 0.00 } */
++	PUSH_DATAs(push, 0x3f800000);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x03001e04); /* addr r2, r2.xyxy, r1 */
++	PUSH_DATAs(push, 0x1c9c8808);
++	PUSH_DATAs(push, 0x0001c804);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x17020200); /* texr r0.x, r2, t[1] */
++	PUSH_DATAs(push, 0x1c9dc808);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x17020402); /* texr r1.y, r2.xwxw, t[1] */
++	PUSH_DATAs(push, 0x1c9d9808);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x17020202); /* texr r1.x, r2.zyxy, t[1] */
++	PUSH_DATAs(push, 0x1c9c8c08);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x1f400280); /* lrph r0.x, r0.z, r0, r1.y */
++	PUSH_DATAs(push, 0x1c9d5400);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0000aa04);
++	PUSH_DATAs(push, 0x17020400); /* texr r0.y, r2.zwzz, t[1] */
++	PUSH_DATAs(push, 0x1c9d5c08);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x1f400480); /* lrph r0.y, r0.z, r1.x, r0 */
++	PUSH_DATAs(push, 0x1c9d5400);
++	PUSH_DATAs(push, 0x00000004);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x1f400280); /* lrph r0.x, r3.z, r0, r0.y */
++	PUSH_DATAs(push, 0x1c9d540c);
++	PUSH_DATAs(push, 0x0001c900);
++	PUSH_DATAs(push, 0x0000ab00);
++	PUSH_DATAs(push, 0x04400e80); /* madh r0.xyz, r0.x, imm.x, imm.yzww */
++	PUSH_DATAs(push, 0x1c9c0100);
++	PUSH_DATAs(push, 0x00000002);
++	PUSH_DATAs(push, 0x0001f202);
++	PUSH_DATAs(push, 0x3f950a85); /* { 1.16, -0.97, 0.30, -1.13 } */
++	PUSH_DATAs(push, 0xbf7912ee);
++	PUSH_DATAs(push, 0x3e9a5bf0);
++	PUSH_DATAs(push, 0xbf911353);
++	PUSH_DATAs(push, 0x1704ac02); /* texr r1.yz, a[tex1], t[2] */
++	PUSH_DATAs(push, 0x1c9dc801);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x04400e80); /* madh r0.xyz, r1.y, imm, r0 */
++	PUSH_DATAs(push, 0x1c9caa04);
++	PUSH_DATAs(push, 0x0001c802);
++	PUSH_DATAs(push, 0x0001c900);
++	PUSH_DATAs(push, 0x00000000); /* { 0.00, -0.21, 2.11, 0.00 } */
++	PUSH_DATAs(push, 0xbe5a5dd8);
++	PUSH_DATAs(push, 0x40073197);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x04400e81); /* madh r0.xyz, r1.z, imm, r0 */
++	PUSH_DATAs(push, 0x1c9d5404);
++	PUSH_DATAs(push, 0x0001c802);
++	PUSH_DATAs(push, 0x0001c900);
++	PUSH_DATAs(push, 0x3fe5788a); /* { 1.79, -0.53, 0.00, 0.00 } */
++	PUSH_DATAs(push, 0xbf086cbf);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x00000000);
++
+ 	return TRUE;
+ }
+--- a/src/nv30_xv_tex.c
++++ b/src/nv30_xv_tex.c
+@@ -39,7 +39,7 @@
+ #include "hwdefs/nv30-40_3d.xml.h"
+ #include "nv04_accel.h"
+ 
+-extern Atom xvSyncToVBlank, xvSetDefaults;
++extern Atom xvSyncToVBlank, xvSetDefaults, xvITURBT709;
+ 
+ #define SWIZZLE(ts0x,ts0y,ts0z,ts0w,ts1x,ts1y,ts1z,ts1w)			\
+ 	(									\
+@@ -185,6 +185,7 @@
+ 	struct nouveau_pushbuf *push = pNv->pushbuf;
+ 	struct nouveau_bo *bo = nouveau_pixmap_bo(ppix);
+ 	Bool bicubic = pPriv->bicubic;
++	uint32_t program;
+ 	float X1, X2, Y1, Y2;
+ 	BoxPtr pbox;
+ 	int nbox;
+@@ -264,10 +265,14 @@
+ 
+ 	if (drw_w / 2 < src_w || drw_h / 2 < src_h)
+ 		bicubic = FALSE;
++	if (pPriv->iturbt_709)
++		program = bicubic ? PFP_NV12_BICUBIC_709 : PFP_NV12_BILINEAR_709;
++	else
++		program = bicubic ? PFP_NV12_BICUBIC : PFP_NV12_BILINEAR;
+ 
+ 	BEGIN_NV04(push, NV30_3D(FP_ACTIVE_PROGRAM), 1);
+ 	PUSH_MTHD (push, NV30_3D(FP_ACTIVE_PROGRAM), pNv->scratch,
+-			 bicubic ? PFP_NV12_BICUBIC : PFP_NV12_BILINEAR,
++			 program,
+ 			 NOUVEAU_BO_VRAM | NOUVEAU_BO_RD | NOUVEAU_BO_LOW |
+ 			 NOUVEAU_BO_OR,
+ 			 NV30_3D_FP_ACTIVE_PROGRAM_DMA0,
+@@ -366,8 +371,15 @@
+                         return BadValue;
+                 pPriv->SyncToVBlank = value;
+         } else
++        if (attribute == xvITURBT709) {
++                if ((value < 0) || (value > 1))
++                        return BadValue;
++                NVTexturePortUser(pPriv);
++                pPriv->iturbt_709 = value;
++        } else
+         if (attribute == xvSetDefaults) {
+                 pPriv->SyncToVBlank = TRUE;
++                pPriv->iturbt_709 = FALSE;
+         } else
+                 return BadMatch;
+ 
+@@ -394,6 +406,9 @@
+         if(attribute == xvSyncToVBlank)
+                 *value = (pPriv->SyncToVBlank) ? 1 : 0;
+         else
++        if(attribute == xvITURBT709)
++                *value = (pPriv->iturbt_709) ? 1 : 0;
++        else
+                 return BadMatch;
+ 
+         return Success;
+--- a/src/nv40_exa.c
++++ b/src/nv40_exa.c
+@@ -1011,5 +1011,158 @@
+ 	PUSH_DATAs(push, 0xbf501a37);
+ 	PUSH_DATAs(push, 0x00000000);
+ 	PUSH_DATAs(push, 0x00000000);
++
++	/* The same for films in BT.709 */
++	PUSH_DATAu(push, pNv->scratch, PFP_NV12_BILINEAR_709, 8 * 4);
++	PUSH_DATAs(push, 0x17028200); /* texr r0.x, a[tex0], t[1] */
++	PUSH_DATAs(push, 0x1c9dc801);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x3fe1c800);
++	PUSH_DATAs(push, 0x04000e02); /* madr r1.xyz, r0.x, imm.x, imm.yzww */
++	PUSH_DATAs(push, 0x1c9c0000);
++	PUSH_DATAs(push, 0x00000002);
++	PUSH_DATAs(push, 0x0001f202);
++	PUSH_DATAs(push, 0x3f950a85); /* { 1.16, -0.97, 0.30, -1.13 } */
++	PUSH_DATAs(push, 0xbf7912ee);
++	PUSH_DATAs(push, 0x3e9a5bf0);
++	PUSH_DATAs(push, 0xbf911353);
++	PUSH_DATAs(push, 0x1704ac80); /* texr r0.yz, a[tex1], t[2] */
++	PUSH_DATAs(push, 0x1c9dc801);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x3fe1c800);
++	PUSH_DATAs(push, 0x04000e02); /* madr r1.xyz, r0.y, imm, r1 */
++	PUSH_DATAs(push, 0x1c9cab00);
++	PUSH_DATAs(push, 0x0001c802);
++	PUSH_DATAs(push, 0x0001c804);
++	PUSH_DATAs(push, 0x00000000); /* { 0.00, -0.21, 2.11, 0.00 } */
++	PUSH_DATAs(push, 0xbe5a5dd8);
++	PUSH_DATAs(push, 0x40073197);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x04000e81); /* madr r0.xyz, r0.z, imm, r1 */
++	PUSH_DATAs(push, 0x1c9d5500);
++	PUSH_DATAs(push, 0x0001c802);
++	PUSH_DATAs(push, 0x0001c804);
++	PUSH_DATAs(push, 0x3fe5788a); /* { 1.79, -0.53, 0.00, 0.00 } */
++	PUSH_DATAs(push, 0xbf086cbf);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x00000000);
++
++	PUSH_DATAu(push, pNv->scratch, PFP_NV12_BICUBIC_709, 29 * 4);
++	PUSH_DATAs(push, 0x01008600); /* movr r0.xy, a[tex0] */
++	PUSH_DATAs(push, 0x1c9dc801);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x3fe1c800);
++	PUSH_DATAs(push, 0x03000800); /* addr r0.z, r0.y, imm.x */
++	PUSH_DATAs(push, 0x1c9caa00);
++	PUSH_DATAs(push, 0x00000002);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x3f000000); /* { 0.50, 0.00, 0.00, 0.00 } */
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x03000202); /* addr r1.x, r0, imm.x */
++	PUSH_DATAs(push, 0x1c9dc800);
++	PUSH_DATAs(push, 0x00000002);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x3f000000); /* { 0.50, 0.00, 0.00, 0.00 } */
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x17000f82); /* texrc0 r1.xyz, r0.z, t[0] */
++	PUSH_DATAs(push, 0x1c9d5400);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x02001404); /* mulr r2.yw, r1.xxyy, imm.xxyy */
++	PUSH_DATAs(push, 0x1c9ca104);
++	PUSH_DATAs(push, 0x0000a002);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0xbf800000); /* { -1.00, 1.00, 0.00, 0.00 } */
++	PUSH_DATAs(push, 0x3f800000);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x17000e86); /* texr r3.xyz, r1, t[0] */
++	PUSH_DATAs(push, 0x1c9dc804);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x02000a04); /* mulr r2.xz, r3.xxyy, imm.xxyy */
++	PUSH_DATAs(push, 0x1c9ca10c);
++	PUSH_DATAs(push, 0x0000a002);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0xbf800000); /* { -1.00, 1.00, 0.00, 0.00 } */
++	PUSH_DATAs(push, 0x3f800000);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x03001e04); /* addr r2, r0.xyxy, r2 */
++	PUSH_DATAs(push, 0x1c9c8800);
++	PUSH_DATAs(push, 0x0001c808);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x17020402); /* texr r1.y, r2.zwzz, -t[1] */
++	PUSH_DATAs(push, 0x1c9d5c08);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x04400282); /* madh r1.x, -r1.z, r1.y, r1.y */
++	PUSH_DATAs(push, 0x1c9f5504);
++	PUSH_DATAs(push, 0x0000aa04);
++	PUSH_DATAs(push, 0x0000aa04);
++	PUSH_DATAs(push, 0x17020400); /* texr r0.y, r2.xwxw, -t[1] */
++	PUSH_DATAs(push, 0x1c9d9808);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x04401080); /* madh r0.w, -r1.z, r0.y, r0.y */
++	PUSH_DATAs(push, 0x1c9f5504);
++	PUSH_DATAs(push, 0x0000aa00);
++	PUSH_DATAs(push, 0x0000aa00);
++	PUSH_DATAs(push, 0x17020200); /* texr r0.x, r2.zyxy, t[1] */
++	PUSH_DATAs(push, 0x1c9c8c08);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x04400282); /* madh r1.x, r1.z, r0, r1 */
++	PUSH_DATAs(push, 0x1c9d5504);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001c904);
++	PUSH_DATAs(push, 0x17020200); /* texr r0.x (NE0.z), r2, t[1] */
++	PUSH_DATAs(push, 0x1555c808);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x04400280); /* madh r0.x, r1.z, r0, r0.w */
++	PUSH_DATAs(push, 0x1c9d5504);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x0001ff00);
++	PUSH_DATAs(push, 0x04401080); /* madh r0.w, -r3.z, r1.x, r1.x */
++	PUSH_DATAs(push, 0x1c9f550c);
++	PUSH_DATAs(push, 0x00000104);
++	PUSH_DATAs(push, 0x00000104);
++	PUSH_DATAs(push, 0x1704ac80); /* texr r0.yz, a[tex1], t[2] */
++	PUSH_DATAs(push, 0x1c9dc801);
++	PUSH_DATAs(push, 0x0001c800);
++	PUSH_DATAs(push, 0x3fe1c800);
++	PUSH_DATAs(push, 0x04400280); /* madh r0.x, r3.z, r0, r0.w */
++	PUSH_DATAs(push, 0x1c9d550c);
++	PUSH_DATAs(push, 0x0001c900);
++	PUSH_DATAs(push, 0x0001ff00);
++	PUSH_DATAs(push, 0x04400e82); /* madh r1.xyz, r0.x, imm.x, imm.yzww */
++	PUSH_DATAs(push, 0x1c9c0100);
++	PUSH_DATAs(push, 0x00000002);
++	PUSH_DATAs(push, 0x0001f202);
++	PUSH_DATAs(push, 0x3f950a85); /* { 1.16, -0.97, 0.30, -1.13 } */
++	PUSH_DATAs(push, 0xbf7912ee);
++	PUSH_DATAs(push, 0x3e9a5bf0);
++	PUSH_DATAs(push, 0xbf911353);
++	PUSH_DATAs(push, 0x04400e82); /* madh r1.xyz, r0.y, imm, r1 */
++	PUSH_DATAs(push, 0x1c9cab00);
++	PUSH_DATAs(push, 0x0001c802);
++	PUSH_DATAs(push, 0x0001c904);
++	PUSH_DATAs(push, 0x00000000); /* { 0.00, -0.21, 2.11, 0.00 } */
++	PUSH_DATAs(push, 0xbe5a5dd8);
++	PUSH_DATAs(push, 0x40073197);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x04400e81); /* madh r0.xyz, r0.z, imm, r1 */
++	PUSH_DATAs(push, 0x1c9d5500);
++	PUSH_DATAs(push, 0x0001c802);
++	PUSH_DATAs(push, 0x0001c904);
++	PUSH_DATAs(push, 0x3fe5788a); /* { 1.79, -0.53, 0.00, 0.00 } */
++	PUSH_DATAs(push, 0xbf086cbf);
++	PUSH_DATAs(push, 0x00000000);
++	PUSH_DATAs(push, 0x00000000);
+ 	return TRUE;
+ }
+--- a/src/nv40_xv_tex.c
++++ b/src/nv40_xv_tex.c
+@@ -39,7 +39,7 @@
+ #include "hwdefs/nv30-40_3d.xml.h"
+ #include "nv04_accel.h"
+ 
+-extern Atom xvSyncToVBlank, xvSetDefaults;
++extern Atom xvSyncToVBlank, xvSetDefaults, xvITURBT709;
+ 
+ #define SWIZZLE(ts0x,ts0y,ts0z,ts0w,ts1x,ts1y,ts1z,ts1w) (                     \
+ 	NV30_3D_TEX_SWIZZLE_S0_X_##ts0x | NV30_3D_TEX_SWIZZLE_S0_Y_##ts0y |    \
+@@ -185,6 +185,7 @@
+ 	struct nouveau_pushbuf *push = pNv->pushbuf;
+ 	struct nouveau_bo *bo = nouveau_pixmap_bo(ppix);
+ 	Bool bicubic = pPriv->bicubic;
++	uint32_t program;
+ 	float X1, X2, Y1, Y2;
+ 	BoxPtr pbox;
+ 	int nbox, i;
+@@ -236,10 +237,14 @@
+ 
+ 	if (drw_w / 2 < src_w || drw_h / 2 < src_h)
+ 		bicubic = FALSE;
++	if (pPriv->iturbt_709)
++		program = bicubic ? PFP_NV12_BICUBIC_709 : PFP_NV12_BILINEAR_709;
++	else
++		program = bicubic ? PFP_NV12_BICUBIC : PFP_NV12_BILINEAR;
+ 
+ 	BEGIN_NV04(push, NV30_3D(FP_ACTIVE_PROGRAM), 1);
+ 	PUSH_MTHD (push, NV30_3D(FP_ACTIVE_PROGRAM), pNv->scratch,
+-			 bicubic ? PFP_NV12_BICUBIC : PFP_NV12_BILINEAR,
++			 program,
+ 			 NOUVEAU_BO_VRAM | NOUVEAU_BO_RD | NOUVEAU_BO_LOW |
+ 			 NOUVEAU_BO_OR,
+ 			 NV30_3D_FP_ACTIVE_PROGRAM_DMA0,
+@@ -354,8 +359,15 @@
+                         return BadValue;
+                 pPriv->SyncToVBlank = value;
+         } else
++        if (attribute == xvITURBT709) {
++                if ((value < 0) || (value > 1))
++                        return BadValue;
++                NVTexturePortUser(pPriv);
++                pPriv->iturbt_709 = value;
++        } else
+         if (attribute == xvSetDefaults) {
+                 pPriv->SyncToVBlank = TRUE;
++                pPriv->iturbt_709 = FALSE;
+         } else
+                 return BadMatch;
+ 
+@@ -382,6 +394,9 @@
+         if(attribute == xvSyncToVBlank)
+                 *value = (pPriv->SyncToVBlank) ? 1 : 0;
+         else
++        if(attribute == xvITURBT709)
++                *value = (pPriv->iturbt_709) ? 1 : 0;
++        else
+                 return BadMatch;
+ 
+         return Success;
+--- a/src/nv_proto.h
++++ b/src/nv_proto.h
+@@ -40,6 +40,7 @@
+ Bool nouveau_dri3_screen_init(ScreenPtr pScreen);
+ 
+ /* in nouveau_xv.c */
++void NVTexturePortUser(NVPortPrivPtr);
+ void NVInitVideo(ScreenPtr);
+ void NVTakedownVideo(ScrnInfoPtr);
+ void NVSetPortDefaults (ScrnInfoPtr pScrn, NVPortPrivPtr pPriv);
+--- a/src/nv_type.h
++++ b/src/nv_type.h
+@@ -184,6 +184,8 @@
+ 	int		offset;
+ 	struct nouveau_bo *TT_mem_chunk[2];
+ 	int		currentHostBuffer;
++	struct _NVPortPrivRec *shared; /* whose memory the texture ports use */
++	ClientPtr user;		/* who set this port's colours */
+ } NVPortPrivRec, *NVPortPrivPtr;
+ 
+ #define GET_OVERLAY_PRIVATE(pNv) \
