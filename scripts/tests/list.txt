@@ -312,6 +312,7 @@ settings-displays.sh           test   900  apps/settings
 settings-gallery.sh            look   -    apps/settings
 settings-helper.sh             test   600  apps/settings
 settings-large-text.sh         test   600  apps/settings
+gtk-handlers-answer.py         quick  60   apps,shell,help,installer
 settings-panes.py              quick  60   apps/settings,shell/search.h
 settings-two-fingers.sh        test   600  apps/settings
 settings-wallpapers.sh         look   -    apps/settings,branding/art/wallpapers
