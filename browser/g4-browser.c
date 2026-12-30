@@ -1145,8 +1145,9 @@ static void notice(WebKitWebView *v, const char *uri, const char *title, const c
 {
 	g_autofree char *page = g_markup_printf_escaped(
 		"<!DOCTYPE html><meta charset=utf-8><title>%s</title>"
-		"<style>body{font:15px DejaVu Sans,sans-serif;background:#1b1d23;color:#e4e6ea;"
-		"max-width:36em;margin:4em auto}h1{color:%s;font-size:1.4em}a{color:#6cb2ff}</style>"
+		"<style>:root{color-scheme:light dark}body{font:15px DejaVu Sans,sans-serif;background:#f5f5f7;color:#1d1d1f;"
+		"max-width:36em;margin:4em auto}h1{color:%s;font-size:1.4em}a{color:#0066d6}"
+		"@media(prefers-color-scheme:dark){body{background:#1e1e20;color:#e5e5e7}a{color:#6cb2ff}}</style>"
 		"<h1>%s</h1><p>%s</p>", title, colour, heading, text);
 	g_autofree char *link = again ? g_markup_printf_escaped("<p><a href=\"%s\">%s</a></p>", uri, again) : NULL;
 	g_autofree char *html = g_strconcat(page, link, NULL);
@@ -1188,7 +1189,7 @@ static gboolean on_load_failed(WebKitWebView *v, WebKitLoadEvent ev, char *uri, 
 		return TRUE;
 	look_failed(v);
 	gboolean online = g_network_monitor_get_network_available(g_network_monitor_get_default());
-	notice(v, uri, "This page didn't open", "#e4e6ea", "This page didn't open", online ? err->message :
+	notice(v, uri, "This page didn't open", "inherit", "This page didn't open", online ? err->message :
 	       "This computer isn't online. Choose a network from the Wi-Fi menu in the menu bar.", "Try Again");
 	return TRUE;
 }
@@ -1251,10 +1252,10 @@ static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, 
 	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory && without_compiler(v, uri))
 		return;
 	if (why == WEBKIT_WEB_PROCESS_TERMINATED_BY_API) {
-		notice(v, uri, "This page was stopped", "#e4e6ea", "This page was stopped", "It wasn't answering. The rest of the browser is fine.", "Open Again");
+		notice(v, uri, "This page was stopped", "inherit", "This page was stopped", "It wasn't answering. The rest of the browser is fine.", "Open Again");
 		return;
 	}
-	notice(v, uri, "This page stopped working", "#e4e6ea", "This page stopped working",
+	notice(v, uri, "This page stopped working", "inherit", "This page stopped working",
 	       memory ?
 	       "It needed more memory than this computer could spare." :
 	       "Something on it crashed. The rest of the browser is fine.", "Open Again");

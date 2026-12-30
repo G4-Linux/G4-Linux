@@ -138,12 +138,14 @@ written.
 | ⌘ W, ⌘ M, ⌘ H | Close the window, minimise it, hide the program |
 | ⌃ ⌘ F | Fill the screen with the window |
 | ⌥ ⌘ and an arrow | Fill the left or right half, or the whole screen, or put it back |
-| ⌃ ←, ⌃ → | The desktop on the left or right |
+| ⌃ ⌘ ←, ⌃ ⌘ → | The desktop on the left or right |
 | ⌃ ↑, ⌃ ↓, F11 | Every window, the program's windows, and the desktop (with Smooth effects) |
 | ⇧ ⌘ 3, ⇧ ⌘ 4 | A picture of the whole screen, or of part of it |
 | ⇧ ⌘ 5 | Choose what to take a picture of, or record the screen |
 | ⌃ ⌘ D | Look up the selected word |
 | ⌃ ⌥ M, ⌃ ⌥ D | Use the menu bar, or the Dock, from the keyboard |
+| ⌘ and an arrow, ⌥ ←, ⌥ → | In a text: to the end of the line or of the text, or word by word (⇧ selects) |
+| ⌘ Delete, ⌥ Delete | In a text: delete to the start of the line, or the word before |
 | ⌥ ⌘ Esc | Force a program to quit |
 | ⌃ ⌘ Q | Lock the screen |
 

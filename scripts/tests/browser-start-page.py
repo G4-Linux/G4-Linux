@@ -143,7 +143,7 @@ def opens_with():
     print("-- in the settings window", flush=True); start(SITE + "/front", ini="[engine]\n# mine\njit=true\n"); key("ctrl+comma"); until(lambda: widgets("GtkRadioButton", "Its start page")); time.sleep(.8)
     r = lambda t: widgets("GtkRadioButton", t)[0]; note = lambda: [w["text"] for w in widgets("GtkLabel") if "start page is opened" in w["text"]]
     ok(r("Its start page")["on"] and not note() and setting("opens-with") is None, "the start page is chosen, and nothing written")
-    click(r("A page of your own"), dx=20); ok(setting("opens-with") == "home" and len(note()) == 1, f"a page of your own, no address yet: {note()}")
+    click(r("A page of your own"), dx=20); until(lambda: setting("opens-with") == "home" and note()); ok(setting("opens-with") == "home" and len(note()) == 1, f"a page of your own, no address yet: {note()}")
     e = min((w for w in widgets("GtkEntry") if w["y"] > r("A page of your own")["y"]), key=lambda w: abs(w["x"] - r("A page of your own")["x"])); click(e); x("type", "--delay", 40, "no page"); time.sleep(1); ok(setting("home") == "no page" and len(note()) == 1, f"\"no page\": {note()}")
     key("ctrl+a"); x("type", "--delay", 40, "example.co.nz"); key("Escape"); time.sleep(.5); ok(setting("home") == "example.co.nz" and not widgets("GtkRadioButton"), "an address, and the window closed at once: it's written")
     key("ctrl+comma"); until(lambda: widgets("GtkRadioButton")); time.sleep(.8); ok(r("A page of your own")["on"] and any(w["text"] == "example.co.nz" for w in widgets("GtkEntry")) and not note(), "opened again it shows that")

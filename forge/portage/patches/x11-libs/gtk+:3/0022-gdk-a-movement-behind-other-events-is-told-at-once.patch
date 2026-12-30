@@ -1,0 +1,34 @@
+G4 Linux: a movement of the pointer that comes behind other events is told at once (GTK 3.24.52)
+
+GDK holds the pointer's last movement until the next frame, and asks for that frame if
+the movement is the only event in the queue. A movement into another part of the window
+isn't: the pointer's leaving the one and entering the other are before it. Nothing asked
+again once those were handled, so the movement lay in the queue until something else
+happened. A pointer that got to a button, a list or a text field in one movement and
+stayed there had entered it, but had not moved in it.
+
+The frame is now asked for whenever a movement is last in the queue, as patch 0021 does
+for scrolling.
+
+Upstream's fault; Debian's GTK 3.24.49 has it, too. Test: scripts/tests/gtk-hidden-pointer.sh.
+
+--- a/gdk/gdkevents.c
++++ b/gdk/gdkevents.c
+@@ -378,10 +378,13 @@
+       pending_motions = next;
+     }
+ 
+-  if (uncompressed_motion ||
+-      (pending_motions &&
+-       pending_motions == display->queued_events &&
+-       pending_motions == display->queued_tail))
++  /* G4 Linux: always asked for, too, when other events are still before the
++   * motion.  They may be all that keeps it from being the only one: a motion
++   * that comes with the pointer's crossing into another window has the crossing
++   * before it.  Once that was handled nothing asked again, and the motion lay
++   * there until something else happened.
++   */
++  if (uncompressed_motion || pending_motions)
+     {
+       GdkFrameClock *clock = gdk_window_get_frame_clock (pending_motion_window);
+       if (clock) /* might be NULL if window was destroyed */

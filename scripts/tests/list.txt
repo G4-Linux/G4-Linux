@@ -174,6 +174,7 @@ freetype/few.py                part   -    autohinter.sh
 gdk-pictures-altivec.sh        test   600  forge/portage/patches
 gnutls-start.sh                test   300  forge/portage/env/gnutls-replaceable.conf
 gst-colours.sh                 test   600  forge/portage/patches
+web-connections.sh             test   400  forge/portage/patches      # libsoup from its own source, built for the machine this runs on
 layers-check.sh                part   -    compositor-layers.sh
 nettle-aes-tables.py           hand   -    forge/portage/patches/dev-libs/nettle      # the patch it's to look at
 nettle-vectors.py              hand   -    forge/portage/patches/dev-libs/nettle      # files with published vectors
@@ -300,6 +301,7 @@ audacious-skin.sh              look   -    branding/desktop
 bluetooth-ui.sh                look   -    apps/settings,shell
 command-click.sh               test   300  apps/settings
 command-keys.sh                test   300  apps/settings
+command-keys-web.sh            test   120  apps/settings/appearance-module.c
 control-click-settings.sh      test   300  apps/settings,shell/controlclick.h
 default-apps.py                quick  60   branding/desktop/mimeapps.list
 fake-notifications.py          part   -    calendar-alerts.sh
@@ -327,6 +329,7 @@ settings-helper.sh             test   600  apps/settings
 settings-large-text.sh         test   600  apps/settings
 network-address.py             test   180  apps/settings/helper.c,apps/settings/ipv4.h,branding/system/dhcpcd.conf
 gtk-handlers-answer.py         quick  60   apps,shell,help,installer
+gtk-hidden-pointer.sh          hand   -    forge/portage/patches/x11-libs/gtk+:3      # FOLDER: a GTK of ours, built for the machine it runs on; the machine's own has these faults
 settings-panes.py              quick  60   apps/settings,shell/search.h
 settings-two-fingers.sh        test   600  apps/settings
 settings-wallpapers.sh         look   -    apps/settings,branding/art/wallpapers
@@ -550,6 +553,8 @@ browser-sites.sh               look   -    browser
 browser-smoke.sh               look   -    browser
 browser-standstill.py          test   900  browser
 browser-start-page.py          test   600  browser
+browser-putaway.sh             hand   -    browser/putaway.h,branding/system/zram-init.conf      # VMLINUX [MB [MB-OF-THE-PAGE]]: our kernel, in an emulated G4
+browser-streams.py             hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its round with events says BAD, and rightly
 browser-tabs-sleep.py          test   1800 browser
 browser_test.py                part   -    browser-checks.py,browser-drive.py
 webkit-be.sh                   test   900  browser,forge/portage/patches

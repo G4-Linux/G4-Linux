@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Command-X, C, V and A in GTK's text fields (libg4-appearance), by real key presses in the forge VM:
+# Command-X, C, V and A, and the arrow keys and Delete with Command or Option, in GTK's text fields (libg4-appearance),
+# by real key presses in the forge VM:
 #   bin/forge run scripts/tests/command-keys.sh          (SAN=1: with the address and undefined-behaviour sanitizers)
 # In a field, a text view, a selectable label and a password's field, with Control the same; Command with another
 # letter types nothing; a program's own Command-C is still its own; Option's characters, dead keys and other layouts
@@ -37,11 +38,38 @@ for m in super ctrl; do
 	key $m+x; is "password: $m-X cuts nothing" password "secret|none|0"; c clip pasted; key $m+a $m+v; is "password: $m-V pastes" password "pasted|pasted|0"
 done
 for f in entry view; do
-	c clip none; c set $f words; c focus $f; [ $f = view ] && key ctrl+End; key super+b super+shift+k super+Left; is "$f: Command with another key types nothing" $f "words|none|0"
+	c clip none; c set $f words; c focus $f; [ $f = view ] && key ctrl+End; key super+b super+shift+k super+Tab; is "$f: Command with another key types nothing" $f "words|none|0"
 	key b; is "$f: the letter alone does" $f "wordsb|none|0"
 	c set $f .; c focus $f; [ $f = view ] && key ctrl+End; setxkbmap us -variant mac; codes 108+26 26 108+42; is "$f: Option-e then e, Option-g" $f ".é©|none|0"
 	setxkbmap us -variant intl; codes 48 26; is "$f: a dead accent, then e" $f ".é©é|none|0"; setxkbmap de; codes 29 47; is "$f: German" $f ".é©ézö|none|0"; setxkbmap us
 done
+# the arrow keys: where the cursor is, by a letter typed there; what's selected, by copying it
+for f in entry view; do
+	at() { c clip none; c set $f "$2"; c focus $f; [ $f = view ] && key ctrl+End; key $3; is "$f: $1" $f "$4"; }
+	at "Command-Left, the line's start" "one two three" "super+Left x" "xone two three|none|0"
+	at "Command-Right, its end" "one two three" "super+Left x super+Right y" "xone two threey|none|0"
+	at "Command-Up, Command-Down" "one two three" "super+Up x super+Down y" "xone two threey|none|0"
+	at "Option-Left, a word" "one two three" "alt+Left x alt+Left alt+Left y" "one ytwo xthree|none|0"
+	at "Option-Right, a word" "one two three" "super+Left alt+Right x" "onex two three|none|0"
+	at "Shift-Command-Left selects" "one two three" "shift+super+Left super+c" "one two three|one two three|0"
+	at "Shift-Option-Left selects a word" "one two three" "shift+alt+Left super+x" "one two |three|0"
+	at "Command-Delete, to the start" "one two three" "alt+Left super+BackSpace" "three|none|0"
+	at "Command-Delete, what's selected" "one two three" "shift+alt+Left super+BackSpace" "one two |none|0"
+	at "Option-Delete, the word before" "one two three" "alt+BackSpace" "one two |none|0"
+	at "Option and forward delete, the word after" "one two three" "super+Left alt+Delete" " two three|none|0"
+done
+at "Command-Left, in the second of three lines" "one/two/three" "Up super+Left x super+Right y" "one/xtwoy/three|none|0"
+at "Command-Up and Down, over the lines" "one/two/three" "Up super+Up x super+Down y" "xone/two/threey|none|0"
+at "Shift-Command-Up selects all that's before" "one/two/three" "Up super+Left shift+super+Up BackSpace" "two/three|none|0"
+at "Command-Delete, only this line's" "one/two/three" "Up super+Right super+BackSpace" "one//three|none|0"
+at "Command-Delete on an empty line takes that line alone" "one//three" "Up super+BackSpace" "one/three|none|0"
+at "Command-Delete at a line's start joins it to the one before" "one/two" "super+Left super+BackSpace" "onetwo|none|0"
+# (how many letters fit in a line is the font's: the x has to be in the middle, neither at the paragraph's start nor at its end)
+c set view "$(printf 'w%.0s' $(seq 60))"; c focus view; key ctrl+End super+Left x; g=
+for i in $(seq 30); do c say view; g=$(tail -1 $T/out); [[ $g = *x* ]] && break; done
+[[ ${g%%|*} =~ ^w+xw+$ ]] && echo "ok   view: Command-Left in a long line goes to the start of the line that's seen" || { echo "FAIL view: Command-Left in a long line: [$g]"; fails=$((fails+1)); }
+c clip none; c focus label; key super+Left shift+super+Right super+c; is "label: Shift-Command-Right selects" label "a label's words|a label's words|0"
+c clip none; c set password secret; c focus password; key super+Left x super+Right y super+a super+v; is "password: to its ends" password "none|none|0"
 c clip none; c set own words; c focus own; key ctrl+a super+c; is "a program with its own Command-C keeps it" own "words|none|1"
 key Caps_Lock; c set entry words; c focus entry; key super+a super+c; is "with Caps Lock" entry "words|words|1"; key Caps_Lock
 grep -E 'CRITICAL|WARNING|Sanitizer|runtime error' $T/err | head -5 | grep . && fails=$((fails+1))
