@@ -327,6 +327,7 @@ settings-helper.sh             test   600  apps/settings
 settings-large-text.sh         test   600  apps/settings
 network-address.py             test   180  apps/settings/helper.c,apps/settings/ipv4.h,branding/system/dhcpcd.conf
 gtk-handlers-answer.py         quick  60   apps,shell,help,installer
+gtk-hidden-pointer.sh          hand   -    forge/portage/patches/x11-libs/gtk+:3      # FOLDER: a GTK of ours, built for the machine it runs on; the machine's own has these faults
 settings-panes.py              quick  60   apps/settings,shell/search.h
 settings-two-fingers.sh        test   600  apps/settings
 settings-wallpapers.sh         look   -    apps/settings,branding/art/wallpapers

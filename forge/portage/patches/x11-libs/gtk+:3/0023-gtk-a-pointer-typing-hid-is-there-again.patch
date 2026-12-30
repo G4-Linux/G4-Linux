@@ -1,0 +1,125 @@
+G4 Linux: a pointer that typing hid is there again when it comes back (GTK 3.24.52)
+
+A text field hides the pointer while one types, by giving its own window an empty one,
+and takes that away when it sees the pointer move in the field. If the pointer went
+somewhere else first, it stayed the field's:
+
+- Back in the field the pointer was hidden again, until the program had handled a movement
+  there. The field (GtkEntry) and the text (GtkTextView) now also take the empty pointer
+  away as the pointer leaves them.
+- GDK sets a pointer on the whole top window, and left the empty one there as the pointer
+  left the window. X shows what is set as soon as the pointer comes back; if the program
+  was busy just then, there was no pointer anywhere over its window until it had time.
+  The top window now has its own pointer again once it was left with an empty one.
+
+While a program is busy, a pointer that was hidden and hasn't left the window still stays
+hidden until the program has seen it move.
+
+A program that hides the pointer itself over a part of its window, as for a film, still
+has it hidden there each time.
+
+Upstream's fault; Debian's GTK 3.24.49 has it, too. Test: scripts/tests/gtk-hidden-pointer.sh.
+
+--- a/gdk/gdkwindow.c
++++ b/gdk/gdkwindow.c
+@@ -7999,6 +7999,26 @@
+   return FALSE;
+ }
+ 
++/* G4 Linux: the pointer leaves the top window @toplevel.  What it looked like in there
++ * stays set on that window, and X shows it at once when the pointer comes back, before
++ * this program has handled that.  If it was hidden (a text field hides it while one
++ * types), it would be missing over the whole window for as long as the program is busy.
++ * The window gets its own pointer back.
++ */
++static void
++g4_pointer_left (GdkWindow *toplevel,
++                 GdkDevice *device,
++                 GdkWindow *last)
++{
++  while (last != NULL && last->cursor == NULL && last != toplevel)
++    last = get_event_parent (last);
++
++  if (last != NULL && last->cursor != NULL &&
++      gdk_cursor_get_cursor_type (last->cursor) == GDK_BLANK_CURSOR &&
++      last != toplevel && !GDK_WINDOW_DESTROYED (toplevel))
++    GDK_WINDOW_IMPL_GET_CLASS (toplevel->impl)->set_device_cursor (toplevel, device, toplevel->cursor);
++}
++
+ static void
+ update_cursor (GdkDisplay *display,
+                GdkDevice  *device)
+@@ -10435,6 +10455,7 @@
+                event->crossing.detail != GDK_NOTIFY_INFERIOR &&
+                pointer_info->toplevel_under_pointer == event_window)
+         {
++          g4_pointer_left (event_window, device, pointer_info->window_under_pointer);
+           if (pointer_info->toplevel_under_pointer)
+             g_object_unref (pointer_info->toplevel_under_pointer);
+           pointer_info->toplevel_under_pointer = NULL;
+--- a/gtk/gtkentry.c
++++ b/gtk/gtkentry.c
+@@ -4325,7 +4325,10 @@
+   gdouble x, y;
+   gint i;
+ 
+-  if (event->type == GDK_MOTION_NOTIFY &&
++  /* G4 Linux: also when the pointer leaves: hidden still, it would vanish again
++   * as it comes back, until the program has seen it move.
++   */
++  if ((event->type == GDK_MOTION_NOTIFY || event->type == GDK_LEAVE_NOTIFY) &&
+       priv->mouse_cursor_obscured &&
+       event->any.window == priv->text_area)
+     {
+--- a/gtk/gtktextview.c
++++ b/gtk/gtktextview.c
+@@ -427,6 +427,8 @@
+                                                 GdkEventFocus    *event);
+ static gint gtk_text_view_focus_out_event      (GtkWidget        *widget,
+                                                 GdkEventFocus    *event);
++static gint gtk_text_view_leave_event          (GtkWidget        *widget,
++                                                GdkEventCrossing *event);
+ static gint gtk_text_view_motion_event         (GtkWidget        *widget,
+                                                 GdkEventMotion   *event);
+ static gint gtk_text_view_draw                 (GtkWidget        *widget,
+@@ -759,6 +761,7 @@
+   widget_class->focus_in_event = gtk_text_view_focus_in_event;
+   widget_class->focus_out_event = gtk_text_view_focus_out_event;
+   widget_class->motion_notify_event = gtk_text_view_motion_event;
++  widget_class->leave_notify_event = gtk_text_view_leave_event;
+   widget_class->draw = gtk_text_view_draw;
+   widget_class->focus = gtk_text_view_focus;
+   widget_class->drag_begin = gtk_text_view_drag_begin;
+@@ -5873,6 +5876,24 @@
+   return FALSE;
+ }
+ 
++/* G4 Linux: a pointer hidden while keys were typed is shown again when it leaves
++ * the text, too: it would vanish again as it comes back, until the program has
++ * seen it move.
++ */
++static gint
++gtk_text_view_leave_event (GtkWidget *widget, GdkEventCrossing *event)
++{
++  GtkTextView *text_view = GTK_TEXT_VIEW (widget);
++
++  if (event->window == text_view->priv->text_window->bin_window)
++    gtk_text_view_unobscure_mouse_cursor (text_view);
++
++  if (GTK_WIDGET_CLASS (gtk_text_view_parent_class)->leave_notify_event)
++    return GTK_WIDGET_CLASS (gtk_text_view_parent_class)->leave_notify_event (widget, event);
++
++  return GDK_EVENT_PROPAGATE;
++}
++
+ static gboolean
+ gtk_text_view_motion_event (GtkWidget *widget, GdkEventMotion *event)
+ {
+@@ -10082,6 +10103,7 @@
+                           | GDK_KEY_PRESS_MASK
+                           | GDK_BUTTON_PRESS_MASK
+                           | GDK_BUTTON_RELEASE_MASK
++                          | GDK_LEAVE_NOTIFY_MASK
+                           | GDK_POINTER_MOTION_MASK;
+ 
+   win->bin_window = gdk_window_new (win->window,
