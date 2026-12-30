@@ -125,8 +125,13 @@ def go(steps, name): orders.append(["go", f"/p{name}-{steps}"]); until(lambda: s
 
 
 class Image(ctypes.Structure): _fields_ = [("width", ctypes.c_int), ("height", ctypes.c_int), ("offset", ctypes.c_int), ("format", ctypes.c_int), ("data", ctypes.c_void_p), ("order", ctypes.c_int), ("unit", ctypes.c_int), ("bits", ctypes.c_int), ("pad", ctypes.c_int), ("depth", ctypes.c_int), ("line", ctypes.c_int), ("pixel", ctypes.c_int)]
-def look():   # what's on the screen where the frame in front is
-    i = x.XGetImage(d, x.XDefaultRootWindow(d), left, top, min(WIDE + 100, state["size"][0]), min(HIGH + 50, state["size"][1]), ctypes.c_ulong(0xffffffff), 2).contents; return i.line, ctypes.string_at(i.data, i.line * i.height)
+def look():   # what's on the screen where the page is, as soon as the last picture is there: the frame around it is black then
+    for _ in range(200):
+        i = x.XGetImage(d, x.XDefaultRootWindow(d), left, top, min(WIDE + 100, state["size"][0]), min(HIGH + 50, state["size"][1]), ctypes.c_ulong(0xffffffff), 2); line, data = i.contents.line, ctypes.string_at(i.contents.data, i.contents.line * i.contents.height); x.XDestroyImage(i); at = 9 * line + 4
+        if sum(data[at:at + 4]) in (0, 255): break
+        time.sleep(.05)
+    else: ok(False, "the frame gets black")
+    return line, data
 
 
 def differ(a, b):   # how many pixels, where, and by how much
@@ -146,7 +151,7 @@ try:
         B = T + "/g4-browser"; flags = subprocess.run(["pkg-config", "--cflags", "--libs", "webkit2gtk-4.1", "libsoup-3.0", "libxml-2.0", "gtk+-3.0", "x11"], capture_output=True, text=True, check=True).stdout.split()
         subprocess.run(["gcc", "-O1", "-w", f"-I{ROOT}/browser", "-o", B, f"{ROOT}/browser/g4-browser.c", f"{ROOT}/browser/reader.c", *flags, "-lm"], check=True)
     x, t = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXtst.so.6"); x.XOpenDisplay.restype = ctypes.c_void_p; x.XDefaultRootWindow.restype = ctypes.c_ulong; x.XGetImage.restype = ctypes.POINTER(Image); d = ctypes.c_void_p(x.XOpenDisplay(None)); now = ctypes.c_ulong(0)
-    x.XGetImage.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int]
+    x.XDestroyImage.argtypes = [ctypes.POINTER(Image)]; x.XGetImage.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int]
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pages); server.daemon_threads = True; server.handle_error = lambda *a: None; threading.Thread(target=server.serve_forever, daemon=True).start()
     env = dict(os.environ, HOME=H, XDG_CONFIG_HOME=H + "/.config", XDG_CACHE_HOME=H + "/.cache", XDG_DATA_HOME=H + "/.local/share")
     p = subprocess.Popen([B, f"http://127.0.0.1:{server.server_port}/pfirst-0"], env=env, stdout=subprocess.DEVNULL, stderr=open(os.environ.get("ERR", "/dev/null"), "w"))
@@ -160,7 +165,7 @@ try:
             wait(.6); tell("step", k); wait(1.6)
             if k in rounds: tell("stop"); seen[k] = look(); tell("run", "")
         tell("stop"); before = None
-        # The new page is painted in full once more before it's looked at: when a picture arrives late, WebKit paints its own place again and not the rim that the blur gives it, with and without our patches.
+        # The new page is painted in full once more before it's looked at: when a picture arrives late, a WebKit without our patch 0297 paints its own place again and not the rim that the blur gives it (browser-blur-rim.py looks at that).
         for k in rounds:
             go(k + 1, "new"); wait(1.4); tell("run", ""); wait(.6); tell("stop"); fresh = look(); wrong = differ(seen[k], fresh); what = STEPS[k][0]; ok(not wrong, what + (": " + wrong if wrong else ""))
             if k and before and k - 1 in rounds: ok(bool(differ(before, fresh)), "   (that can be seen)")

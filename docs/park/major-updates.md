@@ -202,6 +202,10 @@ filled by the update's progress through `/run/g4linux/update-progress`) shows "I
 8. **Caches**: the linker's, the desktop files', MIME, GSettings schemas, GdkPixbuf loaders,
    GIO modules, every icon theme's, fontconfig's, and the Applications folder
    (`g4-applications-sync`).
+   (To do: while step 5 runs, each package still has the settings' descriptions, the theme and the Applications folder
+   seen to after it, by `/etc/portage/bashrc`, and all of that is done again here. `g4-update` puts it off to its end since
+   27.1 update 24 (`g4-after-packages put-off $$` before `emerge`, `g4-after-packages` after it); `g4-major` can do
+   the same around its `emerge`s, with this step in its place. It needs a run of `major-update-e2e.sh`, also cut off half-way.)
 9. **The new system, on trial**: GRUB's menu written for it; restart.
 
 Each step is recorded as it finishes; a start-up after a power cut picks up at the step it

@@ -30,6 +30,11 @@
  * sent again; one that shares its process with the page that opened it; the Browser's own
  * words that a page didn't come or needed too much memory, for waking would load that page again; one that was in front a moment ago. A page that
  * changes its title in the background (somebody has written) sleeps only when no other is left.
+ *
+ * AFTER THE MAC'S OWN SLEEP. A page that was still loading when the lid was closed waits on a connection that's long dead, and nothing
+ * tells it so: it would wait until somebody presses Reload. If nothing more of it comes when the Mac is awake and has a network, it's
+ * loaded again, once. Not one that's there but for a picture or so: somebody may be reading it. And never when a form was sent, for
+ * that would send it again.
  */
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -53,6 +58,16 @@
 #endif
 #ifndef TABS_STAT
 #define TABS_STAT "/proc/stat"
+#endif
+#ifndef TABS_SLEPT                            /* (the test has its own) */
+#define TABS_SLEPT 3                          /* seconds of the Mac's sleep that count: the two clocks aren't read at the same moment */
+#endif
+#ifndef TABS_LOST
+#define TABS_LOST 8                           /* seconds without anything, awake and with a network: the rest of the page won't come */
+#define TABS_NOW_AND_THEN 15
+#endif
+#ifndef TABS_ONLINE
+#define TABS_ONLINE g_network_monitor_get_network_available(g_network_monitor_get_default())
 #endif
 #define TABS_TITLED 600                       /* seconds since it changed its title by itself */
 #define TABS_AWAY_WAIT 20                     /* seconds a page has to put its memory away */
@@ -94,15 +109,19 @@ typedef struct {
 	gboolean going;        /* it's being put away */
 	gboolean restless;     /* it took its memory back by itself, or none went */
 	long away_kb;          /* so much was out at the end */
+	double slept;          /* how long the Mac had slept in all when it began to load, or was looked at last */
+	double lost;           /* it was loading while the Mac slept: when it had got further last, or 0 */
+	char *next, *meant;    /* the address WebKit asked about last; the one the page that loads now began with */
 } Rest;
 
 static gboolean tabs_may_sleep = TRUE;
-static guint tabs_again, tabs_next_soon;
+static guint tabs_again, tabs_next_soon, tabs_lost_soon;
 static WebKitWebView *tabs_asked;             /* the one that's asked just now whether it may sleep */
 static double tabs_asked_at, tabs_pressed[2];
 static double tabs_wake_until;                /* one that was away comes back: until then memory is waited for because of that */
 
 static void load_in(WebKitWebView *v, const char *uri);
+static void load_as_it_is(WebKitWebView *v, const char *uri);
 static gboolean tabs_look(gpointer unused);
 static gboolean tabs_next(gpointer unused);
 static int process_numbered(int number);      /* (giveway.h) */
@@ -111,6 +130,8 @@ static void rest_free(gpointer p)
 {
 	g_free(((Rest *)p)->sent);
 	g_free(((Rest *)p)->at);
+	g_free(((Rest *)p)->next);
+	g_free(((Rest *)p)->meant);
 	g_free(p);
 }
 
@@ -125,6 +146,16 @@ static Rest *rest_of(WebKitWebView *v)
 }
 
 static double tabs_now(void) { return g_get_monotonic_time() / 1e6; }
+
+/* How long the Mac has slept since it was started, in seconds: one clock goes on meanwhile, the other stands still. (elogind tells
+ * of a sleep, but not of a closed lid's: that one is g4-sleep's.) */
+static double mac_slept(void)
+{
+	struct timespec awake, all;
+	if (clock_gettime(CLOCK_MONOTONIC, &awake) || clock_gettime(CLOCK_BOOTTIME, &all))
+		return 0;
+	return (double)(all.tv_sec - awake.tv_sec) + (all.tv_nsec - awake.tv_nsec) / 1e9;
+}
 
 static void tab_dim(WebKitWebView *v, gboolean dim)
 {
@@ -543,6 +574,8 @@ static void tab_shown(WebKitWebView *v)
 static void tab_sends_form(WebKitWebView *v, const char *to, gboolean post)
 {
 	Rest *r = rest_of(v);
+	g_free(r->next);
+	r->next = g_strdup(to);
 	if (post) {
 		g_free(r->sent);
 		r->sent = g_strdup(to);
@@ -555,6 +588,12 @@ static void tab_loads(WebKitWebView *v, WebKitLoadEvent ev)
 {
 	Rest *r = rest_of(v);
 	r->further = tabs_now();
+	if (ev == WEBKIT_LOAD_STARTED) {
+		r->slept = mac_slept();
+		r->lost = 0;
+		g_free(r->meant);
+		r->meant = g_steal_pointer(&r->next);
+	}
 	if (ev == WEBKIT_LOAD_COMMITTED) {
 		r->ours = r->ours_next;
 		r->ours_next = FALSE;
@@ -596,6 +635,83 @@ static void tab_gone(gpointer v)
 		tabs_asked = NULL;
 }
 
+/* ---- After the Mac's own sleep ---- */
+
+static gboolean still_lost(WebKitWebView *v)
+{
+	Rest *r = rest_of(v);
+	return r->lost && r->lost == r->further && webkit_web_view_is_loading(v);
+}
+
+static void on_how_far(GObject *view, GAsyncResult *res, gpointer unused)
+{
+	(void)unused;
+	WebKitWebView *v = WEBKIT_WEB_VIEW(view);
+	g_autoptr(JSCValue) is = webkit_web_view_evaluate_javascript_finish(v, res, NULL);
+	if (!is || !g_list_find(views, v) || !still_lost(v) || !jsc_value_to_boolean(is))
+		return;
+	g_debug("loads again, after the Mac's sleep: %s", webkit_web_view_get_uri(v));
+	rest_of(v)->lost = 0;
+	webkit_web_view_reload(v);
+}
+
+/* Nothing of it had come: the page before it is still there, or none. */
+static void begin_again(WebKitWebView *v)
+{
+	Rest *r = rest_of(v);
+	int how = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(v), "there-before")) - 1;
+	WebKitBackForwardListItem *item = webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(v));
+	const char *now = webkit_web_view_get_uri(v);
+	/* (With a link, WebKit's address is still the page's with the link on it.) */
+	g_autofree char *uri = g_strdup(r->meant && !g_strcmp0(now, g_object_get_data(G_OBJECT(v), "there")) ? r->meant : now);
+	g_debug("begins again, after the Mac's sleep: %s", uri);
+	r->lost = 0;
+	if (how == WEBKIT_NAVIGATION_TYPE_BACK_FORWARD && item)      /* (its place in the history is that page's already) */
+		webkit_web_view_go_to_back_forward_list_item(v, item);
+	else if (how == WEBKIT_NAVIGATION_TYPE_RELOAD)
+		webkit_web_view_reload(v);
+	else if (uri && *uri)
+		load_as_it_is(v, uri);
+}
+
+static gboolean tabs_lost(gpointer unused)
+{
+	(void)unused;
+	static gboolean was_off;
+	GList *lost = NULL;
+	for (GList *l = views; l; l = l->next)
+		if (still_lost(l->data))
+			lost = g_list_prepend(lost, l->data);
+	gboolean off = !TABS_ONLINE, wait = lost && (off || was_off);      /* (it's only just back: that long once more) */
+	was_off = lost && off;
+	for (GList *l = wait ? NULL : lost; l; l = l->next) {
+		if (g_object_get_data(l->data, "came"))      /* some of it is there: enough? */
+			webkit_web_view_evaluate_javascript(l->data, "document.readyState == 'loading'", -1, "g4-tabs", NULL, NULL, on_how_far, NULL);
+		else
+			begin_again(l->data);
+	}
+	g_list_free(lost);
+	if (!wait)
+		tabs_lost_soon = 0;
+	return wait;
+}
+
+static void tabs_after_sleep(void)
+{
+	double slept = mac_slept();
+	for (GList *l = views; l; l = l->next) {
+		GObject *v = l->data;
+		Rest *r = rest_of(l->data);
+		if (slept - r->slept > TABS_SLEPT && webkit_web_view_is_loading(l->data) && !r->waiting && !r->asleep && !r->ours && !r->written &&
+		    !r->sent && !r->answer && !g_object_get_data(v, "by-form") && !g_object_get_data(v, "posted")) {
+			r->lost = r->further;
+			if (!tabs_lost_soon)
+				tabs_lost_soon = g_timeout_add_seconds(TABS_LOST, tabs_lost, NULL);
+		}
+		r->slept = slept;
+	}
+}
+
 /* ---- When it looks: the kernel says that memory is short, a page has loaded, and now and then ---- */
 
 static gboolean on_memory_pressure(int fd, GIOCondition c, gpointer unused)
@@ -614,6 +730,7 @@ static gboolean on_memory_pressure(int fd, GIOCondition c, gpointer unused)
 static gboolean tabs_now_and_then(gpointer unused)   /* (a page grows without anything the Browser hears of) */
 {
 	(void)unused;
+	tabs_after_sleep();
 	if (views && views->next)
 		tabs_tidy();
 	return G_SOURCE_CONTINUE;
@@ -624,5 +741,5 @@ static void tabs_start(void)
 	int fd = g_open("/proc/pressure/memory", O_RDWR | O_NONBLOCK | O_CLOEXEC, 0);
 	if (fd >= 0 && write(fd, TABS_PRESSURE, sizeof TABS_PRESSURE) > 0)
 		g_unix_fd_add(fd, G_IO_PRI | G_IO_ERR, on_memory_pressure, NULL);
-	g_timeout_add_seconds(15, tabs_now_and_then, NULL);
+	g_timeout_add_seconds(TABS_NOW_AND_THEN, tabs_now_and_then, NULL);
 }

@@ -13,6 +13,7 @@ static GtkWidget *right_click;
 #define gtk_menu_popup_at_pointer(menu, event) ((void)(event), right_click = GTK_WIDGET(menu))
 #include "window.c"
 #undef g4_print_markup
+gboolean notes_waiting(void) { return FALSE; }       /* (main.c's, which isn't here) */
 
 static const char *files, *which;       /* a folder for files, and the case */
 static int wrong;

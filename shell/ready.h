@@ -12,8 +12,8 @@
  * and to let it go ("runs", below). Whether it's used is told by its windows.
  *
  * Only while there's room: 768 MB or more, 600 MB of it to be had, and not on a battery under 20 %. With less than a
- * quarter of the memory left those that wait are ended, all of them; and the kernel, short of memory, takes them first
- * (oom_score_adj). One that ends by itself while it waits isn't spoken of, and not started again before the next login.
+ * quarter of the memory left (or 200 MB) those that wait are ended, all of them; and the kernel, short of memory, takes
+ * them first (oom_score_adj). The nearer to that, the oftener it's looked at. One that ends by itself while it waits isn't spoken of, and not started again before the next login.
  * One that its owner has used and closed gets another waiting copy later, when it's quiet. One started before its program
  * was updated is ended at the click and started afresh. If g4-shell ends, so do they (SIGUSR1, by the kernel: it
  * ends one that waits, and nothing that has been shown).
@@ -21,7 +21,7 @@
  * A program at nice 19 has to come back to 0 when it's shown, which Linux allows only as far as RLIMIT_NICE says:
  * g4-dm sets that at login. Without it nothing is started here: the program would stay slow for good.
  *
- * For the tests, G4_READY_TEST names a file, read at every look: "after N", "tick N", "again N" (seconds), "busy 0|1",
+ * For the tests, G4_READY_TEST names a file, read at every look: "after N", "tick N" (0: as without a test), "again N" (seconds), "busy 0|1",
  * "battery N".
  */
 #include <signal.h>
@@ -32,7 +32,7 @@
 
 #define READY_AFTER 20          /* seconds after g4-shell has started, before the first */
 #define READY_TICK 5            /* between two looks, while one is to be started */
-#define READY_WATCH 30          /* ...and while they only wait: is there still room? */
+#define READY_WATCH 30          /* ...and while they only wait: is there still room? (READY_TICK, once half of it has gone) */
 #define READY_AGAIN 60          /* after a program's end, before its next waiting copy */
 #define READY_ROOM 300          /* after they were ended for want of memory */
 #define READY_TWICE (600 * 1000)        /* us: the second click of two, on a window that's there already */
@@ -474,7 +474,7 @@ static gboolean ready_look(gpointer u)
 		int at = ready_place(r);
 		if (at < 0)
 			ready_leave(r);         /* (taken out of the Dock) */
-		else if (available < total / 4 && (r->state == R_STARTING || r->state == R_WAITING)) {
+		else if (available < G4_READY_SHORT(total) && (r->state == R_STARTING || r->state == R_WAITING)) {
 			ready_say(r, "goes: memory is short");
 			ready_leave(r);
 			r->not_before = now + (ready_test.on ? ready_test.again : READY_ROOM) * G_USEC_PER_SEC;
@@ -486,17 +486,17 @@ static gboolean ready_look(gpointer u)
 			first = at;
 		}
 	}
-	int in = waiting ? READY_WATCH : 0;
+	int watch = available < 2 * G4_READY_SHORT(total) ? READY_TICK : READY_WATCH, in = waiting ? watch : 0;
 	if (next || starting) {
 		gboolean room = available >= G4_READY_AVAILABLE && !ready_battery_low();
 		if (next && !starting && room && quiet && now >= next->not_before) {
 			ready_start(next);
 			in = READY_TICK;
 		} else
-			in = room ? READY_TICK : waiting ? READY_WATCH : 2 * READY_WATCH;
+			in = room ? READY_TICK : waiting ? watch : 2 * READY_WATCH;
 	}
 	if (in)
-		ready_look_in(ready_test.on ? ready_test.tick : in);
+		ready_look_in(ready_test.on && ready_test.tick ? ready_test.tick : in);
 	return G_SOURCE_REMOVE;
 }
 

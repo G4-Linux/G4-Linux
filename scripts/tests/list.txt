@@ -70,6 +70,7 @@ package-updates.sh             quick  60   overlay/g4linux
 release-index-test.py          hand   -    forge/release-index.py     # the packages of 2026.12.0 beside it
 release-keys.sh                quick  60   branding/system/g4-setup
 release-packages-test.py       quick  60   forge/release.sh
+release-programs-test.py      quick  5    forge/release-index.py site/build.py shell/store.conf
 renamed-package.sh             quick  120  forge/portage/patches/sys-apps/portage
 portage-unpack.sh              test   300  forge/portage/patches/sys-apps/portage
 portage-unpack.py              part   -    portage-unpack.sh
@@ -174,6 +175,11 @@ freetype/few.py                part   -    autohinter.sh
 gdk-pictures-altivec.sh        test   600  forge/portage/patches
 gnutls-start.sh                test   300  forge/portage/env/gnutls-replaceable.conf
 gst-colours.sh                 test   600  forge/portage/patches
+gst-film-colours.c             part   -    gst-film-colours.sh
+gst-film-colours.sh            test   300  forge/portage/patches/media-libs/gst-plugins-base
+gst-film-smoothing.sh          test   300  forge/portage/patches/media-plugins/gst-plugins-libav       # the preview's system has to have the patch
+web-connections.sh             test   400  forge/portage/patches      # libsoup from its own source, built for the machine this runs on
+web-connections/kinds.py       part   -    web-connections.sh
 layers-check.sh                part   -    compositor-layers.sh
 nettle-aes-tables.py           hand   -    forge/portage/patches/dev-libs/nettle      # the patch it's to look at
 nettle-vectors.py              hand   -    forge/portage/patches/dev-libs/nettle      # files with published vectors
@@ -238,7 +244,7 @@ dual-display/shell_dualhead.py      part  -  dual-display.sh
 dual-display/shell_dualhead_live.py part  -  dual-display.sh
 dual-display/shell_popups.py        part  -  dual-display.sh
 dual-display/login_arrange.py   part   -    dual-display.sh
-film-screen.sh                 test   300  shell,apps/videos,apps/lock
+film-screen.sh                 test   1500 shell,apps/videos,apps/lock
 isolate.sh                     part   -    run-test.sh
 label-sizes.sh                 test   300  branding/desktop/theme
 launcher-pictures.sh           test   300  shell
@@ -255,13 +261,14 @@ lock-words.sh                  test   300  apps/lock
 login-keys.sh                  test   300  shell
 login-pointer.sh               test   300  shell,apps/dm,branding/desktop
 login-small.sh                 test   300  apps/lock,apps/setup
+logout-key.sh                  test   300  shell/g4-shell.c,shell/shortcuts.h,apps/wm
 menu-changes.sh                test   300  apps/settings/appearance-module.c
 menu-slide.sh                  test   300  shell,apps/text
 minimise-scale.sh              test   900  shell/g4-compositor.c,scripts/tests/dock-lib.sh
 mock-iwd.py                    part   -    wifi-not-woken.sh
 opened-again.sh                test   300  apps/settings,apps/wm
 own-procs.sh                   part   -    -
-own-screen.sh                  part   -    camera.sh,desktop-closed.sh,dock-cut-out.sh,dock-lib.sh,film-screen.sh,launchpad-dock.sh,lock-words.sh,ready-dock.sh,ready-files.sh,ready-programs.sh,scan.sh,today-weather-network.sh
+own-screen.sh                  part   -    camera.sh,desktop-closed.sh,dock-cut-out.sh,dock-lib.sh,film-screen.sh,launchpad-dock.sh,lock-words.sh,logout-key.sh,ready-dock.sh,ready-fade.sh,ready-files.sh,ready-programs.sh,scan.sh,today-weather-network.sh
 polkit-agent-late.sh           test   300  apps/polkit
 polkit-agent.sh                quick  60   apps/polkit
 polkit-dialog.sh               test   300  apps/polkit
@@ -274,8 +281,10 @@ store-apps-files.py            part   -    store-apps.sh
 run.sh                         part   -    run-test.sh
 savers.sh                      test   600  apps/savers
 ready-dock.sh                  test   900  shell/ready.h,shell/g4-shell.c,shell/g4ready.h,apps/wm,apps/calculator/linger.h
+ready-fade.py                  part   -    ready-fade.sh
+ready-fade.sh                  test   900  shell/g4-compositor.c,apps/wm
 ready-files.sh                 test   600  apps/files,shell/ready.h,shell/g4-shell.c,apps/wm
-ready-lib.sh                   part   -    ready-dock.sh,ready-files.sh,ready-programs.sh
+ready-lib.sh                   part   -    logout-key.sh,ready-dock.sh,ready-fade.sh,ready-files.sh,ready-programs.sh
 ready-programs.sh              test   600  apps/calculator,apps/text,apps/notes,apps/settings,apps/wm
 ready-same.py                  quick  60   shell/g4ready.h,apps/settings/g4ready.h,apps/calculator,apps/files,apps/text,apps/notes,apps/guide,apps/lathe,apps/settings/linger.h,apps/stickies,apps/wm/wm.h,shell/g4-compositor.c
 screen-sizes.sh                look   -    shell
@@ -334,6 +343,7 @@ settings-large-text.sh         test   600  apps/settings
 network-address.py             test   180  apps/settings/helper.c,apps/settings/ipv4.h,branding/system/dhcpcd.conf
 gtk-handlers-answer.py         quick  60   apps,shell,help,installer
 gtk-hidden-pointer.sh          hand   -    forge/portage/patches/x11-libs/gtk+:3      # FOLDER: a GTK of ours, built for the machine it runs on; the machine's own has these faults
+gtk-text-widths.sh             hand   -    forge/portage/patches/x11-libs/gtk+:3      # FOLDER: a GTK of ours, built for the machine it runs on; the machine's own has this fault
 settings-panes.py              quick  60   apps/settings,shell/search.h
 settings-two-fingers.sh        test   600  apps/settings
 settings-wallpapers.sh         look   -    apps/settings,branding/art/wallpapers
@@ -518,13 +528,16 @@ store-app.sh                   look   -    shell/g4-store.c
 store-conf-check.sh            quick  60   shell/store.conf
 store-list-renewed.sh          test   300  shell/g4-store.c
 store-logic.sh                 quick  60   shell/g4-store.c,installer/g4
+store-more.sh                 test   60   shell/g4-store.c
 store-needed-check.sh          test   600  shell/store.conf,forge/release.sh
 store-open-names-test.py       quick  60   shell/store.conf,forge/release.sh
 store-open.sh                  quick  60   shell/g4-store.c
 store-pictures.sh              test   300  shell/g4-store.c
 
 # --- The Browser
+browser-after-sleep.py         test   300  browser
 browser-blocker.sh             test   600  browser
+browser-blur-rim.py            hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit some of its rounds say BAD, and rightly
 browser-blurred-picture.py     hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another one on a G4 its times at the end say BAD, and rightly
 browser-boot.sh                hand   -    browser                    # full-run.sh runs it: an emulated Mac
 browser-checks.py              hand   -    browser                    # the live preview (scripts/preview.sh start)
@@ -536,6 +549,7 @@ browser-disc.sh                hand   -    browser                    # a disc a
 browser-drag-past-quote.py     hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit four of its rounds say BAD, and rightly
 browser-drive.py               hand   -    browser                    # the live preview (scripts/preview.sh start)
 browser-film-changes-size.py   test   900  browser,forge/portage/patches       # BROWSER=PATH with our engine
+browser-film-shown.py          test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine; without, only the pictures
 browser-give-way.py            test   300  browser
 browser-held-keys.py           hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its rounds on slow pages say BAD, and rightly
 browser-import.sh              quick  60   browser
@@ -546,6 +560,9 @@ browser-light-sites.py         quick  60   browser                    # --online
 browser-light-way.py           test   900  browser
 browser-links-ahead.py         quick  60   browser
 browser-no-answer.py           test   900  browser
+browser-page-ends.c            part   -    browser-page-ends.py,browser-page-ends-g4.sh
+browser-page-ends-g4.sh        test   180  browser/lastwords.h      # the G4's own code, under qemu-ppc
+browser-page-ends.py           test   480  browser
 browser-pages-first.sh         test   300  browser
 browser-reader-look.sh         quick  60   browser
 browser-reader.sh              test   600  browser
@@ -557,6 +574,7 @@ browser-smoke.sh               look   -    browser
 browser-standstill.py          test   900  browser
 browser-start-page.py          test   600  browser
 browser-putaway.sh             hand   -    browser/putaway.h,branding/system/zram-init.conf      # VMLINUX [MB [MB-OF-THE-PAGE]]: our kernel, in an emulated G4
+browser-streams.py             hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its round with events says BAD, and rightly
 browser-tabs-sleep.py          test   1800 browser
 browser_test.py                part   -    browser-checks.py,browser-drive.py
 webkit-be.sh                   test   900  browser,forge/portage/patches

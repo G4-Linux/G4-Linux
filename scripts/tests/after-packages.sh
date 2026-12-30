@@ -68,7 +68,7 @@ case " $* " in
 	has two || { echo "/* new */" > "$t/widgets.css"; step two postinst; step two postrm; done_ two; }
 	has three || { launcher "Game Three" three; schema three; step three postinst; strings "$s/gschemas.compiled" | grep -q three || echo "three's settings aren't known"
 		rm -f "$a/old.desktop" "$s/old.gschema.xml"; step three postrm; done_ three; }
-	has four || { step four postinst; step four postrm; done_ four; } ;;
+	has four || { { grep -v ^Icon= "$a/one.desktop"; echo Icon=another; } > "$a/.new"; mv "$a/.new" "$a/one.desktop"; step four postinst; step four postrm; done_ four; } ;;
 *" --depclean "*) has gone || { rm -f "$a/gone.desktop"; step gone postrm; done_ gone; } ;;
 esac
 exit 0
@@ -105,7 +105,7 @@ all_done() { local a b; owed && return 1; a=$(files "$M"); rm -f "$M"/var/lib/g4
 
 # ---- The same as after each ----
 fresh; mv "$W/libexec/g4-after-packages" "$W/"; out=$(mac "g4-update --yes"); rc=$?; mv "$W/g4-after-packages" "$W/libexec/"; each=$(passes); want=$(files "$M"); steps=$(cat "$W/step")
-check "after each package, as before: $each times" '[ $rc = 0 ] && [ "$each" = 9 ] && [ -e "$M/Applications/Game Three.desktop" ] && [ ! -e "$M/Applications/Game old.desktop" ] && [ ! -e "$M/Applications/Game gone.desktop" ]'
+check "after each package, as before: $each times" '[ $rc = 0 ] && [ "$each" = 9 ] && [ -e "$M/Applications/Game Three.desktop" ] && grep -q another "$M/Applications/Game One.desktop" && [ ! -e "$M/Applications/Game old.desktop" ] && [ ! -e "$M/Applications/Game gone.desktop" ]'
 fresh; out=$(mac "g4-update --yes"); rc=$?; once=$(passes); have=$(files "$M")
 check "once for the update" '[ $rc = 0 ] && [ "$once" = 1 ] && ! owed && [[ "$out" == *"G4 Linux is now 27"* ]]'
 check "...and every file is the same" '[ "$have" = "$want" ]'
