@@ -86,6 +86,7 @@ static void apply_input(gboolean layout_too)
 		apply_keyboard_repeat(dpy, &p);
 	PointerReport r;
 	apply_pointers(dpy, &p, &r);
+	apply_two_fingers(&p);
 	XFlush(dpy);
 }
 
@@ -933,7 +934,8 @@ int main(int argc, char **argv)
 			if (e.type == GenericEvent && e.xcookie.extension == xi_opcode && XGetEventData(dpy, &e.xcookie)) {
 				if (e.xcookie.evtype == XI_HierarchyChanged) {
 					XIHierarchyEvent *h = e.xcookie.data;
-					if (h->flags & (XISlaveAdded | XIDeviceEnabled | XISlaveAttached))
+					/* (one that goes, too: the wheel of two fingers, if it went when it shouldn't have) */
+					if (h->flags & (XISlaveAdded | XIDeviceEnabled | XISlaveAttached | XISlaveRemoved))
 						input_at = now_ms() + 400;
 				}
 				XFreeEventData(dpy, &e.xcookie);

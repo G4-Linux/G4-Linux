@@ -19,6 +19,8 @@
  *                              input -> /var/lib/g4linux/login-wallpapers/LOGIN.png
  *   login-wallpaper-remove     and taking it away
  *   brightness DEVICE LEVEL    /sys/class/backlight/DEVICE/brightness (where elogind can't)
+ *   two-finger-scroll on|off   the kernel's switch for two fingers that scroll on an ADB trackpad,
+ *                              /sys/module/adbhid/parameters/two_finger_scroll: until the Mac restarts
  *   keyboard LAYOUT            the login screen's and console's keyboard (g4-setup --keyboard)
  *   auto-update on|off         /etc/g4linux/update.conf's AUTO_UPDATE= (Software Update keeps the
  *                              Mac up to date by itself: /etc/cron.daily/g4-auto-update reads it)
@@ -72,6 +74,7 @@
 #define PICTURES ROOT "/var/lib/g4linux/pictures"
 #define LOGIN_WALLPAPERS ROOT "/var/lib/g4linux/login-wallpapers"
 #define BACKLIGHT ROOT "/sys/class/backlight"
+#define ADBHID ROOT "/sys/module/adbhid/parameters"
 #define IWD_DIR ROOT "/var/lib/iwd"
 /* Ordinary accounts' uids, as /etc/login.defs has them (the forge VM's tests start lower). */
 #ifndef FIRST_UID
@@ -122,7 +125,7 @@ static __attribute__((noreturn)) void usage(void)
 	fputs("usage: pkexec g4-settings-helper timezone ZONE | network-time on|off | set-time SECONDS |\n"
 	      "         autologin on|off | real-name NAME | picture < PNG | picture-remove |\n"
 	      "         login-wallpaper < PNG | login-wallpaper-remove |\n"
-	      "         brightness DEVICE LEVEL | keyboard LAYOUT | auto-update on|off |\n"
+	      "         brightness DEVICE LEVEL | two-finger-scroll on|off | keyboard LAYOUT | auto-update on|off |\n"
 	      "         graphics-chip on|off | graphics-chip-answer keep|back |\n"
 	      "         wifi-password NAME |\n"
 	      "         date-time timezone ZONE | date-time network-time on|off | date-time set-time SECONDS |\n"
@@ -676,6 +679,21 @@ static void brightness(const char *dev, const char *level)
 	close(fd);
 }
 
+/* ---- two-finger-scroll ---- */
+
+static void two_finger_scroll(bool on)
+{
+	FILE *f = fopen(ADBHID "/two_finger_pads", "re");
+	int pads = 0;
+	if (!f || fscanf(f, "%d", &pads) != 1 || pads < 1)
+		fail("this Mac's trackpad can't tell two fingers from one");
+	fclose(f);
+	int fd = open(ADBHID "/two_finger_scroll", O_WRONLY | O_CLOEXEC);
+	if (fd < 0 || write(fd, on ? "1" : "0", 1) != 1)
+		fail("can't change what two fingers do: %s", strerror(errno));
+	close(fd);
+}
+
 /* ---- keyboard ---- */
 
 static void keyboard(const char *layout)
@@ -888,7 +906,7 @@ int main(int argc, char **argv)
 	/* Each task's arguments, exactly. */
 	struct { const char *op; int args; } ops[] = {
 		{"timezone", 1}, {"network-time", 1}, {"set-time", 1}, {"autologin", 1}, {"real-name", 1},
-		{"picture", 0}, {"picture-remove", 0}, {"brightness", 2}, {"keyboard", 1}, {"auto-update", 1}, {"graphics-chip", 1}, {"graphics-chip-answer", 1},
+		{"picture", 0}, {"picture-remove", 0}, {"brightness", 2}, {"keyboard", 1}, {"auto-update", 1}, {"two-finger-scroll", 1}, {"graphics-chip", 1}, {"graphics-chip-answer", 1},
 		{"login-wallpaper", 0}, {"login-wallpaper-remove", 0}, {"wifi-password", 1}, {"date-time", 2},
 		{"printer-add", 3}, {"printer-remove", 1}, {"printer-pause", 1}, {"printer-resume", 1}, {"paper-size", 1},
 	};
@@ -900,7 +918,8 @@ int main(int argc, char **argv)
 		usage();
 	const char *a = argc > 2 ? argv[2] : "";
 	bool on = !strcmp(a, "on");
-	if ((!strcmp(op, "network-time") || !strcmp(op, "autologin") || !strcmp(op, "auto-update") || !strcmp(op, "graphics-chip")) && !on && strcmp(a, "off"))
+	if ((!strcmp(op, "network-time") || !strcmp(op, "autologin") || !strcmp(op, "auto-update") || !strcmp(op, "graphics-chip") ||
+	     !strcmp(op, "two-finger-scroll")) && !on && strcmp(a, "off"))
 		usage();
 	if (!strcmp(op, "graphics-chip") || !strcmp(op, "graphics-chip-answer")) {
 		bool choose = !op[13];
@@ -941,6 +960,8 @@ int main(int argc, char **argv)
 		login_wallpaper_remove();
 	else if (!strcmp(op, "brightness"))
 		brightness(a, argv[3]);
+	else if (!strcmp(op, "two-finger-scroll"))
+		two_finger_scroll(on);
 	else if (!strcmp(op, "keyboard"))
 		keyboard(a);
 	else if (!strcmp(op, "auto-update"))

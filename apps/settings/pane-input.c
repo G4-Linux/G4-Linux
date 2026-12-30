@@ -17,6 +17,7 @@
 static Display *dpy;
 static InputPrefs prefs;
 static GtkWidget *rate_scale, *delay_scale, *layout_combo, *login_button, *tap_switch, *speed_scale, *natural_switch, *natural_row, *natural_note;
+static GtkWidget *two_row, *two_switch, *two_note;
 static GtkWidget *pad_note, *enter_note;
 static gboolean filling;
 static guint save_timer;
@@ -141,6 +142,62 @@ static void on_pointer(void)
 static void on_switch(GObject *o, GParamSpec *ps, gpointer u) { (void)o; (void)ps; (void)u; on_pointer(); }
 static void on_speed(GtkRange *r, gpointer u) { (void)r; (void)u; on_pointer(); }
 
+/* Two fingers that scroll: root's to change (the helper), at once and with no password. One change at a time, and
+ * then another if the switch was turned again meanwhile, so that what it says last is what is so. */
+static gboolean two_busy, two_asked;
+static void two_fingers_change(void);
+
+/* Kept at once, as g4-settingsd looks at the file when the wheel comes; and alone, the account's other lines as they are. */
+static void two_fingers_keep(gboolean on)
+{
+	InputPrefs two = {.set = PREF_TWO_FINGERS, .two_finger_scroll = on};
+	prefs.set |= PREF_TWO_FINGERS;
+	prefs.two_finger_scroll = on;
+	if (!input_prefs_save(&two))
+		message(_("Your keyboard and trackpad settings couldn't be saved."), "~/.config/g4linux/input couldn't be written.");
+}
+
+static void on_two_done(gboolean ok, const char *error, gpointer u)
+{
+	(void)u;
+	two_busy = FALSE;
+	if (ok && prefs.two_finger_scroll != two_asked) {
+		two_fingers_change();
+	} else if (!ok) {
+		/* The switch says what is so, and that is kept. */
+		two_fingers_keep(two_fingers_now() == 1);
+		filling = TRUE;
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(two_switch), prefs.two_finger_scroll);
+		filling = FALSE;
+		if (error)
+			message(_("What two fingers do couldn't be changed."), error);
+	}
+}
+
+static void two_fingers_change(void)
+{
+	if (two_busy)
+		return;
+	two_busy = TRUE;
+	two_asked = prefs.two_finger_scroll;
+	const char *args[] = {"two-finger-scroll", two_asked ? "on" : "off", NULL};
+	run_helper(args, NULL, on_two_done, NULL);
+}
+
+static void on_two(GObject *o, GParamSpec *ps, gpointer u)
+{
+	(void)o; (void)ps; (void)u;
+	if (filling)
+		return;
+	two_fingers_keep(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(two_switch)));
+	two_fingers_change();
+	/* (now there's something that scrolls, and its wheel gets this as it comes) */
+	if (prefs.two_finger_scroll) {
+		row_set_visible(natural_row, TRUE);
+		gtk_widget_set_visible(natural_note, TRUE);
+	}
+}
+
 void input_shown(void)
 {
 	filling = TRUE;
@@ -180,6 +237,12 @@ void input_shown(void)
 	gtk_range_set_value(GTK_RANGE(speed_scale), prefs.tracking_speed);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(natural_switch), prefs.natural_scrolling);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(control_switch), prefs.control_click);
+	/* Only where the trackpad can: the 2005 ones do it without being asked, the oldest never. */
+	int two = two_fingers_now();
+	prefs.two_finger_scroll = (file.set & PREF_TWO_FINGERS) ? file.two_finger_scroll : two == 1;
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(two_switch), prefs.two_finger_scroll);
+	row_set_visible(two_row, two >= 0);
+	gtk_widget_set_visible(two_note, two >= 0);
 	gtk_widget_set_sensitive(control_switch, r.control_clicks > 0);
 	gtk_widget_set_sensitive(tap_switch, r.touchpads > 0 || r.adb_trackpad);
 	gtk_widget_set_sensitive(speed_scale, r.pointers > 0);
@@ -324,17 +387,23 @@ GtkWidget *input_build(void)
 	group_row(g, _("Tracking speed"), slider_new(-100, 100, 5, _("Slow"), _("Fast"), &speed_scale));
 	gtk_scale_add_mark(GTK_SCALE(speed_scale), 0, GTK_POS_BOTTOM, NULL);
 	g_signal_connect(speed_scale, "value-changed", G_CALLBACK(on_speed), NULL);
+	two_switch = switch_new(FALSE, G_CALLBACK(on_two), NULL);
+	two_row = group_row(g, _("Scroll with two fingers"), two_switch);
 	natural_switch = switch_new(FALSE, G_CALLBACK(on_switch), NULL);
 	natural_row = group_row(g, _("Natural scrolling"), natural_switch);
 	control_switch = switch_new(TRUE, G_CALLBACK(on_switch), NULL);
 	group_row(g, _("Right-click by holding Control"), control_switch);
 	pad_note = row_note(page, "");
+	two_note = row_note(page, _("To scroll, lay two fingers side by side on the trackpad and move them up, down or across."));
+	gtk_widget_set_no_show_all(two_note, TRUE);
 	natural_note = row_note(page, _("Natural scrolling: the page moves the way your fingers do, as on a touch screen."));
 	gtk_widget_show_all(natural_row);
 	gtk_widget_set_no_show_all(natural_row, TRUE);      /* (input_shown says) */
 	gtk_widget_set_no_show_all(natural_note, TRUE);
 	row_note(page, _("Holding Control as you click is a right-click with a mouse too. In a list, Command-click adds to what's chosen. "
 			 "Emulators, remote screens and full-screen games get the click as it is."));
+	/* (a row hidden stays so when the page is shown: show_all happened already) */
+	gtk_widget_show_all(page);
 	input_shown();
 	return page;
 }

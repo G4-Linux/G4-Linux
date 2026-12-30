@@ -126,7 +126,8 @@ written.
   **Control** and **Shift** and press **U**, type the number, then press the space bar.
   € is 20ac, ā 0101, ē 0113, ī 012b, ō 014d and ū 016b.
 - **Scroll** with the arrow keys, or with two fingers on the 2005 models'
-  trackpads.
+  trackpads. Some laptops from before 2005 can, too: if yours can, **Scroll with two
+  fingers** is in System Settings > Keyboard & Trackpad, off until you switch it on.
 
 | Keys | What they do |
 | --- | --- |

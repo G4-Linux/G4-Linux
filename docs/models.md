@@ -191,6 +191,19 @@ Notes on the desktops:
 
 G4 Linux turns tapping on (a choice made for the 12-inch) and natural scrolling off.
 
+**With linux/0106 an ADB trackpad that can tell two fingers from one can scroll with them.** Some laptops from before 2005 have one. The
+driver goes by register 1, which starts with `tpad` and ends in 04 then. That was read on two Macs, a PowerBook6,2 and
+a PowerBook5,5 (`74 70 61 64 01 90 03 04` on both); which others have it isn't known until theirs is read
+(`scripts/tests/adb-trackpad/probe.py`). What the PowerBook5,5's sends was read as well: five bytes a packet, a bit that says two fingers
+(which comes and goes while they move slowly, so scrolling lasts until the last finger is lifted), and leaps of the position as a finger lands or
+lifts, which are left out. Nobody has scrolled with it on a real Mac yet. The switch is
+`/sys/module/adbhid/parameters/two_finger_scroll`, off unless somebody turns it on, and then nothing is
+otherwise than before. `two_finger_pads` beside it says how many trackpads can, `two_finger_step` how far fingers go for
+a step of a wheel (60 of the pad's 400 to the inch). With it on there's a second input device, "ADB trackpad scrolling", a
+wheel and nothing else; the pointer, the button and tapping go on as they were, and nothing is written to the trackpad.
+System Settings shows the switch only where it can work, and keeps it for each account; g4-settingsd sets it at login, off for
+an account that never chose. `scripts/tests/adb-trackpad` has the tests, and `trial.sh` for a real Mac.
+
 **Proposal (patch 20, the 2005 models): pause the trackpad while typing.** libinput's
 disable-while-typing pairs a trackpad only with a keyboard it knows is built in. Its own
 quirk for Apple's internal keyboards matches by the name later Macs give it; appletouch's
