@@ -1,0 +1,72 @@
+G4 Linux: the last smoothing of a film can be left out (gst-plugins-libav 1.26.11)
+
+FFmpeg can leave out H.264's loop filter, for all pictures or only for those that no other is built on
+("non-ref"); there an error can't grow. GStreamer had no way to ask for it. This gives its FFmpeg
+video decoders the property skip-loop-filter, with the values of skip-frame; as it comes
+nothing is left out. Our engine's patch 0300 asks for "non-ref" on a Mac with one processor.
+
+Test: scripts/tests/gst-film-smoothing.sh. Under the plugin's own licence (LGPL 2 or later).
+
+--- a/ext/libav/gstavviddec.c
++++ b/ext/libav/gstavviddec.c
+@@ -65,6 +65,7 @@
+   PROP_OUTPUT_CORRUPT,
+   PROP_THREAD_TYPE,
+   PROP_STD_COMPLIANCE,
++  PROP_SKIP_LOOP_FILTER,
+   PROP_LAST
+ };
+ 
+@@ -326,6 +327,14 @@
+           "Which types of frames to skip during decoding",
+           GST_FFMPEGVIDDEC_TYPE_SKIPFRAME, 0,
+           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
++  /* The smoothing of a picture's blocks takes a quarter of the time H.264 needs on
++   * a slow processor. In pictures that no other is built on ("non-ref") an error
++   * can't grow. H.264, HEVC and VP8 heed it. */
++  g_object_class_install_property (gobject_class, PROP_SKIP_LOOP_FILTER,
++      g_param_spec_enum ("skip-loop-filter", "Skip loop filter",
++          "Which types of frames to leave without loop filter (deblocking)",
++          GST_FFMPEGVIDDEC_TYPE_SKIPFRAME, 0,
++          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+   g_object_class_install_property (gobject_class, PROP_LOWRES,
+       g_param_spec_enum ("lowres", "Low resolution",
+           "At which resolution to decode images",
+@@ -647,6 +656,7 @@
+   /* for slow cpus */
+   ffmpegdec->context->lowres = ffmpegdec->lowres;
+   ffmpegdec->context->skip_frame = ffmpegdec->skip_frame;
++  ffmpegdec->context->skip_loop_filter = ffmpegdec->skip_loop_filter;
+ 
+ 
+   query = gst_query_new_latency ();
+@@ -2788,6 +2798,9 @@
+     case PROP_SKIPFRAME:
+       ffmpegdec->skip_frame = g_value_get_enum (value);
+       break;
++    case PROP_SKIP_LOOP_FILTER:
++      ffmpegdec->skip_loop_filter = g_value_get_enum (value);
++      break;
+     case PROP_DIRECT_RENDERING:
+       ffmpegdec->direct_rendering = g_value_get_boolean (value);
+       break;
+@@ -2827,6 +2840,9 @@
+     case PROP_SKIPFRAME:
+       g_value_set_enum (value, ffmpegdec->skip_frame);
+       break;
++    case PROP_SKIP_LOOP_FILTER:
++      g_value_set_enum (value, ffmpegdec->skip_loop_filter);
++      break;
+     case PROP_DIRECT_RENDERING:
+       g_value_set_boolean (value, ffmpegdec->direct_rendering);
+       break;
+--- a/ext/libav/gstavviddec.h
++++ b/ext/libav/gstavviddec.h
+@@ -78,6 +78,7 @@
+ 
+   /* some properties */
+   enum AVDiscard skip_frame;
++  enum AVDiscard skip_loop_filter;
+   gint lowres;
+   gboolean direct_rendering;
+   int max_threads;
