@@ -32,12 +32,9 @@ ok "it was just like one made at the click" "$(same "$T/came.png" "$T/new.png")"
 closes; echo on > "$C/dock-ready"; word ready; ok "switched on: one waits" "$(waits_again && echo yes)" yes
 
 echo "It sleeps"; waits_again; sleep 3
-# (by thread: one that ends takes its count with it, and one that's new begins at nothing)
-threads() { local t; for t in /proc/$F/task/*; do awk -v t="${t##*/}" '/^voluntary/ {print t, $2}' "$t/status" 2>/dev/null; done; }
-woken() { threads > "$T/woken"; sleep "$1"; threads | awk 'NR == FNR {was[$1] = $2; next} {n += $2 - was[$1]} END {print n + 0}' "$T/woken" -; }
-n=$(woken 15); ok "nothing happens: woken at most once a second ($n times in 15 s)" "$([ "$n" -le 15 ] && echo yes)" yes
+n=$(own_wakes $F 15); ok "nothing happens: woken at most once a second ($n times in 15 s)" "$([ "$n" -le 15 ] && echo yes)" yes
 (while :; do echo line >> "$HOME/log.txt"; sleep .2; done) & L=$!; own_started $L; sleep 3
-n=$(woken 40); ok "a log is written in the folder all the time: no more than that ($n times in 40 s)" "$([ "$n" -le 40 ] && echo yes)" yes
+n=$(own_wakes $F 40); ok "a log is written in the folder all the time: no more than that ($n times in 40 s)" "$([ "$n" -le 40 ] && echo yes)" yes
 w=$(waits Files); mkdir "$HOME/Another since then"; at Files; xdotool click 1; until_ 10 is_listed Files; until_ 5 in_front "$w"; xdotool mousemove 5 400; sleep 1; kill $L; sleep 2; part "$w" "$T/news.png"
 closes; echo off > "$C/dock-ready"; word ready; sleep 1.5; at Files; xdotool click 1; until_ 10 is_listed Files; w=$(listed Files); until_ 5 in_front "$w"; xdotool mousemove 5 400; sleep 2; part "$w" "$T/new2.png"
 ok "clicked then: all that's new is there" "$(same "$T/news.png" "$T/new2.png")" 0; closes; rmdir "$HOME/Another since then"; rm "$HOME/log.txt"; echo on > "$C/dock-ready"; word ready; waits_again
