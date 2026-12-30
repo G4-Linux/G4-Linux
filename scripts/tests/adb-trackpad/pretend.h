@@ -53,6 +53,10 @@ static void spin(int d) { spinning += d; if (spinning < 0 || spinning > 1) { pri
 #define spin_lock_irq(l) spin(1)
 #define spin_unlock_irq(l) spin(-1)
 #define READ_ONCE(x) (x)
+/* the time, a thousandth of a second each; it runs over soon after the start */
+static unsigned long jiffies = -5000UL;
+#define msecs_to_jiffies(n) ((unsigned long)(n))
+#define time_after(a, b) ((long)((b) - (a)) < 0)
 #define min(a, b) ((a) < (b) ? (a) : (b))
 #define max(a, b) ((a) > (b) ? (a) : (b))
 #define clamp(v, l, h) min(max(v, l), h)

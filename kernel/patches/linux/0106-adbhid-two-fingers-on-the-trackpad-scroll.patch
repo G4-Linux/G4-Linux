@@ -9,12 +9,15 @@ With the new parameter two_finger_scroll on, what two fingers do turns a wheel i
 - The wheel is an input device of its own ("ADB trackpad scrolling"), there only while the parameter is on. It turns
   in parts of a step (REL_WHEEL_HI_RES), so that a page glides, and across as well (REL_HWHEEL_HI_RES).
 - What is nearly straight up and down stays so. Movement too small for a part of a step is kept for the next.
-- Two fingers that come down together scroll after three packets. If the second comes later than the first, it takes ten in a row
-  (a tenth of a second), and those at the pad's edge don't count: a thumb may only have brushed it.
+- Two fingers that come down together scroll at once: one packet that says two is enough, within 0.2 s of the first finger. With a light
+  touch the pad says it once or twice, and then only one finger until both are lifted. One finger alone never made it say two.
+- If the second comes later, it takes six such packets (0.06 s); each that says one finger takes one off, and those at the pad's edge
+  don't count: a thumb may only have brushed it. The pointer waits meanwhile. How far it went before the pad first said two stays.
 - Once it scrolls, it does until the last finger is lifted. With fingers that move slowly the pad says "one finger" again and again,
   for up to two seconds.
 - As a finger lands or lifts, the middle of what the pad feels jumps: the position leaps by up to 70 in a packet, and less and less in
-  the next few. While two fingers are or were on the pad, such a leap turns no wheel and doesn't move the pointer.
+  the next few. While two fingers are or were on the pad, such a leap turns no wheel and doesn't move the pointer, and whether
+  they go up and down or across is seen anew after it.
 - While the button is held, or a tap drags, everything is as it was.
 
 A packet had five bytes on the PowerBook5,5, not four as Apple's driver describes: the fifth has three more bits of each movement,
@@ -31,23 +34,27 @@ Nothing is written to the trackpad for any of this. Tapping goes on inside it, a
 Which bit means what was found in Apple's published driver for these trackpads (AppleADBMouse, in Darwin), and then in what a real
 one sent. None of that driver's code is here.
 
-Tested: scripts/tests/adb-trackpad: the driver itself on a pretend ADB, 73 checks (one finger, two, the change between them, a finger
-that brushes the pad, leaps, lifting, the button, tapping, a palm, packets of four and five bytes and of other lengths, trackpads that
-can't, sleep, keys). With the parameter off it does what the driver before did, call for call, on 60 pretend Macs with 3000 made-up
-packets each. 28 mistakes made on purpose are all noticed. The packets that a PowerBook5,5's trackpad sent, 5996 of them, went through
-it as well: with it off every one does what it did before; with it on, so do all touches of one finger, among them 85 seconds of ordinary
-use, and no wheel turns in them. Of 20 touches in which the pad said two fingers, 19 scroll, one of them
-the side of a hand, by a step. The other, a quick swipe, was told of the second finger too late, and moves the pointer.
+Tested: scripts/tests/adb-trackpad: the driver itself on a pretend ADB, 91 checks (one finger, two, the change between them, a finger
+that brushes the pad, a light touch, leaps, lifting, the button, tapping, a palm, packets of four and five bytes and of other lengths,
+trackpads that can't, sleep, keys). With the parameter off it does what the driver before did, call for call, on 60 pretend Macs with
+3000 made-up packets each. 42 mistakes made on purpose are all noticed. The packets that a PowerBook5,5's trackpad sent, 7924 of them,
+went through it as well: with it off every one does what it did before; with it on, so do all 80 touches of one finger, among them 85
+seconds of ordinary use, and no wheel turns in them. All 35 touches in which the pad said two fingers scroll, one of them the side of a
+hand, by a step, and the pointer doesn't move in any of them once the pad has said so.
 It compiles for a G4 without a warning.
-Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
+On a real Mac, a PowerBook5,5, two fingers scrolled with this driver as it was before the 0.2 s and the six packets were chosen (it took
+three in a row then, or ten). In 14 of 135 touches there it went on moving the pointer, or did so first, although the pad had said two.
+With the rules above all 14 scroll, going by what the pad said in them. In one more it said two only at the very end.
+Not tested: these rules on a real Mac. If the pad never says two in a touch, the pointer moves, as with one finger.
 
 --- a/drivers/macintosh/adbhid.c
 +++ b/drivers/macintosh/adbhid.c
-@@ -35,8 +35,12 @@
+@@ -35,8 +35,13 @@
   * Move to syfs
   */
  
 +#include <linux/bitops.h>
++#include <linux/jiffies.h>
 +#include <linux/minmax.h>
  #include <linux/module.h>
 +#include <linux/mutex.h>
@@ -56,12 +63,10 @@ Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
  #include <linux/init.h>
  #include <linux/notifier.h>
  #include <linux/input.h>
-@@ -205,10 +209,69 @@ static const u16 adb_to_linux_keycodes[128] = {
- 	/* 0x7d */ KEY_RIGHTCTRL,	/*  97 */
- 	/* 0x7e */ KEY_RIGHTMETA,	/* 126 */
+@@ -207,8 +212,66 @@ static const u16 adb_to_linux_keycodes[128] = {
  	/* 0x7f */ KEY_POWER,		/* 116 */
-+};
-+
+ };
+ 
 +/*
 + * Two fingers on the trackpad scroll.
 + *
@@ -86,9 +91,8 @@ Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
 +static int two_finger_step = 60;
 +
 +#define WHEEL_DETENT	120	/* REL_WHEEL_HI_RES has this many for a step of a wheel */
-+#define WHEEL_SURE	3	/* packets in a row until two fingers scroll, which came down together: */
-+#define WHEEL_TOGETHER	8	/* the second no later than so many after the first. Any later, */
-+#define WHEEL_SURE_LATE	10	/* and it takes so many: a thumb may only have brushed the pad */
++#define WHEEL_TOGETHER	200	/* ms. If the pad says two so soon, they came down together, and scroll */
++#define WHEEL_SURE	6	/* any later, and it must say so this often: a thumb may only have brushed it */
 +#define WHEEL_SETTLE	6	/* packets in which the position may leap, once a finger came or went */
 +#define WHEEL_LEAP	8	/* a leap: so much more than in the packet before, or another way */
 +#define WHEEL_DECIDE	8	/* movement after which it's up and down, or across */
@@ -101,9 +105,9 @@ Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
 +	char phys[40];
 +	bool scrolling;			/* until the last finger is lifted */
 +	bool two;			/* what the packet before said */
-+	bool late;			/* the second finger came later than the first */
-+	int packets;			/* of this touch, before it scrolls */
-+	int seen;			/* packets in a row with two fingers */
++	bool touched;			/* something lies on the pad, since: */
++	unsigned long since;		/* (jiffies) */
++	int seen;			/* how often it said two, late. Each packet that says one takes one off */
 +	int settle;			/* packets left in which the position may leap */
 +	int leap;			/* how large the leap's packet before was, or 0 */
 +	int last_x, last_y;		/* and the movement in it */
@@ -112,8 +116,8 @@ Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
 +	int way_x, way_y;		/* how far it went since then, back and forth alike */
 +	int rest_x, rest_y;		/* movement too small for a wheel so far */
 +	int detent_x, detent_y;		/* parts of a step of an ordinary wheel */
- };
- 
++};
++
 +/* Which devices there are, and which have a wheel. The spinlock is for hid->wheel alone,
 + * which the packets look at in the interrupt. */
 +static DEFINE_MUTEX(adbhid_mutex);
@@ -126,14 +130,10 @@ Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
  	int id;
  	int default_id;
  	int original_handler_id;
-@@ -398,9 +461,184 @@ adbhid_input_keycode(int id, int scancode, int repeat)
- 	} else
- 		pr_info("Unhandled ADB key (scancode %#02x) %s.\n", keycode,
- 			up_flag ? "released" : "pressed");
-+
-+}
-+
-+static void
+@@ -402,6 +465,196 @@ static void
+ }
+ 
+ static void
 +trackpad_wheel_turn(struct trackpad_wheel *w, int code, int code_hi_res, int movement,
 +		    int *rest, int *detent)
 +{
@@ -152,14 +152,21 @@ Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
 +	}
 +}
 +
++/* Whether it's up and down, or across, isn't known yet. */
++static void
++trackpad_wheel_way(struct trackpad_wheel *w)
++{
++	w->direction = WHEEL_UNDECIDED;
++	w->wait_x = w->wait_y = w->way_x = w->way_y = 0;
++}
++
 +static void
 +trackpad_wheel_begin(struct trackpad_wheel *w, bool scrolling)
 +{
++	trackpad_wheel_way(w);
 +	w->scrolling = scrolling;
-+	w->direction = WHEEL_UNDECIDED;
-+	w->wait_x = w->wait_y = w->way_x = w->way_y = 0;
 +	w->rest_x = w->rest_y = w->detent_x = w->detent_y = 0;
-+	w->packets = w->seen = 0;
++	w->seen = 0;
 +}
 +
 +/* Nothing is known of what lies on the pad: a new touch, or the end of one. */
@@ -167,7 +174,7 @@ Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
 +trackpad_wheel_forget(struct trackpad_wheel *w)
 +{
 +	trackpad_wheel_begin(w, false);
-+	w->two = w->late = false;
++	w->two = w->touched = false;
 +	w->settle = w->leap = w->last_x = w->last_y = 0;
 +}
 +
@@ -218,7 +225,8 @@ Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
 +	 */
 +	if (!(data[1] & data[2] & 0x80)) {
 +		trackpad_wheel_forget(w);
-+		w->packets = data[4] & 0x08 ? 0 : WHEEL_TOGETHER + 1;
++		w->touched = !(data[4] & 0x08);
++		w->since = jiffies - msecs_to_jiffies(WHEEL_TOGETHER) - 1;
 +		return false;
 +	}
 +
@@ -242,29 +250,36 @@ Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
 +	leaps = trackpad_leaps(w, two, x, y);
 +
 +	if (!w->scrolling) {
-+		if (w->packets <= WHEEL_TOGETHER)
-+			w->packets++;
++		if (!w->touched) {
++			w->touched = true;
++			w->since = jiffies;
++		}
 +		if (!two) {
-+			w->seen = 0;
++			if (w->seen)
++				w->seen--;
 +			return leaps;
 +		}
-+		if (!w->seen)
-+			w->late = w->packets > WHEEL_TOGETHER;
-+		/* A thumb that lies at the edge while a finger points. */
-+		if (w->late && !(data[3] & 0x80))
-+			return leaps;
-+		if (++w->seen < (w->late ? WHEEL_SURE_LATE : WHEEL_SURE))
-+			return leaps || !w->late;
++		if (time_after(jiffies, w->since + msecs_to_jiffies(WHEEL_TOGETHER))) {
++			/* A thumb that lies at the edge while a finger points. */
++			if (!(data[3] & 0x80))
++				return leaps;
++			/* Until it's sure, the pointer waits. */
++			if (++w->seen < WHEEL_SURE)
++				return true;
++		}
 +		trackpad_wheel_begin(w, true);
 +		return true;
 +	}
- 
++
 +	/*
 +	 * It scrolls until no finger is left, whatever is said of two: with fingers that move
 +	 * slowly the pad loses one of them for up to two seconds.
 +	 */
-+	if (leaps)
++	if (leaps) {
++		/* The drift before it, as the finger landed, says nothing of where both go. */
++		trackpad_wheel_way(w);
 +		return true;
++	}
 +
 +	/* A palm among them. */
 +	if (nb == 5 && !(data[3] & 0x08))
@@ -294,8 +309,8 @@ Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
 +		trackpad_wheel_turn(w, REL_HWHEEL, REL_HWHEEL_HI_RES, x, &w->rest_x, &w->detent_x);
 +	input_sync(w->input);
 +	return true;
- }
- 
++}
++
 +static bool
 +trackpad_scrolls(struct adbhid *hid, const unsigned char *data, int nb)
 +{
@@ -308,10 +323,11 @@ Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
 +	return taken;
 +}
 +
- static void
++static void
  adbhid_mouse_input(unsigned char *data, int nb, int autopoll)
  {
-@@ -458,6 +696,11 @@ adbhid_mouse_input(unsigned char *data, int nb, int au
+ 	int id = (data[0] >> 4) & 0x0f;
+@@ -458,6 +711,11 @@ adbhid_mouse_input(unsigned char *data, int nb, int au
  	switch (adbhid[id]->mouse_kind)
  	{
  	    case ADBMOUSE_TRACKPAD:
@@ -323,17 +339,18 @@ Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
  		data[1] = (data[1] & 0x7f) | ((data[1] & data[2]) & 0x80);
  		data[2] = data[2] | 0x80;
  		break;
-@@ -911,8 +1154,105 @@ adbhid_input_register(int id, int default_id, int orig
+@@ -910,9 +1168,106 @@ adbhid_input_register(int id, int default_id, int orig
+ 	adbhid[id] = NULL;
  	return err;
  }
- 
++
 +/* The wheel comes, and goes, with two_finger_scroll. (adbhid_mutex is held.) */
 +static int adbhid_wheel_register(struct adbhid *hid)
 +{
 +	struct trackpad_wheel *w = kzalloc_obj(struct trackpad_wheel);
 +	struct input_dev *dev = input_allocate_device();
 +	int err = -ENOMEM;
-+
+ 
 +	if (!w || !dev)
 +		goto fail;
 +
@@ -429,17 +446,17 @@ Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
  	input_unregister_device(adbhid[id]->input);
  	kfree(adbhid[id]->keycode);
  	kfree(adbhid[id]);
-@@ -953,6 +1293,9 @@ adbhid_probe(void)
+@@ -952,6 +1307,9 @@ adbhid_probe(void)
+ 	struct adb_request req;
  	int i, default_id, org_handler_id, cur_handler_id;
  	u16 reg = 0;
- 
++
 +	mutex_lock(&adbhid_mutex);
 +	two_finger_pads = 0;
-+
+ 
  	adb_register(ADB_MOUSE, 0, &mouse_ids, adbhid_mouse_input);
  	adb_register(ADB_KEYBOARD, 0, &keyboard_ids, adbhid_keyboard_input);
- 	adb_register(ADB_MISC, 0, &buttons_ids, adbhid_buttons_input);
-@@ -994,6 +1337,7 @@ adbhid_probe(void)
+@@ -994,6 +1352,7 @@ adbhid_probe(void)
  	for (i = 0; i < mouse_ids.nids; i++) {
  		int id = mouse_ids.id[i];
  		int mouse_kind;
@@ -447,7 +464,7 @@ Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
  		char *desc = "standard";
  
  		adb_get_infos(id, &default_id, &org_handler_id);
-@@ -1053,6 +1397,7 @@ adbhid_probe(void)
+@@ -1053,6 +1412,7 @@ adbhid_probe(void)
  			    (req.reply[3] == 0x61) && (req.reply[4] == 0x64)) {
  				mouse_kind = ADBMOUSE_TRACKPAD;
  				desc = "trackpad";
@@ -455,7 +472,7 @@ Not tested: this driver on a real Mac. Nobody has scrolled with it yet.
  				init_trackpad(id);
  			}
  			else if ((req.reply_len >= 4) &&
-@@ -1077,8 +1422,15 @@ adbhid_probe(void)
+@@ -1077,8 +1437,15 @@ adbhid_probe(void)
  		       desc, id, cur_handler_id);
  		reg |= adbhid_input_reregister(id, default_id, org_handler_id,
  					       cur_handler_id, mouse_kind);

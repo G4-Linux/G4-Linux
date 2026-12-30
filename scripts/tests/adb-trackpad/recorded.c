@@ -18,7 +18,7 @@ int main(int c, char **v)
 			unsigned char b[32] = { 0x3c }; int k = 1, left = 0; unsigned q; struct input_dev *p = named("ADB mouse"), *w = named("ADB trackpad scrolling");
 			for (e = h; k < 32 && sscanf(e, "%2x", &q) == 1; e += 2) b[k++] = q;
 			memset(p->wheels, 0, sizeof p->wheels); if (w) memset(w->wheels, 0, sizeof w->wheels);
-			at = 0; n = n; q = k < 5 ? 1 : b[4] & 8 ? 0 : b[4] & 0x80 ? 1 : 2; interrupt = 1; adbhid_mouse_input(b, k, 1); interrupt = 0; left = strstr(said, " 1 272 1") != NULL;
+			jiffies = step * 1000000UL + (unsigned long)(t * 1000 + .5); at = 0; q = k < 5 ? 1 : b[4] & 8 ? 0 : b[4] & 0x80 ? 1 : 2; interrupt = 1; adbhid_mouse_input(b, k, 1); interrupt = 0; left = strstr(said, " 1 272 1") != NULL;
 			printf("%d %.3f %u  %d %d %d  %d %d %d %d\n", step, t, q, p->wheels[REL_X], p->wheels[REL_Y], left, w ? w->wheels[REL_WHEEL_HI_RES] : 0, w ? w->wheels[REL_HWHEEL_HI_RES] : 0, w ? w->wheels[REL_WHEEL] : 0, w ? w->wheels[REL_HWHEEL] : 0);
 		}
 	}

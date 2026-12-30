@@ -195,8 +195,10 @@ G4 Linux turns tapping on (a choice made for the 12-inch) and natural scrolling 
 driver goes by register 1, which starts with `tpad` and ends in 04 then. That was read on two Macs, a PowerBook6,2 and
 a PowerBook5,5 (`74 70 61 64 01 90 03 04` on both; an owner scrolls with two fingers on the 5,5); which others have it isn't known until theirs is read
 (`scripts/tests/adb-trackpad/probe.py`). What the PowerBook5,5's sends was read as well: five bytes a packet, a bit that says two fingers
-(which comes and goes while they move slowly, so scrolling lasts until the last finger is lifted), and leaps of the position as a finger lands or
-lifts, which are left out. Nobody has scrolled with it on a real Mac yet. The switch is
+(which comes and goes while they move slowly, and with a light touch is said only once or twice, so scrolling lasts until the last finger is lifted),
+and leaps of the position as a finger lands or lifts, which are left out. It has scrolled on that PowerBook5,5. Now and then it moved the
+pointer there instead, since it waited for three packets in a row that say two, and ten if the second finger came later; now one is enough
+within 0.2 s of the first finger, and six after that. If the pad never says two in a touch, the pointer moves. The switch is
 `/sys/module/adbhid/parameters/two_finger_scroll`, off unless somebody turns it on, and then nothing is
 otherwise than before. `two_finger_pads` beside it says how many trackpads can, `two_finger_step` how far fingers go for
 a step of a wheel (60 of the pad's 400 to the inch). With it on there's a second input device, "ADB trackpad scrolling", a

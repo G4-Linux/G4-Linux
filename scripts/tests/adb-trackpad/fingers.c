@@ -10,12 +10,12 @@ static struct input_dev *named(const char *n) { int i; for (i = 0; i < 16; i++) 
 #define wheel() named("ADB trackpad scrolling")
 static void clear(void) { at = 0; said[0] = 0; px = py = scrolled_x = scrolled_y = steps_x = steps_y = 0; }
 static int five = 1;      /* packets of five bytes, as a PowerBook5,5 sends them; or of four */
-/* one packet as the pad sends it; what the desktop would have of it is added up */
+/* one packet as the pad sends it, every hundredth of a second; what the desktop would have of it is added up */
 static void bytes(unsigned char *b, int n)
 {
 	struct input_dev *p = pointer(), *w = wheel(); size_t from = at; char *s;
 	memset(p->wheels, 0, sizeof p->wheels); if (w) memset(w->wheels, 0, sizeof w->wheels);
-	interrupt = 1; adbhid_mouse_input(b, n, 1); interrupt = 0;
+	jiffies += 10; interrupt = 1; adbhid_mouse_input(b, n, 1); interrupt = 0;
 	px += p->wheels[REL_X]; py += p->wheels[REL_Y]; if (w) { scrolled_y += w->wheels[REL_WHEEL_HI_RES]; scrolled_x += w->wheels[REL_HWHEEL_HI_RES]; steps_y += w->wheels[REL_WHEEL]; steps_x += w->wheels[REL_HWHEEL]; }
 	for (s = said + from; (s = strstr(s, " 1 272 ")); s++) left = s[7] == '1';
 }
@@ -38,8 +38,8 @@ int main(void)
 	is("on again: no second one", !turn("1") && strstr(said, "+ ") == strrchr(said, '+')); clear();
 
 	many(30, 4, -3, ONE); is("one finger points as ever", px == 120 && py == -90 && !scrolled_y && !scrolled_x);
-	lift(); many(3, 2, 2, TWO); is("two fingers land: nothing moves at first", !px && !py && !scrolled_y && !scrolled_x);
-	many(24, 0, 5, TWO); is("two fingers go down 120: the wheel turns two steps down, the pointer stays", !px && !py && scrolled_y == -240 && steps_y == -2 && !scrolled_x);
+	lift(); many(2, 2, 2, TWO); is("two fingers land: nothing moves at first", !px && !py && !scrolled_y && !scrolled_x);
+	lift(); go(0, 0, TWO); many(24, 0, 5, TWO); is("two fingers go down 120: the wheel turns two steps down, the pointer stays", !px && !py && scrolled_y == -240 && steps_y == -2 && !scrolled_x);
 	many(24, 0, -5, TWO); is("and back up", scrolled_y == 0 && steps_y == 0 && !py);
 	clear(); many(200, 0, 1, TWO); is("slowly, 1 at a time: nothing is lost", scrolled_y == -400 && steps_y >= -4 && steps_y <= -3);
 	two_finger_step = 700; clear(); many(700, 0, 1, TWO); is("far slower than one part of a step: nothing is lost either", scrolled_y >= -121 && scrolled_y <= -119); two_finger_step = 60;
@@ -53,25 +53,43 @@ int main(void)
 	lift(); many(10, 0, 0, TWO); many(4, -300, 0, TWO); is("the same to the left", scrolled_x == -2400);
 
 	/* a second finger comes to the first, and what the position does then: made-up runs, of the shape that a PowerBook5,5 sent */
-	lift(); many(20, 3, 0, ONE); many(4, 1, 0, TWO); is("a second contact for a moment, late: no scrolling, the pointer goes on", px == 64 && !scrolled_y && !scrolled_x); many(10, 3, 0, ONE); is("and after it", px == 94 && !scrolled_x);
-	lift(); many(20, 3, 0, ONE); many(9, 0, 4, TWO); is("not yet after nine packets", !scrolled_y && py == 36); many(16, 0, 4, TWO); is("but a second finger that stays scrolls", scrolled_y == -120 && py == 36);
-	lift(); many(20, 3, 0, ONE); many(60, 1, 1, TWO | EDGE); is("a thumb that lies at the edge while a finger points: it goes on pointing", px == 120 && py == 60 && !scrolled_y && !scrolled_x);
+	for (i = 1; i < 6; i++) {
+		int waits; char what[120]; lift(); many(30, 3, 0, ONE); many(i, 1, 1, TWO); waits = px == 90 && !py; many(30, 3, 0, ONE); many(i, 1, 1, TWO); many(100, 3, 0, ONE);
+		sprintf(what, "a second contact for %d packets, late, and again: no scrolling, the pointer waits so long and goes on", i); is(what, waits && px == 480 && !py && !scrolled_y && !scrolled_x);
+	}
+	lift(); many(30, 3, 0, ONE); many(6, 0, 4, TWO); is("late, six packets: nothing has moved yet", !scrolled_y && !py); many(15, 0, 4, TWO); is("but a second finger that stays scrolls", scrolled_y == -120 && !py && px == 90);
+	lift(); many(30, 3, 0, ONE); many(4, 0, 4, TWO); go(0, 4, ONE); many(3, 0, 4, TWO); many(15, 0, 4, TWO); is("late, and the pad loses one of them for a packet: it takes one off, it doesn't start again", scrolled_y == -120 && py == 4);
+	lift(); many(20, 3, 0, ONE); go(0, 4, TWO); many(15, 0, 4, ONE); is("0.2 s after the first: they came down together, and one packet is enough", scrolled_y == -120 && !py && px == 60);
+	lift(); many(21, 3, 0, ONE); go(0, 4, TWO); many(15, 0, 4, ONE); is("any later: it isn't", !scrolled_y && py == 60);
+	lift(); go(0, 0, ONE); go(-2, 0, TWO); many(60, 0, 4, ONE); is("a light touch, the pad says two only once: it scrolls until it's lifted", scrolled_y == -480 && !py && !px);
+	lift(); go(0, 0, ONE); jiffies += 2000; many(5, 3, 0, TWO); many(20, 3, 0, ONE); is("a finger that lay still for two seconds, and a thumb brushes the pad: no scrolling", !scrolled_x && px == 60);
+	lift(); go(0, 0, ONE); go(0, 0, TWO); jiffies += 2000; many(15, 0, 4, ONE); is("two that lay still together: they scroll", scrolled_y == -120 && !py);
+	lift(); many(30, 3, 0, ONE); many(4, 0, 0, TWO); lift(); go(0, 0, ONE); jiffies += 300; many(4, 0, 0, TWO); many(20, 0, 4, ONE); is("a thumb that brushes the pad in one touch and in the next: not added up", !scrolled_y && py == 80);
+	lift(); jiffies = -50UL; go(0, 0, ONE); go(0, 0, TWO); many(15, 0, 4, ONE); is("as the clock runs over: they came down together all the same", scrolled_y == -120 && !py);
+	lift(); go(0, 0, NONE | BUTTON); go(0, 0, TWO); many(15, 0, 4, ONE); is("the button without a finger, then two: at once", scrolled_y == -120 && !py);
+	lift(); go(0, 0, TWO); go(0, 0, NONE); jiffies += 150; many(30, 0, 4, ONE); is("one finger, soon after two were lifted: it points", py == 120 && !scrolled_y);
+	lift(); many(30, 3, 0, ONE); go(0, 0, NONE); clear(); go(0, 0, ONE); go(0, 0, TWO); many(15, 0, 4, TWO); is("two, soon after one finger that pointed: they scroll at once", scrolled_y == -120 && !py);
+	lift(); many(30, 2, 0, ONE); many(60, 1, 1, TWO | EDGE); is("a thumb that lies at the edge while a finger points: it goes on pointing", px == 120 && py == 60 && !left && !scrolled_y && !scrolled_x);
 	lift(); many(5, 1, 0, ONE); many(3, 0, 0, TWO); many(20, 0, 6, TWO); is("the second a little after the first: at once", scrolled_y == -240 && px == 5);
-	lift(); many(20, 2, 0, ONE); { static const int l[][2] = { {5, -3}, {29, -24}, {20, -16}, {12, -11}, {8, -7}, {5, -3}, {3, -1} }; for (i = 0; i < 7; i++) go(l[i][0], l[i][1], TWO); } is("the leap as a second finger lands doesn't move the pointer", px == 45 && py == -3 && !scrolled_x && !scrolled_y);
-	{ static const int l[][2] = { {-9, 0}, {-48, 4}, {-32, 3}, {-21, 1}, {-13, 2}, {-8, 1}, {-5, 0}, {-2, 0} }; for (i = 0; i < 8; i++) go(l[i][0], l[i][1], ONE); } is("nor the leap back as it goes", px == 45 && py == -3 && !scrolled_x); many(10, 2, 0, ONE); is("then it points as before", px == 65);
+	lift(); many(30, 2, 0, ONE); { static const int l[][2] = { {5, -3}, {29, -24}, {20, -16}, {12, -11}, {8, -7}, {5, -3}, {3, -1} }; for (i = 0; i < 7; i++) go(l[i][0], l[i][1], TWO); } is("the leap as a second finger lands doesn't move the pointer", px == 60 && !py && !scrolled_x && !scrolled_y);
+	{ static const int l[][2] = { {-1, 0}, {-48, 4}, {-32, 3}, {-21, 1}, {-13, 2}, {-8, 1}, {-5, 0}, {-2, 0} }; for (i = 0; i < 8; i++) go(l[i][0], l[i][1], ONE); } is("it scrolls by then, and the leap back as it goes turns nothing", px == 60 && !py && !scrolled_x);
+	lift(); many(30, 2, 0, ONE); many(3, 1, 0, TWO); { static const int l[][2] = { {-1, 0}, {-48, 4}, {-32, 3}, {-21, 1}, {-13, 2}, {-8, 1}, {-5, 0}, {-2, 0} }; for (i = 0; i < 8; i++) go(l[i][0], l[i][1], ONE); } is("nor does the leap of a thumb that goes again move the pointer", px == 59 && !py && !scrolled_x); many(10, 2, 0, ONE); is("then it points as before", px == 79);
 	lift(); many(3, 0, 0, TWO); many(20, 0, 6, TWO); i = scrolled_y; { static const int l[][2] = { {3, 5}, {5, 1}, {47, -4}, {29, -2}, {18, -1} }; int k; for (k = 0; k < 5; k++) go(l[k][0], l[k][1], ONE); } go(0, 0, NONE); is("both lift, one first: the leap turns nothing", i == -240 && scrolled_y >= -252 && !scrolled_x && !px && !py);
 	lift(); many(3, 0, 0, TWO); many(20, 6, 0, TWO); i = scrolled_x; { static const int l[][2] = { {5, 0}, {66, 0}, {41, 0}, {20, -3}, {11, 0}, {4, 0} }; int k; for (k = 0; k < 6; k++) go(l[k][0], l[k][1], ONE); } go(0, 0, NONE); is("nor across", i == 240 && scrolled_x == 250 && !px);
+	lift(); go(0, 0, ONE); { static const int l[][2] = { {-2, 0}, {-3, 0}, {-5, 1}, {-29, 2}, {-18, 1}, {-11, 1}, {-6, 0}, {-2, 0} }; int k; for (k = 0; k < 8; k++) go(l[k][0], l[k][1], TWO); } go(0, 0, TWO); many(30, 0, 4, TWO); is("the drift as they land doesn't choose the direction: all of the way down is scrolled", scrolled_y == -240 && !px && !py && scrolled_x >= -30);
+	lift(); for (i = 0; i < 24; i++) go(0, 5, i % 6 < 3 ? TWO : ONE); is("the pad says two and one by turns from the start: it scrolls at once", scrolled_y == -230 && !py);
 	lift(); many(3, 0, 0, TWO); many(20, 6, 0, TWO); i = scrolled_x; many(3, 4, 0, ONE); many(4, 23, 0, ONE); go(0, 0, NONE); is("nor one that keeps its size for a few packets", i == 240 && scrolled_x == 264 && !px);
 	lift(); many(3, 0, 0, TWO); many(4, 0, 5, TWO); for (i = 1; i < 40; i++) go(0, i < 20 ? i : 40 - i, TWO); is("a quick swipe, faster and slower, isn't one", scrolled_y == -840);
 	lift(); many(3, 0, 0, TWO); for (i = 0; i < 40; i++) go(0, 3, i % 10 > 6 ? ONE : TWO); is("the pad loses one of the two now and then: it goes on scrolling, the pointer stays", !py && scrolled_y == -240);
 	lift(); many(3, 0, 0, TWO); many(8, 0, 3, TWO); many(190, 0, 1, ONE); many(8, 0, 3, TWO); is("and for two seconds: the same, nothing is lost", !py && scrolled_y == -476);
-	lift(); for (i = 0; i < 200; i++) go(0, 5, i % 10 == 9 ? TWO : ONE); is("it sees two for a moment, again and again: it goes on pointing", !scrolled_y && py == 1000);
+	lift(); many(30, 0, 0, ONE); for (i = 0; i < 200; i++) go(0, 5, i % 10 == 9 ? TWO : ONE); is("late, two for a moment again and again: it goes on pointing", !scrolled_y && py == 900);
+	lift(); many(30, 0, 0, ONE); for (i = 0; i < 200; i++) go(0, 5, i % 10 > 5 ? TWO | EDGE : ONE); is("and at the edge: the pointer doesn't even wait", !scrolled_y && py == 1000);
 	lift(); many(3, 0, 0, TWO); many(12, 0, 5, TWO); go(9, 9, NONE); is("both lift: what they did as they went moves nothing", !px && !py && scrolled_y == -120);
 	many(5, 2, 0, ONE); is("the next touch points at once", px == 10);
 	lift(); many(200, 30, -45, ONE); is("one finger, however fast: the pointer as ever", px == 6000 && py == -9000 && !scrolled_y);
 
 	lift(); many(3, 0, 0, TWO); many(10, 0, 6, TWO); clear(); many(10, 0, 6, TWO | BUTTON); is("the button held: no scrolling, the pointer as ever", !scrolled_y && py == 60 && left);
-	many(3, 0, 6, TWO); is("let go: said at once, and no scrolling yet", !left && !scrolled_y && py == 78); many(7, 0, 0, TWO); clear(); many(10, 0, 6, TWO); is("and it scrolls again, as late fingers do", scrolled_y == -120 && !py);
+	many(3, 0, 6, TWO); is("let go: said at once, and no scrolling yet", !left && !scrolled_y && py == 60); many(3, 0, 0, TWO); clear(); many(10, 0, 6, TWO); is("and it scrolls again, as late fingers do", scrolled_y == -120 && !py);
 	lift(); go(0, 0, ONE | TAP); is("a tap is a click", left); go(0, 0, NONE); is("and its end", !left);
 	many(5, 3, 0, ONE | TAP); is("tap and drag: the pointer moves, held", left && px == 15); go(0, 0, NONE);
 	lift(); many(5, 0, 5, TWO | TAP); is("two fingers that tap and drag: as ever", py == 25 && !scrolled_y && left); go(0, 0, NONE);
