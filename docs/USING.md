@@ -243,6 +243,8 @@ These are on the disc, and in Launchpad:
 - **Browser**, with tabs, an ad and tracker blocker, and a Reader that shows only the article.
   Its menu has two choices for the site you're on, both much quicker on a G4: **Always use Reader for
   this site**, and, for the few that have one, **Use this site's light edition**.
+  **Show pages as they were while they load**, in its Settings, is off until you choose it: a page you've
+  had before is there at once as a picture, with working links, until the new one has loaded.
   Middle-click a link to open it in a new tab. Downloads go to your Downloads folder.
   Its Settings choose what the first window shows, and whether there's a bar with your bookmarks. When a page doesn't
   answer for 15 seconds, a bar offers to wait or to stop it.
