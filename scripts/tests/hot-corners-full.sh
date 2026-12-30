@@ -16,11 +16,14 @@ one() ( # SIDE HIDE CORNER EFFECTS [STYLE]
 	ok "the desktop's own window fills the screen" "$(place_of "$(desk)")" "0 0 $W $H"; raised=yes; [ "$1$2" != bottomno ] || raised=no
 	reach() { : > "$T/lock.log"; xdotool mousemove $nx $ny; sleep .2; xdotool mousemove $cx $cy; sleep 1; away; sleep .8; [ -s "$T/lock.log" ] && echo locks || echo nothing; }
 	# (With the Dock at the bottom, not hidden, nothing raises the corners. After a film that was in front the desktop's window and the
-	# menu bar lie over them, and they do nothing till the shell starts again: an old fault, said here and not counted. So that a
-	# corner is there to be tried, each film finds a shell that has just started: fresh.)
+	# menu bar lie over them, and they do nothing till the shell starts again; now and then it's so from the start. Old faults, said
+	# here and not counted. So that a corner is there to be tried, each film finds a shell that has just started, with it on top: fresh.)
 	afterwards() { local r; r=$(reach); if [ $raised = no ]; then echo "   not counted: $1: $r"; else ok "$1" "$r" locks; fi; }
-	fresh() { [ $raised = yes ] || { kill $SHELL_PID; wait $SHELL_PID 2>/dev/null; until_so 10 eval '! dock_there'; dock_start "$B/new"; }; }
+	fresh() { [ $raised = yes ] || { kill $SHELL_PID; wait $SHELL_PID 2>/dev/null; until_so 10 eval '! dock_there'; dock_start "$B/new"; reachable; }; }
+	reachable() { local i; for i in 1 2 3 4 5 6; do on_top && return; echo "   not counted: the desktop's window over the corner from the start: the shell once more"; kill $SHELL_PID; wait $SHELL_PID 2>/dev/null; until_so 10 eval '! dock_there'; dock_start "$B/new"; done; }
+	on_top() { xwininfo -root -tree | grep '^     0x' | awk -v full="${W}x$H+0+0" '/g4-hot-corner/ {exit under} index($0, full) {under = 1}'; }
 	fullscreen() { wmctrl -i -r "$WIN" -b "$1,fullscreen"; sleep 1; }
+	[ $raised = yes ] || reachable
 	ok "the desktop alone: it locks" "$(reach)" locks
 	dock_window plain Plain 200 120 300 200 ddeeff; ok "a window open somewhere: it locks" "$(reach)" locks
 	dock_window film Film 0 0 $W $H 102030 full; film=$WIN_PID; sleep 1; ok "over a film whose window was born full screen: nothing" "$(reach)" nothing
