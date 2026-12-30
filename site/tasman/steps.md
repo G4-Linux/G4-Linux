@@ -37,6 +37,8 @@ Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times w
 - New: **Browser:** The first window opens with a page of one's own.
 - New: **Browser:** Bookmarks are on the start page.
 - New: **Browser:** A bookmarks bar, off at first.
+- New: **Browser:** A site's articles can always open in Reader, without loading the page around them.
+- New: **Browser:** It offers the light edition that a few news sites have. A CNN article is 623 KB there, not 5,307.
 - New: **Browser:** Bookmarks from Firefox, Chrome, Brave and Safari can be imported.
 - Faster: **Hard disks:** On the power adapter they no longer park their heads all the time, on a 17-inch PowerBook twice a minute. Now not once in 25.
 - Faster: **Network:** A question for a website's address that gets lost is asked again after one second, not five.
@@ -55,7 +57,7 @@ Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times w
 - Fixed: **Eject key:** The same for the key.
 - Fixed: **System Information:** It says so when there is no temperature sensor.
 - New: **Benchmark:** A page shows the road to the graphics chip, every clock on it, and measures how much it carries.
-- New: **App Store:** Scribus, FileZilla, Liferea, Sudoku and the Marathon trilogy, for owners to try first.
+- New: **App Store:** Inkscape, Scribus, FileZilla, Liferea, Sudoku and the Marathon trilogy, for owners to try first.
 - New: **Files:** The shared folders of a Windows PC, with Windows Sharing from the App Store.
 
 ## Update 22
