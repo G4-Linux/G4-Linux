@@ -47,7 +47,7 @@ section 8 says what its owner confirms.
 | PowerBook5,7 | 17", Jan 2005 | 1.67 GHz 7447A | Mobility Radeon 9700 (RV350) | 128 MB | 17" 1440x900; DVI (dual link) |
 | PowerBook5,8 | 15" hi-res, Oct 2005 | 1.67 GHz 7447A | Mobility Radeon 9700 (RV350) | 128 MB | 15.2" 1440x960; DVI (dual link) |
 | PowerBook5,9 | 17" hi-res, Oct 2005 | 1.67 GHz 7447A | Mobility Radeon 9700 (RV350) | 128 MB | 17" 1680x1050; DVI (dual link) |
-| PowerBook6,3 | iBook G4, Oct 2003 | 800/933 MHz 7455 | Mobility Radeon 9200 (RV280) | 32 MB | 12.1"/14.1" 1024x768; VGA out |
+| PowerBook6,3 | iBook G4, Oct 2003 | 800/933 MHz 7455 (an owner's: 998) | Mobility Radeon 9200 (RV280) | 32 MB | 12.1"/14.1" 1024x768; VGA out |
 | PowerBook6,5 | iBook G4, 2004 (a tester's 14") | 1-1.33 GHz 7447(A) | Mobility Radeon 9200 (RV280) | 32 MB | 12.1"/14.1" 1024x768; VGA out |
 | PowerBook6,7 | iBook G4, Jul 2005 | 1.33/1.42 GHz 7447A | Mobility Radeon 9550 (RV350) | 32 MB | 12.1"/14.1" 1024x768; VGA out |
 | PowerMac10,1 | Mac mini, Jan 2005 (a tester's; the Help mini) | 1.25/1.42 GHz 7447A | Radeon 9200 (RV280) | 32 MB | DVI-I: digital through the Radeon's own TMDS, VGA by adapter |
@@ -138,7 +138,7 @@ says what a given one has. Dual processors are marked "dual".
 | PowerMac3,5 | Power Mac G4 (QuickSilver), 2001 and 2002 | 733/867 MHz 7450, dual 800 (2001); 800/933 MHz 7455, dual 1 GHz (2002) | GeForce2 MX / GeForce4 MX 32-64 MB; or Radeon 7500 (the kernel's "G4 Silver" table), GeForce3, GeForce4 Ti | ADC, VGA or DVI |
 | PowerMac3,6 | Power Mac G4 (Mirrored Drive Doors), 2002 and 2003 (FireWire 800) | dual 867 MHz/1 GHz/1.25 GHz 7455 (2002); 1 GHz or dual 1.25/1.42 GHz (2003) | GeForce4 MX / Radeon 9000 Pro 64 MB; or GeForce4 Ti 4600, Radeon 9600 Pro / 9700 Pro / 9800 Pro | ADC, DVI |
 | PowerMac5,1 | Power Mac G4 Cube, Jul 2000 (and 2001) | 450/500 MHz 7400 | Rage 128 Pro 16 MB; or Radeon 32 MB, GeForce2 MX | ADC, VGA |
-| PowerMac4,2 | iMac G4 15-inch, 2002 | 700/800 MHz 7450 (an owner's: 700) | GeForce2 MX 32 MB (NV11, PCI 10de:0110, a ROM with BMP 5.16 and no table of outputs) | 15" LCD 1024x768, 65 MHz: its EDID is in the chip's own node, its transmitter listens to the second head (TMDS 04 = 0x88, SEL_CLK 0x50000; kernel 0123, 0126); mini-VGA (mirror) |
+| PowerMac4,2 | iMac G4 15-inch, 2002 | 700/800 MHz 7450 (an owner's: 700) | GeForce2 MX 32 MB (NV11, PCI 10de:0110, a ROM with BMP 5.16 and no table of outputs) | 15" LCD 1024x768, 65 MHz: its EDID is in the chip's own node, its transmitter listens to the second head (TMDS 04 = 0x88, SEL_CLK 0x50000; kernel 0123, 0126); its light: strength in 0x10f0, on and off by the pin at 0x60081c bit 0 (0x10f0's top bit does nothing there; kernel 0128); mini-VGA (mirror) |
 | PowerMac4,5 | iMac G4 17-inch, 2002 | 800 MHz G4 | GeForce4 MX 32 MB (NV17) | 17" LCD 1440x900; mini-VGA |
 | PowerMac6,1 | iMac G4 17-inch 1 GHz, early 2003 | 1 GHz 7455 | GeForce4 MX 64 MB | 17" LCD 1440x900; mini-VGA |
 | PowerMac6,3 | iMac G4 USB 2.0, late 2003 (15" 1 GHz, 17"/20" 1.25 GHz) | 1/1.25 GHz G4 (the 15": 7455) | 15": GeForce4 MX (NV18, PCI 10de:0189, seen in a report); 17" and 20": GeForce FX 5200 Ultra 64 MB (NV34: the 12-inch PowerBook's family) | 15" 1024x768, 17" 1440x900, 20" 1680x1050 LCD; mini-VGA |
@@ -152,7 +152,7 @@ says what a given one has. Dual processors are marked "dual".
 | PowerMac1,2 | Screamer: snd-powermac † | internal disk on a CMD646 PCI controller (pata_cmd64x), optical on Paddington (pata_macio) | USB 1.1, FireWire 400 † | BMAC 10/100 | the hardware's own | no; CUDA, not a PMU |
 | PowerMac3,1-3,3 | Screamer: snd-powermac | KeyLargo ATA-66 (pata_macio) | USB 1.1, FireWire 400 | sungem (10/100 on 3,1; Gigabit on 3,3) | the hardware's own | 3,1 no; 3,2 and 3,3 may sleep |
 | PowerMac3,4 | snd-aoa, device-id 14 (tas) | KeyLargo ATA-66 | USB 1.1, FireWire 400 | sungem, Gigabit | the hardware's own | may sleep |
-| PowerMac3,5 | snd-powermac (Tumbler or Snapper †) | KeyLargo ATA-66 and ATA-100 (2002) † | USB 1.1, FireWire 400 | sungem, Gigabit | the hardware's own | may sleep |
+| PowerMac3,5 | snd-powermac (Tumbler or Snapper †) | KeyLargo ATA-66 and ATA-100 (2002) † | USB 1.1, FireWire 400 | sungem, Gigabit | the hardware's own; no sensor that Linux can read (an owner's, dual 1 GHz) | may sleep |
 | PowerMac3,6 | snd-aoa, device-id 22 (tas) | ATA-100 (Kauai) and ATA-66, room for four drives | USB 1.1, FireWire 400; 2003: FireWire 800 too | sungem, Gigabit | **therm_windtunnel** (ADM1030 fan controller, DS1775 on the CPU) | may sleep |
 | PowerMac5,1 | none built in: its speakers are USB (snd-usb-audio) † | KeyLargo ATA-66 | USB 1.1, FireWire 400 | sungem 10/100 | **none: no fan** (convection) | may sleep |
 | PowerMac4,2, 4,5 | Tumbler: snd-powermac (4,2 records) | Pangea/KeyLargo ATA † | USB 1.1, FireWire 400 | sungem 10/100 | one fan † (an ADT746x would bind if Open Firmware describes one) | 4,2 **can sleep** (the only one); 4,5 not in the table † |

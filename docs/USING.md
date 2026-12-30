@@ -244,9 +244,13 @@ These are on the disc, and in Launchpad:
   Its menu has two choices for the site you're on, both much quicker on a G4: **Always use Reader for
   this site**, and, for the few that have one, **Use this site's light edition**.
   Middle-click a link to open it in a new tab. Downloads go to your Downloads folder.
+  Its Settings choose what the first window shows, and whether there's a bar with your bookmarks. When a page doesn't
+  answer for 15 seconds, a bar offers to wait or to stop it.
 - **Mail**, **Calendar** and **Contacts**, with your own accounts: see [Mail and calendar
   accounts](#mail-and-calendar-accounts).
 - **Files**, for your folders and disks. Press the space bar to look at a file without opening it.
+  With **Windows Sharing** from the App Store it opens a Windows PC's shared folders: **Go ▸ Connect to Server…**, then
+  `smb://` and the computer's name.
 - **Photos** and **Pictures**: your library and albums, and one picture or PDF at a time, with tools
   to crop, draw and sign.
 - **Camera**, for photos, and videos of up to ten minutes. Choose a webcam that needs no driver of its
@@ -271,7 +275,7 @@ These are on the disc, and in Launchpad:
 plays the video at a size a G4 can manage. (The browser's menu has it for any page.) In
 Terminal: `g4-watch ADDRESS`.
 
-**From the App Store:** AbiWord for word processing, Transmission for torrents, WeeChat for IRC, Git
+**From the App Store:** AbiWord for word processing, Gnumeric for spreadsheets, Transmission for torrents, WeeChat for IRC, Git
 and other tools for programmers, and games.
 
 ## Mail and calendar accounts
@@ -282,6 +286,8 @@ any other provider that has IMAP and SMTP. Calendar and Contacts know iCloud and
 CardDAV server. (We've tried those two with a server of our own, not yet with a real iCloud or Fastmail
 account.)
 
+- For a **mail server of your own**, type its names and ports. Mail finds out by itself whether a port wants TLS or
+  STARTTLS; without either it doesn't sign in.
 - Many providers want an **app password**: a long one, made for one program. Mail says when, and shows
   how to get it.
 - **Gmail** works in Mail with an app password.
