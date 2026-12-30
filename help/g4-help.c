@@ -201,7 +201,14 @@ static void text(GtkWidget *label, const char *t)
 		gtk_label_set_text(GTK_LABEL(label), t);
 }
 
-/* What the team found and fixed, and what its owner wrote back, newest last. */
+static void copy_note(GtkButton *b, gpointer what)
+{
+	(void)b;
+	gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), what, -1);
+}
+
+/* What the team found and fixed, and what its owner wrote back, newest last. The words can be selected and copied: an
+ * address or a command is easily mistyped. */
 static void show_notes(gboolean *arrived)
 {
 	g_autofree char *text = NULL, *f = state_file("notes");
@@ -217,13 +224,16 @@ static void show_notes(gboolean *arrived)
 	if (all == lines_shown)
 		return;
 	*arrived = notes_shown >= 0 && n > notes_shown;
+	int old = lines_shown > 0 && all > lines_shown ? lines_shown : 0;     /* (these stay: something may be selected) */
 	notes_shown = n, lines_shown = all;
-	GList *kids = gtk_container_get_children(GTK_CONTAINER(notes_box));
-	for (GList *k = kids; k; k = k->next)
-		gtk_widget_destroy(k->data);
-	g_list_free(kids);
+	if (!old) {
+		GList *kids = gtk_container_get_children(GTK_CONTAINER(notes_box));
+		for (GList *k = kids; k; k = k->next)
+			gtk_widget_destroy(k->data);
+		g_list_free(kids);
+	}
 	for (char **l = lines; *l; l++) {
-		if (!**l)
+		if (!**l || old-- > 0)
 			continue;
 		char *tab = strchr(*l, '\t');
 		const char *kind = tab ? (*tab = 0, *l) : "info", *what = tab ? tab + 1 : *l;
@@ -239,8 +249,18 @@ static void show_notes(gboolean *arrived)
 		gtk_label_set_xalign(GTK_LABEL(row), 0);
 		gtk_label_set_line_wrap(GTK_LABEL(row), TRUE);
 		gtk_label_set_line_wrap_mode(GTK_LABEL(row), PANGO_WRAP_WORD_CHAR);     /* (a long address would widen the window) */
-		gtk_label_set_max_width_chars(GTK_LABEL(row), 62);
-		gtk_box_pack_start(GTK_BOX(notes_box), row, FALSE, FALSE, 0);
+		gtk_label_set_max_width_chars(GTK_LABEL(row), 58);
+		gtk_label_set_selectable(GTK_LABEL(row), TRUE);
+		GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+		GtkWidget *copy = gtk_button_new_from_icon_name("edit-copy-symbolic", GTK_ICON_SIZE_MENU);
+		gtk_button_set_relief(GTK_BUTTON(copy), GTK_RELIEF_NONE);
+		gtk_widget_set_valign(copy, GTK_ALIGN_START);
+		gtk_widget_set_tooltip_text(copy, "Copy");
+		atk_object_set_name(gtk_widget_get_accessible(copy), "Copy");
+		g_signal_connect_data(copy, "clicked", G_CALLBACK(copy_note), g_strdup(what), (GClosureNotify)(void (*)(void))g_free, 0);
+		gtk_box_pack_start(GTK_BOX(line), row, TRUE, TRUE, 0);
+		gtk_box_pack_end(GTK_BOX(line), copy, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(notes_box), line, FALSE, FALSE, 0);
 	}
 	gtk_widget_show_all(notes_box);
 	g_autofree char *title = g_strdup_printf("Found and Fixed (%d)", n);
@@ -1404,6 +1424,8 @@ static const G4Menu menu[] = {
 
 static void activate(GtkApplication *app, gpointer u)
 {
+	/* (The notes can be selected. A click into the window mustn't select a whole one.) */
+	g_object_set(gtk_settings_get_default(), "gtk-label-select-on-focus", FALSE, NULL);
 	(void)u;
 	if (win) {
 		gtk_window_present(GTK_WINDOW(win));

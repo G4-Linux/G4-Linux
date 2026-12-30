@@ -5008,14 +5008,74 @@ static gboolean on_sound_scroll(GtkWidget *w, GdkEventScroll *e, gpointer u)
 	set_sound(volume + (e->direction == GDK_SCROLL_UP ? .06 : -.06), FALSE);
 	return TRUE;
 }
+/* (notify.h) */
+static guint note_send(guint replaces, const char *app, const char *summary, const char *body, GdkPixbuf *image,
+		       const char *const *actions, int value, int timeout,
+		       void (*act)(const char *, gpointer), gpointer data, GDestroyNotify data_free);
+static gboolean note_dnd(void);
+static gboolean note_screen_locked(void);
+
+static gboolean help_in_front(void)
+{
+	Window w = active_window();
+	XClassHint c = {0};
+	gboolean yes = FALSE;
+	if (!w)
+		return FALSE;
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	if (XGetClassHint(dpy, w, &c))
+		yes = !g_strcmp0(c.res_name, "g4-help");
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+	if (c.res_name)
+		XFree(c.res_name);
+	if (c.res_class)
+		XFree(c.res_class);
+	return yes;
+}
+
+static void help_open(const char *key, gpointer u) { (void)key; (void)u; run("g4-help"); }
+
+/* The team wrote something: a notification with a soft sound, unless the Help window is in front already. */
+static void help_note(const char *dir)
+{
+	static gint64 seen = -1;        /* how long the notes were at the last look; -1: no session, or none looked at yet */
+	static guint shown;
+	static const char *const open_it[] = {"default", "Open", NULL};
+	g_autofree char *f = g_build_filename(dir, "notes", NULL), *text = NULL;
+	gint64 was = seen;
+	GStatBuf st;
+	if (!help_status) {
+		seen = -1;
+		return;
+	}
+	seen = g_stat(f, &st) == 0 ? st.st_size : 0;
+	if (was < 0 || seen <= was || seen > 4 << 20 || help_in_front() || !g_file_get_contents(f, &text, NULL, NULL) ||
+	    (gint64)strlen(text) <= was)
+		return;
+	g_auto(GStrv) lines = g_strsplit(text + was, "\n", -1);
+	const char *news = NULL;
+	for (char **l = lines; *l; l++)
+		if (strchr(*l, '\t') && !g_str_has_prefix(*l, "you\t"))
+			news = strchr(*l, '\t') + 1;
+	if (!news)
+		return;
+	g_autofree char *body = g_markup_escape_text(news, -1);
+	g_autoptr(GdkPixbuf) icon = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "help-browser", 40, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
+	shown = note_send(shown, "Help Improve G4 Linux", _("The G4 Linux team wrote to you"), body, icon, open_it, -1, 12000, help_open, NULL, NULL);
+	if (!note_dnd() && !note_screen_locked())
+		run("exec aplay -q " DATA "/sounds/message.wav");
+}
+
 /* A help session: the G4 Linux team working on this Mac (g4-help-agent). Its sign
  * stays in the menu bar while it runs, so its owner always knows. */
 static void read_help(void)
 {
+	const char *dir = g_getenv("G4_HELP_STATE") ? g_getenv("G4_HELP_STATE") : "/var/lib/g4-help";
+	g_autofree char *state_file = g_build_filename(dir, "state", NULL), *pid_file = g_build_filename(dir, "agent.pid", NULL);
 	g_autofree char *state = NULL, *pid = NULL;
 	char *status = NULL;
-	if (g_file_get_contents("/var/lib/g4-help/state", &state, NULL, NULL) &&
-	    g_file_get_contents("/var/lib/g4-help/agent.pid", &pid, NULL, NULL)) {
+	if (g_file_get_contents(state_file, &state, NULL, NULL) &&
+	    g_file_get_contents(pid_file, &pid, NULL, NULL)) {
 		long n = strtol(pid, NULL, 10);
 		if (n > 0 && (kill(n, 0) == 0 || errno == EPERM)) {
 			char *at = strstr(state, "status=");
@@ -5029,6 +5089,7 @@ static void read_help(void)
 	gtk_widget_set_visible(help_item, status != NULL);
 	if (was || status)
 		gtk_widget_queue_draw(help_area);
+	help_note(dir);
 }
 
 static gboolean draw_help(GtkWidget *w, cairo_t *cr, gpointer u)
