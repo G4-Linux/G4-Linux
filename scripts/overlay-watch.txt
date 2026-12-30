@@ -22,6 +22,7 @@ media-libs/libepoxy | 1.5.10-r3 | b97a7bc57d31082c |  | nothing in it that ours 
 media-libs/libpng | 1.6.59-r1 | 10d467010f36276c |  | nothing in it that ours lacks
 media-libs/libwebp | 1.6.0 | ff672d6c04c66336 |  | nothing in it that ours lacks
 media-libs/mesa | 26.2.7 | 80c9b31d8c45e243 | 26.2.8 26.3.1 26.3.2 again:2027-01-08 | 26.2.8 was read on 26 December 2026: nothing in it that one of our cards would show, and its two confidential reports are about others; it comes once Gentoo has it as stable for ppc, after scripts/tests/radeon-commands.sh has compared what both hand to a Radeon; its fix for glClearTexImage on a GeForce FX goes along the next time our Mesa changes; 26.3 when it's no longer new
+media-video/mpv | 0.42.0 | 27ff7bb33c0149c3 |  | nothing in it that ours lacks
 net-ftp/filezilla | 3.72.1 | 13cddb95f6f760bb |  | nothing in it that ours lacks
 net-libs/glib-networking | 2.80.1 | e450b878ebebf08e | 2.90.1 | 2.90.1's security fixes are in files/; the version itself when Gentoo has it as stable
 net-libs/gnutls | 3.8.14 | 8cef0a624e2718ec |  | nothing in it that ours lacks
