@@ -31,7 +31,7 @@ static Pane panes[] = {
 	 N_("accessibility larger text size pointer cursor contrast motion animation sticky slow bounce mouse keys keyboard tab focus see"),
 	 FALSE, access_build, access_shown, access_hidden, NULL, NULL},
 	{"desktop", N_("Desktop & Dock"), "preferences-desktop-wallpaper-symbolic", .22, .62, .96,
-	 N_("wallpaper background picture dock icons magnification style glass shade effects shadows genie cube wobbly compositor"),
+	 N_("wallpaper background picture dock icons magnification ready style glass shade effects shadows genie cube wobbly compositor"),
 	 FALSE, desktop_build, desktop_shown, NULL, NULL, NULL},
 	{"lock", N_("Lock Screen"), "system-lock-screen-symbolic", .26, .27, .32, N_("screen saver password lock lid"), FALSE,
 	 lock_build, lock_shown, lock_hidden, NULL, NULL},

@@ -46,7 +46,7 @@ PRINTERS ?= $(shell $(PKG_CONFIG) --exists cups && echo g4-settings-printers.so)
 
 all: g4-settings g4-settingsd g4-zoom g4-settings-helper libg4-appearance.so $(PRINTERS)
 
-$(APP_OBJ) $(SHARED_OBJ) settingsd.o: %.o: %.c settings.h apply.h access.h kv.h g4temp.h g4battery.h volume.h appearance.h btagent.h ipv4.h Makefile
+$(APP_OBJ) $(SHARED_OBJ) settingsd.o: %.o: %.c settings.h apply.h access.h kv.h g4temp.h g4battery.h volume.h appearance.h btagent.h ipv4.h g4ready.h Makefile
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(DEFS) $(APP_CFLAGS) -c -o $@ $<
 
 g4-settings: $(APP_OBJ) $(SHARED_OBJ) $(KC_OBJ)
