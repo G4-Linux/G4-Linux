@@ -145,6 +145,16 @@ static void t_encodings(void)
 	s = charset_to_utf8("\xfe\xff\x00h\x00i", 6, "utf-16");
 	SAME(s, "hi");
 	g_free(s);
+	/* a NUL isn't the end of a text */
+	s = charset_to_utf8("k\xc4\x81\0k\xc4\x81\0\0p\xc5\x8d\0", 13, "utf-8");
+	SAME(s, "kākāpō");
+	g_free(s);
+	s = charset_to_utf8("caf\xe9\0 au\0 lait", 14, "iso-8859-1");
+	SAME(s, "café au lait");
+	g_free(s);
+	s = charset_to_utf8("\0h\0\0\0i", 6, "utf-16");
+	SAME(s, "hi");
+	g_free(s);
 	s = charset_to_utf8("\x00h\x00i", 4, "utf-16");    /* no mark: big-endian, as RFC 2781 says */
 	SAME(s, "hi");
 	g_free(s);
