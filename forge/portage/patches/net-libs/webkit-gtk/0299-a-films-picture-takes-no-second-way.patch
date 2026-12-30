@@ -1,0 +1,34 @@
+A film's picture is drawn as it comes, without a second pipeline (G4 Linux).
+Without a compositor each picture of a film is painted by the page's main thread. For that VideoFrame::copyNativeImage() had the picture
+turned into what Cairo wants (xRGB here), and it did so with a GStreamer pipeline of its own: started, given one picture, waited for and
+ended again, for every picture that's shown. But the player's sink takes xRGB and nothing else, so the picture was that already; only its
+caps say more than the ones it was compared with, the shape of a pixel and the standard of the colours, which change nothing in the
+memory.
+
+On a PowerBook G4 (1 GHz) with a film of 640x360 that was about a fifth of what a shown picture cost.
+
+Now a picture that has the format already, in the system's memory, is used as it is. Patch 0296 is needed for it: the image holds the
+picture's memory as long as it's there. Pictures in another format, as a page's own (WebCodecs, a camera), go the old way.
+
+No switch. Tests: scripts/tests/browser-film-changes-size.py (the same pictures in a canvas), browser-film-shown.py
+
+--- a/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
+@@ -155,6 +155,17 @@
+ #else
+     auto format = GST_VIDEO_INFO_HAS_ALPHA(&videoInfo) ? "ARGB"_s : "xRGB"_s;
+ #endif
++
++    // (G4 Linux) Without a compositor the player's sink gets its pictures as Cairo wants them already. What else the caps say (the shape
++    // of a pixel, the standard of the colours) changes nothing in the memory: no pipeline needs to be started and ended for each picture.
++    auto* sampleCaps = gst_sample_get_caps(sample.get());
++    auto* features = gst_caps_get_features(sampleCaps, 0);
++    GstVideoInfo sampleInfo;
++    gst_video_info_init(&sampleInfo);
++    if ((!features || gst_caps_features_is_equal(features, GST_CAPS_FEATURES_MEMORY_SYSTEM_MEMORY)) && gst_video_info_from_caps(&sampleInfo, sampleCaps)
++        && GST_VIDEO_INFO_FORMAT(&sampleInfo) == gst_video_format_from_string(format.characters()))
++        return ImageGStreamer::create(GRefPtr<GstSample>(sample));
++
+     auto caps = adoptGRef(gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, format.characters(), "framerate", GST_TYPE_FRACTION, GST_VIDEO_INFO_FPS_N(&videoInfo), GST_VIDEO_INFO_FPS_D(&videoInfo), "width", G_TYPE_INT, GST_VIDEO_INFO_WIDTH(&videoInfo), "height", G_TYPE_INT, GST_VIDEO_INFO_HEIGHT(&videoInfo), nullptr));
+     auto convertedSample = GStreamerVideoFrameConverter::singleton().convert(sample, caps);
+     if (!convertedSample)

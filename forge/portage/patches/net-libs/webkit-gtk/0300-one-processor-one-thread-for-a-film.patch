@@ -1,0 +1,37 @@
+With one processor a film is decoded by one thread, and without the smoothing nobody builds on (G4 Linux).
+The engine gives FFmpeg's decoders two threads, whatever the computer has. With one processor the second one only costs: its switching, a
+second picture's memory and a picture's delay.
+
+H.264 smooths the edges of its blocks last. That takes about a quarter of the decoder's time on a G4. In pictures that no other picture is
+built on it can be left out: what's different can't grow and is gone with the next picture. mpv does the same here (its mpv.conf).
+gst-libav has a property for it by a patch of ours (media-plugins/gst-plugins-libav); without that nothing changes.
+
+Computers with more than one processor keep two threads and all of the smoothing.
+
+No switch. Test: scripts/tests/browser-film-shown.py
+
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -95,6 +95,7 @@
+ #include <wtf/MathExtras.h>
+ #include <wtf/MediaTime.h>
+ #include <wtf/NeverDestroyed.h>
++#include <wtf/NumberOfCores.h>
+ #include <wtf/Scope.h>
+ #include <wtf/StdLibExtras.h>
+ #include <wtf/StringPrintStream.h>
+@@ -3676,7 +3677,13 @@
+         // Set the decoder maximum number of threads to a low, fixed value, not depending on the
+         // platform. This also helps with processing metrics gathering. When using the default value
+         // the decoder introduces artificial processing latency reflecting the maximum number of threads.
+-        g_object_set(decoder, "max-threads", 2, nullptr);
++        // (G4 Linux) With one processor a second thread only costs: its switching, its memory and a picture's delay.
++        bool isOnlyProcessor = WTF::numberOfProcessorCores() == 1;
++        g_object_set(decoder, "max-threads", isOnlyProcessor ? 1 : 2, nullptr);
++        // Such a Mac is slow enough, too, to leave out the last smoothing in pictures that no other picture is built on.
++        // (The property is our own, in gst-libav.)
++        if (isOnlyProcessor && gstObjectHasProperty(decoder, "skip-loop-filter"_s))
++            gst_util_set_object_arg(G_OBJECT(decoder), "skip-loop-filter", "non-ref");
+     }
+ 
+     if (gstObjectHasProperty(decoder, "max-errors"_s))
