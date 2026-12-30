@@ -548,6 +548,7 @@ browser-drag-past-quote.py     hand   -    browser,forge/portage/patches       #
 browser-drive.py               hand   -    browser                    # the live preview (scripts/preview.sh start)
 browser-film-changes-size.py   test   900  browser,forge/portage/patches       # BROWSER=PATH with our engine
 browser-film-shown.py          test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine; without, only the pictures
+browser-frame-locks.py         test   180  browser,forge/portage/patches       # some 40 s, with the engine in the build root; without qemu-ppc or that engine it ends with 2
 browser-give-way.py            test   300  browser
 browser-held-keys.py           hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its rounds on slow pages say BAD, and rightly
 browser-import.sh              quick  60   browser
@@ -565,6 +566,7 @@ browser-pages-first.sh         test   300  browser
 browser-reader-look.sh         quick  60   browser
 browser-reader.sh              test   600  browser
 browser-right-click.sh         test   600  browser
+browser-rounds.py              test   480  browser                    # ROUNDS_G4=ROOT: our own engine, under qemu; ROUNDS_HERE=1: on a G4 itself
 browser-scripts.py             quick  120  browser
 browser-settings.py            test   900  browser
 browser-sites.sh               look   -    browser
@@ -575,5 +577,6 @@ browser-putaway.sh             hand   -    browser/putaway.h,branding/system/zra
 browser-streams.py             hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its round with events says BAD, and rightly
 browser-tabs-sleep.py          test   1800 browser
 browser_test.py                part   -    browser-checks.py,browser-drive.py
+rounds-script.py               part   -    browser-rounds.py,browser-frame-locks.py
 webkit-be.sh                   test   900  browser,forge/portage/patches
 webkit-positioned-boxes.py     hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its last part, the time, says BAD, and rightly
