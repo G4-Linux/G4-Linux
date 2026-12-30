@@ -1368,6 +1368,11 @@ static gboolean on_decide_policy(WebKitWebView *v, WebKitPolicyDecision *dec,
 		}
 	}
 	if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE && webkit_response_policy_decision_is_main_frame_main_resource(WEBKIT_RESPONSE_POLICY_DECISION(dec)) &&
+	    check_wants_own_name(b, v, webkit_response_policy_decision_get_response(WEBKIT_RESPONSE_POLICY_DECISION(dec)))) {
+		webkit_policy_decision_ignore(dec);
+		return TRUE;
+	}
+	if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE && webkit_response_policy_decision_is_main_frame_main_resource(WEBKIT_RESPONSE_POLICY_DECISION(dec)) &&
 	    webkit_uri_response_get_status_code(webkit_response_policy_decision_get_response(WEBKIT_RESPONSE_POLICY_DECISION(dec))) >= 400 && light_missing(v)) {
 		webkit_policy_decision_ignore(dec);
 		return TRUE;
