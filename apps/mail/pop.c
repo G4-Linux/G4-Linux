@@ -14,7 +14,7 @@
 #include "mail.h"
 #include "g4tr.h"
 
-#define MOST 2000000            /* messages in a mailbox: no more than that is believed */
+#define MOST 200000             /* messages in a mailbox: no more than that is believed */
 
 struct Pop {
 	Conn *c;
@@ -409,12 +409,12 @@ gboolean pop_stat(Pop *p, guint *n, guint64 *size, GError **err)
 	char *end = NULL;
 	const char *s = p->line->str + 3;
 	guint64 c = g_ascii_strtoull(s, &end, 10);
-	if (end == s || c > MOST) {
+	if (end == s) {
 		p->broken = TRUE;
 		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("%s gave an answer Mail doesn’t understand."), p->host);
 		return FALSE;
 	}
-	*n = (guint)c;
+	*n = (guint)MIN(c, MOST);
 	*size = g_ascii_strtoull(end, NULL, 10);
 	return TRUE;
 }

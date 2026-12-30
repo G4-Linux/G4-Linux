@@ -47,9 +47,12 @@ static const char *SCHEMA =
 	/* what has been fetched by POP3 (popbox.c) */
 	"CREATE TABLE IF NOT EXISTS popped(id INTEGER PRIMARY KEY, account TEXT NOT NULL, uidl TEXT, size INTEGER DEFAULT -1,"
 	" head TEXT, whole TEXT, uid INTEGER DEFAULT 0, at INTEGER DEFAULT 0, told INTEGER DEFAULT 0, gone INTEGER DEFAULT 0,"
-	" lost INTEGER DEFAULT 0);"
+	" lost INTEGER DEFAULT 0, part INTEGER DEFAULT 0, day INTEGER DEFAULT 0);"
 	"CREATE INDEX IF NOT EXISTS popped_gone ON popped(account, gone, at);"
 	"CREATE INDEX IF NOT EXISTS popped_uid ON popped(account, uid);"
+	/* ...and what's known of each account's server: whose names those are, on how many days it was seen */
+	"CREATE TABLE IF NOT EXISTS popseen(id INTEGER PRIMARY KEY, account TEXT NOT NULL UNIQUE, server TEXT, days INTEGER DEFAULT 0,"
+	" day_at INTEGER DEFAULT 0, newest INTEGER DEFAULT 0, look INTEGER DEFAULT 0, heal INTEGER DEFAULT 0);"
 	"PRAGMA user_version = 1;";
 
 void folder_free(Folder *f)
@@ -103,6 +106,22 @@ static gboolean run(sqlite3_stmt *s)
 	return FALSE;
 }
 
+/* The next row of a statement that reads. FALSE: there are no more, or it can't be read: then *FAILED is TRUE, and nothing of the
+ * transaction it's in is kept (what isn't known mustn't be taken for what isn't there). */
+gboolean store_row(sqlite3_stmt *s, gboolean *failed)
+{
+	int rc = s ? sqlite3_step(s) : SQLITE_ERROR;
+	if (rc == SQLITE_ROW)
+		return TRUE;
+	if (rc != SQLITE_DONE) {
+		tx_failed = TRUE;
+		if (failed)
+			*failed = TRUE;
+		g_printerr("g4-mail: cache: %s\n", s ? sqlite3_errmsg(sqlite3_db_handle(s)) : "?");
+	}
+	return FALSE;
+}
+
 /* The window's connection has no locks (NOMUTEX): used by a second thread, SQLite's memory of the store is damaged,
  * and Mail can crash, or find that "file is not a database". */
 static void one_thread(sqlite3 *db)
@@ -127,6 +146,7 @@ static sqlite3_stmt *prep(sqlite3 *db, const char *sql)
 
 /* (popbox.c's) */
 gboolean store_run(sqlite3_stmt *s) { return run(s); }
+gboolean store_well(void) { return !tx_failed; }
 sqlite3_stmt *store_prep(sqlite3 *db, const char *sql) { return prep(db, sql); }
 
 static char *col_str(sqlite3_stmt *s, int i)
@@ -176,8 +196,9 @@ static void store_init(void)
 	}
 }
 
-/* Is the store in PATH damaged? THOROUGH reads all of it. (Not to be opened, or busy, isn't damaged.) */
-static gboolean is_damaged(const char *path, gboolean thorough)
+/* Is the store in PATH damaged? THOROUGH reads all of it. (Not to be opened, or busy, isn't damaged. *KNOWN is FALSE then: the next
+ * start has to look again.) */
+static gboolean is_damaged(const char *path, gboolean thorough, gboolean *known)
 {
 	sqlite3 *db = NULL;
 	sqlite3_stmt *s = NULL;
@@ -195,6 +216,7 @@ static gboolean is_damaged(const char *path, gboolean thorough)
 	}
 	rc &= 0xff;
 	sqlite3_close(db);
+	*known = bad || rc == SQLITE_ROW || rc == SQLITE_CORRUPT || rc == SQLITE_NOTADB;
 	return bad || rc == SQLITE_CORRUPT || rc == SQLITE_NOTADB;
 }
 
@@ -253,6 +275,25 @@ static gboolean salvage_here(sqlite3 *old, sqlite3 *db)
 		salvage_rows(old, db, "folders", accts);
 		salvage_rows(old, db, "msgs", NULL);
 		salvage_rows(old, db, "popped", accts);
+		salvage_rows(old, db, "popseen", accts);
+	}
+	if (any) {
+		/* (what was to be done to them isn't known any more: none is on its way anywhere, and all are to be seen) */
+		store_begin(db);
+		tx_failed |= !exec(db, "UPDATE msgs SET flags=flags & ~1024 WHERE (flags & 1024)!=0;"
+				       "UPDATE folders SET unseen=(SELECT COUNT(*) FROM msgs WHERE folder=folders.id AND (flags & 9)=0),"
+				       " total=(SELECT COUNT(*) FROM msgs WHERE folder=folders.id)");
+		GHashTableIter i;
+		gpointer id;
+		sqlite3_stmt *s = prep(db, "INSERT INTO popseen(account, heal) VALUES(?, 1) ON CONFLICT(account) DO UPDATE SET heal=1");
+		g_hash_table_iter_init(&i, accts);
+		while (g_hash_table_iter_next(&i, &id, NULL)) {
+			sqlite3_reset(s);
+			sqlite3_bind_text(s, 1, id, -1, SQLITE_TRANSIENT);
+			run(s);
+		}
+		sqlite3_finalize(s);
+		store_commit(db);
 	}
 	g_hash_table_unref(accts);
 	return any;
@@ -280,7 +321,9 @@ static int salvage(sqlite3 *old, sqlite3 *db, int *kept)
 		}
 		sqlite3_finalize(s);
 	}
-	for (guint i = 0; i < ids->len; i++) {
+	/* (each a second time, if it couldn't be read or written at the first: it's the only one there is) */
+	for (guint i = 0, again = 0; i < ids->len; i += again == 0) {
+		int before = *kept;
 		sqlite3_stmt *s = NULL;
 		sqlite3_prepare_v2(old, "SELECT account, kind, flags, role, key, rcpts, raw FROM ops WHERE id=?", -1, &s, NULL);
 		sqlite3_bind_int64(s, 1, g_array_index(ids, gint64, i));
@@ -293,9 +336,10 @@ static int salvage(sqlite3 *old, sqlite3 *db, int *kept)
 			const void *raw = sqlite3_column_blob(s, 6);
 			o.raw = raw ? g_bytes_new(raw, (gsize)n) : NULL;
 			if (o.raw && o.kind == OP_SEND && o.rcpts) {
-				gint64 id = store_op_add(db, &o, store_outbox(db, o.account, TRUE), F_SEEN);
 				/* (what the store says of it can be out of date: nothing goes twice without asking) */
-				if (id && store_op_unknown(db, id, SALVAGED)) {
+				o.state = OP_UNKNOWN;
+				o.note = SALVAGED;
+				if (store_op_add(db, &o, store_outbox(db, o.account, TRUE), F_SEEN)) {
 					sends++;
 					(*kept)++;
 				}
@@ -309,6 +353,7 @@ static int salvage(sqlite3 *old, sqlite3 *db, int *kept)
 			g_free(o.rcpts);
 		}
 		sqlite3_finalize(s);
+		again = !again && *kept == before;
 	}
 	g_array_unref(ids);
 	return sends;
@@ -349,10 +394,10 @@ char *store_check(void)
 {
 	store_init();
 	char *path = g_build_filename(dir_data(), "cache.db", NULL), *mark = check_mark(), *say = NULL, *name = NULL;
-	gboolean marked = g_file_get_contents(mark, &name, NULL, NULL), stuck = FALSE;
+	gboolean marked = g_file_get_contents(mark, &name, NULL, NULL), stuck = FALSE, known = TRUE;
 	gboolean begun = marked && g_str_has_prefix(name, "cache-damaged-") && !strchr(name, '/');
 	g_atomic_int_set(&salvaging, 1);
-	if (begun || (there(path, "") && is_damaged(path, marked))) {
+	if (begun || (there(path, "") && is_damaged(path, marked, &known))) {
 		if (!begun) {
 			GDateTime *t = g_date_time_new_now_local();
 			char *when = g_date_time_format(t, "%Y-%m-%d-%H%M%S");
@@ -409,8 +454,9 @@ char *store_check(void)
 		}
 		g_free(aside);
 	}
-	if (marked && !stuck)
+	if (marked && !stuck && known)
 		g_unlink(mark);
+	g_atomic_int_set(&damage_seen, 0);
 	g_atomic_int_set(&salvaging, 0);
 	g_free(name);
 	g_free(mark);
@@ -433,7 +479,9 @@ sqlite3 *store_open(void)
 	g_free(path);
 	sqlite3_busy_timeout(db, 15000);
 	exec(db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-3000; PRAGMA temp_store=MEMORY;");
-	exec(db, SCHEMA);
+	/* (without its tables nothing can be kept in it: once more, then) */
+	if (!exec(db, SCHEMA))
+		exec(db, SCHEMA);
 	return db;
 }
 
@@ -509,7 +557,7 @@ Folder *store_folder(sqlite3 *db, gint64 id)
 {
 	sqlite3_stmt *s = prep(db, "SELECT " FOLDER_COLS " FROM folders WHERE id=?");
 	sqlite3_bind_int64(s, 1, id);
-	Folder *f = sqlite3_step(s) == SQLITE_ROW ? folder_row(s) : NULL;
+	Folder *f = store_row(s, NULL) ? folder_row(s) : NULL;
 	sqlite3_finalize(s);
 	return f;
 }
@@ -519,7 +567,7 @@ Folder *store_folder_by_path(sqlite3 *db, const char *acct, const char *path)
 	sqlite3_stmt *s = prep(db, "SELECT " FOLDER_COLS " FROM folders WHERE account=? AND path=?");
 	sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
 	sqlite3_bind_text(s, 2, path, -1, SQLITE_TRANSIENT);
-	Folder *f = sqlite3_step(s) == SQLITE_ROW ? folder_row(s) : NULL;
+	Folder *f = store_row(s, NULL) ? folder_row(s) : NULL;
 	sqlite3_finalize(s);
 	return f;
 }
@@ -531,7 +579,7 @@ GPtrArray *store_folders(sqlite3 *db, const char *acct)
 					: "SELECT " FOLDER_COLS " FROM folders ORDER BY account, path COLLATE NOCASE");
 	if (acct)
 		sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
-	while (sqlite3_step(s) == SQLITE_ROW)
+	while (store_row(s, NULL))
 		g_ptr_array_add(out, folder_row(s));
 	sqlite3_finalize(s);
 	return out;
@@ -542,7 +590,7 @@ gint64 store_folder_role(sqlite3 *db, const char *acct, int role)
 	sqlite3_stmt *s = prep(db, "SELECT id FROM folders WHERE account=? AND role=? LIMIT 1");
 	sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
 	sqlite3_bind_int(s, 2, role);
-	gint64 id = sqlite3_step(s) == SQLITE_ROW ? sqlite3_column_int64(s, 0) : 0;
+	gint64 id = store_row(s, NULL) ? sqlite3_column_int64(s, 0) : 0;
 	sqlite3_finalize(s);
 	return id;
 }
@@ -707,13 +755,14 @@ void store_folder_set_counts(sqlite3 *db, gint64 id, int unseen, int total)
 	sqlite3_finalize(s);
 }
 
-void store_folder_recount(sqlite3 *db, gint64 id)
+gboolean store_folder_recount(sqlite3 *db, gint64 id)
 {
 	sqlite3_stmt *s = prep(db, "UPDATE folders SET unseen=(SELECT COUNT(*) FROM msgs WHERE folder=?1 AND (flags & 1033)=0),"
 				   " total=(SELECT COUNT(*) FROM msgs WHERE folder=?1 AND (flags & 1024)=0) WHERE id=?1");
 	sqlite3_bind_int64(s, 1, id);
-	run(s);
+	gboolean ok = run(s);
 	sqlite3_finalize(s);
+	return ok;
 }
 
 /* N new unread messages have come into mailbox ID (counting them all again each time would take longer and longer). */
@@ -1293,7 +1342,7 @@ static gint64 insert_op(sqlite3 *db, const Op *o)
 	for (guint i = 0; o->uids && i < o->uids->len; i++)
 		g_string_append_printf(u, "%s%u", i ? "," : "", g_array_index(o->uids, guint32, i));
 	sqlite3_stmt *s = prep(db, "INSERT INTO ops(account, kind, folder, dest, uids, adding, flags, role, local, key, rcpts, raw,"
-				   " orig, orig_flag, since) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+				   " orig, orig_flag, since, state, note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
 	sqlite3_bind_text(s, 1, o->account, -1, SQLITE_TRANSIENT);
 	sqlite3_bind_int(s, 2, o->kind);
 	sqlite3_bind_int64(s, 3, o->folder);
@@ -1313,6 +1362,8 @@ static gint64 insert_op(sqlite3 *db, const Op *o)
 	sqlite3_bind_int64(s, 13, o->orig);
 	sqlite3_bind_int(s, 14, o->orig_flag);
 	sqlite3_bind_int64(s, 15, g_get_real_time() / G_USEC_PER_SEC);
+	sqlite3_bind_int(s, 16, o->state);
+	sqlite3_bind_text(s, 17, o->note, -1, SQLITE_TRANSIENT);
 	gboolean ok = run(s);
 	sqlite3_finalize(s);
 	g_string_free(u, TRUE);
@@ -1589,14 +1640,16 @@ void store_set_gone(sqlite3 *db, gint64 folder, const guint32 *uids, guint n, gb
 	store_folder_recount(db, folder);
 }
 
-/* The server's copies of the message with this Message-ID, in FOLDER. */
-GArray *store_uids_of(sqlite3 *db, gint64 folder, const char *msgid)
+/* The server's copies of the message with this Message-ID, in FOLDER. HIDDEN: those as well that are out of sight, because they're
+ * on their way out of it. */
+GArray *store_uids_of(sqlite3 *db, gint64 folder, const char *msgid, gboolean hidden)
 {
 	GArray *a = g_array_new(FALSE, FALSE, sizeof(guint32));
-	sqlite3_stmt *s = prep(db, "SELECT uid FROM msgs WHERE msgid=? AND folder=? AND uid<4026531840 ORDER BY uid");
+	sqlite3_stmt *s = prep(db, hidden ? "SELECT uid FROM msgs WHERE msgid=? AND folder=? AND uid<4026531840 ORDER BY uid"
+					  : "SELECT uid FROM msgs WHERE msgid=? AND folder=? AND uid<4026531840 AND (flags & 1024)=0 ORDER BY uid");
 	sqlite3_bind_text(s, 1, msgid, -1, SQLITE_TRANSIENT);
 	sqlite3_bind_int64(s, 2, folder);
-	while (msgid && *msgid && sqlite3_step(s) == SQLITE_ROW) {
+	while (msgid && *msgid && store_row(s, NULL)) {
 		guint32 u = (guint32)sqlite3_column_int64(s, 0);
 		g_array_append_val(a, u);
 	}

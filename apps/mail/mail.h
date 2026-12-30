@@ -471,7 +471,7 @@ void store_sync_folders(sqlite3 *db, const char *acct, GPtrArray *imap_folders);
 void store_folder_set_state(sqlite3 *db, gint64 id, gint64 uidvalidity, gint64 uidnext, gint64 modseq);
 void store_folder_set_counts(sqlite3 *db, gint64 id, int unseen, int total);
 void store_folder_clear(sqlite3 *db, gint64 id);
-void store_folder_recount(sqlite3 *db, gint64 id);
+gboolean store_folder_recount(sqlite3 *db, gint64 id);
 void store_folder_grew(sqlite3 *db, gint64 id, guint n);
 void store_forget_account(sqlite3 *db, const char *acct);
 gboolean store_knows_account(sqlite3 *db, const char *acct);    /* mail of its, or something waiting, is here */
@@ -494,6 +494,8 @@ gboolean store_commit(sqlite3 *db);                /* FALSE: none of it was kept
 void store_rollback(sqlite3 *db);                  /* (nothing, if nothing's begun) */
 sqlite3_stmt *store_prep(sqlite3 *db, const char *sql);
 gboolean store_run(sqlite3_stmt *s);               /* a statement that writes: if it fails, store_commit does */
+gboolean store_well(void);                         /* nothing has failed since store_begin */
+gboolean store_row(sqlite3_stmt *s, gboolean *failed);  /* the next row; it fails: so does store_commit (FAILED may be NULL) */
 void store_durable(sqlite3 *db, gboolean on);      /* what's kept from now on is on the disk by then, power cut or not */
 void store_other_file(gboolean on);                /* this thread is at another file than the store: damage in it isn't the store's */
 gint64 store_add_here(sqlite3 *db, gint64 folder, guint32 uid, int flags, GBytes *raw, gint64 date, char **text);
@@ -553,7 +555,7 @@ void store_ops_retry(sqlite3 *db, const char *acct);
 gboolean store_op_busy(sqlite3 *db, gint64 id, gboolean busy);
 void store_ops_idle(sqlite3 *db);
 void store_drop_drafts(sqlite3 *db, const char *acct, const char *key, gint64 but);
-GArray *store_uids_of(sqlite3 *db, gint64 folder, const char *msgid);
+GArray *store_uids_of(sqlite3 *db, gint64 folder, const char *msgid, gboolean hidden);
 gboolean store_op_sent(sqlite3 *db, Op *o, gboolean keep_copy);
 void store_local_arrived(sqlite3 *db, gint64 msg, gint64 folder, guint32 uid);
 void store_set_gone(sqlite3 *db, gint64 folder, const guint32 *uids, guint n, gboolean gone);
@@ -563,6 +565,8 @@ typedef struct PopBox PopBox;                 /* one for each thread, with its o
 PopBox *popbox_open(Account *a, sqlite3 *db);
 void popbox_close(PopBox *b);
 gboolean popbox_has(const char *acct);        /* there's mail of this account in files here */
+gboolean popbox_ours(PopBox *b, GError **err);  /* FALSE: another Mail that's running sees to this account's */
+gboolean popbox_unreadable(PopBox *b, gint64 msg);      /* this message's file can't be read. TRUE: it will be fetched again */
 GHashTable *popbox_accounts(void);            /* char*: the ids of all that have */
 GBytes *popbox_read(const char *acct, guint32 uid);
 gboolean popbox_prepare(PopBox *b, gboolean (*go_on)(gpointer u), gpointer u);

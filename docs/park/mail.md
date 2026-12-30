@@ -118,8 +118,17 @@ Built and tested against stand-ins; waiting only for G4 Linux's own registration
   copies those and the store. The words to search are in `~/.cache/g4linux/mail/words.db`, made again from the files.
 - An account stays IMAP or POP3 as it was made (`IncomingType=pop3`, `LeaveOnServer`, `RemoveAfterDays`, `RemoveWhenDeleted`).
 - With a removed account its files go into the Trash as a folder of .eml files.
+- What can't be read isn't taken for what isn't there: a list out of the store that breaks off says so (`uids_from`), and then
+  nothing is taken for a stray or for missing. Mail's start removes no message file: one that seems to be a double goes into
+  `found-again/` in the account's folder, as NUMBER-DAY.eml, for 30 days on which Mail has seen the server.
+- "After N days" isn't only the clock's word: Mail must have seen the server on N days since (`popseen.days`, one a day at most),
+  or a message must have come there N days later. A message that came more than a tenth shorter than LIST says is kept
+  (`popped.part`) and never removed from the server.
+- One Mail at a time has an account's files (a lock on its folder); a second one can read them, and waits.
+- After a store was damaged, messages that were on their way somewhere are shown where they were.
 - `scripts/tests/mail-pop3.sh`: a make-believe server that goes wrong, the line cut after every byte, a full disk, damage,
-  kill -9. `BROKEN=1` breaks the code's rules one at a time: each has to be noticed. Not tested: any real provider, and
+  kill -9, and every call to SQLite and to the disk failing once, one after another (`faults`; what's here has to be here
+  afterwards). `BROKEN=1` breaks the code's rules one at a time: each has to be noticed. Not tested: any real provider, and
   Microsoft's sign-in for POP3.
 
 ## A damaged store, and one thread for the window's (2026-12-22)

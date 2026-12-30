@@ -15,11 +15,12 @@ end() { exec 9>&-; [ -z "${srv:-}" ] || kill "$srv" 2> /dev/null; [ -n "${KEEP:-
 trap end EXIT
 CORE="util mime build tls imap pop smtp store popbox account oauth sync"
 SAN=${SAN--fsanitize=address,undefined}
+WRAP=$(printf -- '-Wl,--wrap=%s ' sqlite3_step sqlite3_exec read write open open64 close fsync rename unlink mkdir readdir readdir64 g_rename g_unlink g_get_real_time)
 build() {       # build FOLDER [FILE.c]: the program from the source in it (of FILE only, if the rest is built)
 	local f=$1 c=$CORE d='-DMAIL_OAUTH_CONF="/none"'; [ -n "${2:-}" ] && c=${2%.c}
 	# shellcheck disable=SC2046,SC2086
 	(cd "$f" && printf '%s.c\n' $c | xargs -P 2 -I{} ${CC:-gcc} -std=gnu11 -O1 -g -Wall -Wextra $SAN $d -I"$f" -c {} $(pkg-config --cflags gtk+-3.0 sqlite3 openssl libcurl)) &&
-	${CC:-gcc} -std=gnu11 -O1 -g -Wall -Wextra $SAN $d -I"$f" -o "$f/t" "$here/scripts/tests/mail-pop3.c" $(for c in $CORE; do echo "$f/$c.o"; done) $(pkg-config --cflags --libs gtk+-3.0 sqlite3 openssl libcurl) -lm
+	${CC:-gcc} -std=gnu11 -O1 -g -Wall -Wextra $SAN $d $WRAP -I"$f" -o "$f/t" "$here/scripts/tests/mail-pop3.c" $(for c in $CORE; do echo "$f/$c.o"; done) $(pkg-config --cflags --libs gtk+-3.0 sqlite3 openssl libcurl) -lm
 }
 mkdir -p "$D/src" "$D/dir"; cp -a "$src/." "$D/src/"; rm -f "$D"/src/*.o
 build "$D/src" > "$D/build.log" 2>&1 || { grep -m5 -E 'error|No such' "$D/build.log"; echo "FAIL Mail has no POP3, or doesn't build"; exit 1; }
@@ -67,17 +68,31 @@ names	popbox.c	(h->size == size || h->size < 0 || size < 0)) {	1) {
 names	popbox.c	if (!w->same || v->m->doubt)	if (1)
 names	popbox.c	if (uidl && !g_hash_table_add(twice, (gpointer)uidl))	if (0)
 names	popbox.c	if (!names && b->a->pop_leave) {	if (0) {
-trouble	popbox.c	w->got < w->size / 2) {	w->got < 0) {
-rules	popbox.c	h->at > 0 && h->at <= now - (gint64)a->pop_days * DAY;	h->at <= now;
+trouble	popbox.c	if (ok && w->part && (!w->got ||	if (0 && (!w->got ||
+rules	popbox.c	clock && h->at > 0 && h->at <= now - days && (h->at <= v->newest - days || h->day <= v->days - a->pop_days);	clock;
 rules	popbox.c	w->same->sure = load_ids(v, w->same) &&	w->same->sure = load_ids(v, w->same) ||
-rules	popbox.c	if (h->uid && (h->lost || !have_file(a->id, h->uid)))	if (0)
+rules	popbox.c	gboolean good = raw && !strcmp(whole, h->whole);	gboolean good = TRUE;
 disk	popbox.c	return write_all(w->fd, d, n) || disk_error(err);	return write_all(w->fd, d, n) || 1;
-damage	popbox.c	if (!g_hash_table_contains(in_store, GUINT_TO_POINTER(uid)))	if (0)
-damage	popbox.c	if (kept_already(b, raw)) {	if (1) {
-mail	popbox.c	ok = delete_uid(b, f->id, uid) || disk_error(err);	move_uid(b, f->id, uid, f->id);
+damage	popbox.c	if (whole && files->len && inbox && sent)	if (0)
+damage	popbox.c	if (kept_already(b, sizes, raw, uid)) {	if (1) {
+mail	popbox.c	ok = delete_uid(b, f->id, uid, gone) || disk_error(err);	move_uid(b, f->id, uid, f->id);
 many	popbox.c	if (m->settled && !must &&	if (0 &&
 setup	account.c	CfgServer *in = c.in.ok && a->want != IN_POP ?	CfgServer *in = c.in.ok && !c.pop.ok ?
 setup	account.c	there = e && e->code == MAIL_ERR_POP3;	there = 0;
+quit	popbox.c	g_ptr_array_sort(go, last_first);	;
+names	popbox.c	v->numbers = only_numbers(count, names);	v->numbers = FALSE;
+names	popbox.c	if (was) {	if (0) {
+listing	popbox.c	*whole = FALSE;	;
+index	popbox.c	if (whole && files->len) {	if (0) {
+stale	popbox.c	if (!in_it)	if (0)
+hidden	store.c	"UPDATE msgs SET flags=flags & ~1024 WHERE (flags & 1024)!=0;"	""
+short	popbox.c	|| h->told >= TELL_MOST || h->part)	|| h->told >= TELL_MOST)
+clock	popbox.c	(h->at <= v->newest - days || h->day <= v->days - a->pop_days);	1;
+clock	popbox.c	at = MAX(now > NO_CLOCK ? now : 0, came);	at = now;
+alone	popbox.c	flock(h->fd, LOCK_EX | LOCK_NB) != 0 &&	0 &&
+unread	popbox.c	gboolean good = raw && !strcmp(whole, h->whole);	gboolean good = TRUE;
+faults	popbox.c	if (b->copy_uid) {              /* (still to be written down: keep_copy) */	if (0) {
+faults	store.c	again = !again && *kept == before;	;
 RULES
 	for case in $tried; do whole "$case" after; done
 	echo "== $((n - bad)) passed, $bad failed"; [ "$bad" = 0 ]; exit
@@ -94,13 +109,23 @@ words() { case $1 in
 	disk) echo "a full disk: the server isn't told anything" ;;
 	damage) echo "a damaged store, none, or an old one: all the mail is there, once" ;;
 	mail) echo "moves, marks, drafts, Sent, mailboxes and searching, without the network" ;;
+	listing) echo "the list of what's here breaks off: nothing is taken for a stray, or for missing" ;;
+	index) echo "a damaged index that nobody knows of: each message is here once, where it was" ;;
+	stale) echo "what's to be deleted in one mailbox, and is in another by now, stays" ;;
+	hidden) echo "messages on their way when the store was damaged can be seen again" ;;
+	short) echo "a message that comes shorter than it is: kept, and never removed there" ;;
+	clock) echo "\"after 14 days\" with a clock that's ahead, behind or not set" ;;
+	twice) echo "drafts saved while the account starts anew, on a slow disk: each once" ;;
+	alone) echo "a second Mail leaves the messages to the first" ;;
+	unread) echo "a file with a bad place: Mail goes on, and fetches it again" ;;
+	faults) echo "every call to the store and the disk failing, one after another: nothing is missing afterwards" ;;
 	many) echo "a long list: compared in a time that grows with its length" ;;
 	setup) echo "setting up: IMAP first, POP3 where only that answers" ;;
 	esac; }
-for c in ${CASES:-signing bytes cut quit names trouble rules disk damage mail many setup killed}; do
+for c in ${CASES:-signing bytes cut quit names trouble rules disk damage listing index stale hidden short clock mail twice alone unread many setup faults killed}; do
 	[ "$c" = killed ] && continue
 	fresh
-	a=; [ "$c" = cut ] && a=${STEP:-1}; [ "$c" = many ] && a=${MANY:-4000}
+	a=; case $c in cut|faults) a=${STEP:-1} ;; esac; [ "$c" = many ] && a=${MANY:-4000}
 	one "$D/src" "$c" $a; r=$?
 	grep -E '^FAIL|^     ' "$D/out"; [ $r -lt 2 ] || tail -3 "$D/err"
 	ok $r "$(words "$c") ($(tail -1 "$D/out" | sed 's/^[a-z]*: //'))"

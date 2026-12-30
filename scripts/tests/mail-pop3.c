@@ -3,11 +3,16 @@
  * stands in for. One case for each run:   mail-pop3 CASE DIR   with the server's ports in DIR/ports. */
 #include "mail.h"
 #include <glib/gstdio.h>
+#include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/file.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define PASSWORD "Ruru at midnight 7"
@@ -26,6 +31,170 @@ int setting_int(const char *key, int def) { return !strcmp(key, "check-minutes")
 	} while (0)
 #define SAID(e) ((e) ? (e)->message : "nothing said")
 #define CODE(e) ((e) ? (e)->code : -1)
+
+/* ---- What goes wrong underneath: the calls that Mail makes, failing when they're told to (mail-pop3.sh links with --wrap) ---- */
+
+static struct {
+	GThread *me;            /* whose calls count (NULL: none) */
+	int calls, at;          /* so many so far; the one that fails */
+	gboolean ever;          /* ...and all after it */
+	const char *only;       /* only this kind of call; */
+	const char *sql;        /* of statements with this in them */
+	const char *file;       /* reading files whose names end so: there's a bad place in them, whoever reads */
+	int file_fd;
+	int slow_ms;            /* an fsync takes so long */
+	gint64 ahead;           /* the clock, in seconds */
+	char what[200];         /* the last that failed */
+	GString *synced;        /* folders whose names were put on the disk, a line for each */
+} fault = {.file_fd = -1};
+
+static gboolean goes_wrong(const char *what, const char *more)
+{
+	if (fault.me != g_thread_self() || (fault.only && strcmp(what, fault.only)) || (fault.sql && !(more && strstr(more, fault.sql))))
+		return FALSE;
+	fault.calls++;
+	if (fault.calls != fault.at && !(fault.ever && fault.at && fault.calls > fault.at))
+		return FALSE;
+	if (fault.calls == fault.at)
+		g_snprintf(fault.what, sizeof fault.what, "%s %.150s", what, more ? more : "");
+	return TRUE;
+}
+
+static void faults(int at, gboolean ever, const char *only, const char *in_sql)
+{
+	fault.me = g_thread_self();
+	fault.calls = 0;
+	fault.at = at;
+	fault.ever = ever;
+	fault.only = only;
+	fault.sql = in_sql;
+	*fault.what = 0;
+}
+
+static int no_faults(void)
+{
+	fault.me = NULL;
+	return fault.calls;
+}
+
+#define SHIM(type, name, args, pass, what, more, wrong) \
+	type __real_##name args; \
+	type __wrap_##name args; \
+	type __wrap_##name args { if (goes_wrong(what, more)) { wrong; } return __real_##name pass; }
+
+SHIM(int, sqlite3_step, (sqlite3_stmt *s), (s), "step", sqlite3_sql(s), return SQLITE_IOERR)
+SHIM(int, sqlite3_exec, (sqlite3 *db, const char *q, int (*f)(void *, int, char **, char **), void *u, char **e), (db, q, f, u, e), "exec", q,
+     if (e) *e = NULL; return SQLITE_IOERR)
+SHIM(ssize_t, write, (int fd, const void *d, size_t n), (fd, d, n), "write", NULL, errno = ENOSPC; return -1)
+SHIM(int, rename, (const char *a, const char *b), (a, b), "rename", b, errno = EIO; return -1)
+SHIM(int, unlink, (const char *f), (f), "unlink", f, errno = EIO; return -1)
+SHIM(int, mkdir, (const char *f, mode_t m), (f, m), "mkdir", f, errno = ENOSPC; return -1)
+SHIM(int, g_rename, (const char *a, const char *b), (a, b), "g_rename", b, errno = EIO; return -1)
+SHIM(int, g_unlink, (const char *f), (f), "g_unlink", f, errno = EIO; return -1)
+
+ssize_t __real_read(int fd, void *d, size_t n);
+ssize_t __wrap_read(int fd, void *d, size_t n);
+ssize_t __wrap_read(int fd, void *d, size_t n)
+{
+	if (goes_wrong("read", NULL) || (fd >= 0 && fd == fault.file_fd)) {
+		errno = EIO;
+		return -1;
+	}
+	return __real_read(fd, d, n);
+}
+
+int __real_close(int fd);
+int __wrap_close(int fd);
+int __wrap_close(int fd)
+{
+	if (fd >= 0 && fd == fault.file_fd)
+		fault.file_fd = -1;
+	int r = __real_close(fd);
+	if (goes_wrong("close", NULL)) {
+		errno = EIO;
+		return -1;
+	}
+	return r;
+}
+
+int __real_open(const char *f, int how, ...);
+int __real_open64(const char *f, int how, ...);
+int __wrap_open(const char *f, int how, ...);
+int __wrap_open64(const char *f, int how, ...);
+static int opened(const char *f, int fd)
+{
+	if (fault.file && g_str_has_suffix(f, fault.file))
+		fault.file_fd = fd;
+	return fd;
+}
+int __wrap_open(const char *f, int how, ...)
+{
+	va_list ap;
+	va_start(ap, how);
+	int mode = how & O_CREAT ? va_arg(ap, int) : 0;
+	va_end(ap);
+	if (goes_wrong("open", f)) {
+		errno = how & O_CREAT ? ENOSPC : EIO;
+		return -1;
+	}
+	return opened(f, __real_open(f, how, mode));
+}
+int __wrap_open64(const char *f, int how, ...)
+{
+	va_list ap;
+	va_start(ap, how);
+	int mode = how & O_CREAT ? va_arg(ap, int) : 0;
+	va_end(ap);
+	if (goes_wrong("open", f)) {
+		errno = how & O_CREAT ? ENOSPC : EIO;
+		return -1;
+	}
+	return opened(f, __real_open64(f, how, mode));
+}
+
+int __real_fsync(int fd);
+int __wrap_fsync(int fd);
+int __wrap_fsync(int fd)
+{
+	if (fault.slow_ms)
+		g_usleep((gulong)fault.slow_ms * 1000);
+	if (goes_wrong("fsync", NULL)) {
+		errno = EIO;
+		return -1;
+	}
+	if (fault.synced && fault.me == g_thread_self()) {
+		char *l = g_strdup_printf("/proc/self/fd/%d", fd), *to = g_file_read_link(l, NULL);
+		g_string_append_printf(fault.synced, "%s\n", to ? to : "?");
+		g_free(l);
+		g_free(to);
+	}
+	return __real_fsync(fd);
+}
+
+struct dirent *__real_readdir(DIR *d);
+struct dirent *__wrap_readdir(DIR *d);
+struct dirent *__wrap_readdir(DIR *d)
+{
+	if (goes_wrong("readdir", NULL)) {
+		errno = EIO;
+		return NULL;
+	}
+	return __real_readdir(d);
+}
+struct dirent64 *__real_readdir64(DIR *d);
+struct dirent64 *__wrap_readdir64(DIR *d);
+struct dirent64 *__wrap_readdir64(DIR *d)
+{
+	if (goes_wrong("readdir", NULL)) {
+		errno = EIO;
+		return NULL;
+	}
+	return __real_readdir64(d);
+}
+
+gint64 __real_g_get_real_time(void);
+gint64 __wrap_g_get_real_time(void);
+gint64 __wrap_g_get_real_time(void) { return __real_g_get_real_time() + fault.ahead * G_USEC_PER_SEC; }
 
 void ui_event(Event *e)
 {
@@ -132,6 +301,26 @@ static int heard(const char *what)
 	return n;
 }
 
+/* The numbers after WHAT in the log: each lower than the one before, or the first after another line? */
+static gboolean falling(const char *what)
+{
+	char *f = g_build_filename(D, "log", NULL), *s = NULL;
+	int last = G_MAXINT, n = 0;
+	gboolean ok = TRUE;
+	g_file_get_contents(f, &s, NULL, NULL);
+	gchar **l = g_strsplit(s ? s : "", "\n", -1);
+	for (int i = 0; l[i]; i++) {
+		int v = g_str_has_prefix(l[i], what) ? atoi(l[i] + strlen(what)) : G_MAXINT;
+		ok = ok && (v < last || v == G_MAXINT);
+		last = v;
+		n += v != G_MAXINT;
+	}
+	g_strfreev(l);
+	g_free(s);
+	g_free(f);
+	return ok && n > 1;
+}
+
 static void quiet(void)
 {
 	char *f = g_build_filename(D, "log", NULL);
@@ -218,6 +407,8 @@ static GPtrArray *here(Account *a)
 	GDir *dir = g_dir_open(d, 0, NULL);
 	guint files = 0;
 	for (const char *n; dir && (n = g_dir_read_name(dir));) {
+		if (!strcmp(n, "found-again"))
+			continue;
 		files++;
 		CHECK(g_str_has_suffix(n, ".eml"), "%s: left behind: %s", a->id, n);
 	}
@@ -542,6 +733,7 @@ static void t_quit(void)
 	p->pop_leave = FALSE;
 	quiet();
 	int code = visit(p, NULL, NULL);
+	CHECK(falling("DELE "), "from the highest number down, should a server count anew at once");
 	CHECK(code == -1 && !left_there() && heard("REMOVED 250") == 2 && heard("REMOVED 100") == 1 && !heard("RETR"), "600 removed: %d left, %d and %d", left_there(), code, heard("REMOVED"));
 	/* the server had removed them, and has another message by the same name when Mail comes back */
 	few(1);
@@ -667,6 +859,79 @@ static void t_names(void)
 	all_here(a, all, "two of one name and one length");
 	g_ptr_array_free(all, TRUE);
 
+	/* names that are only the messages' numbers, and all are of one length: the first go there, others come */
+	static const char *const BY[] = {"names-are-numbers", "names-are-numbers;no-top", "names-are-numbers;pipelining"};
+	for (gsize i = 0; i < G_N_ELEMENTS(BY); i++) {
+		empty_box();
+		for (int k = 1; k <= 6; k++) {
+			char *n = g_strdup_printf("E%d", k);
+			letter(k, n, n);
+			g_free(n);
+		}
+		char *id = g_strdup_printf("numbers%d", (int)i);
+		a = account(id, "pops");
+		conf("%s", BY[i]);
+		visit(a, &m, NULL);
+		all = there();
+		for (int k = 1; k <= 3; k++) {          /* (one, then two more: a new one isn't always the last) */
+			static const char *const GO[] = {"00001,E1", "00002,E2", "00004,E4"};
+			char *g = g_build_filename(D, "box", GO[k - 1], NULL), *n = g_strdup_printf("F%d", k);
+			g_unlink(g);
+			letter(10 + k, n, n);
+			g_free(g);
+			g_free(n);
+			if (k == 2)
+				continue;
+			now = there();
+			for (guint j = now->len - (k == 1 ? 1 : 2); j < now->len; j++)
+				g_ptr_array_add(all, g_bytes_ref(now->pdata[j]));
+			g_ptr_array_free(now, TRUE);
+			popbox_memory_clear(&m);
+			visit(a, &m, NULL);
+			visit(a, &m, NULL);
+			all_here(a, all, "names that are numbers, and messages of one length");
+		}
+		quiet();
+		popbox_memory_clear(&m);
+		visit(a, &m, NULL);
+		CHECK(heard("TOP") + heard("RETR") <= 1, "%s: nothing new, and %d are looked at", BY[i], heard("TOP") + heard("RETR"));
+		popbox_memory_clear(&m);
+		g_ptr_array_free(all, TRUE);
+		g_free(id);
+	}
+	/* another server, or another user there: its names are its own */
+	few(3);
+	a = account("moved", "pops");
+	conf("%s", "");
+	visit(a, NULL, NULL);
+	all = there();
+	letter(1, "U1", "KOWHAI");
+	letter(2, "U2", "RATA");
+	now = there();
+	g_ptr_array_add(all, g_bytes_ref(now->pdata[0]));
+	g_ptr_array_add(all, g_bytes_ref(now->pdata[1]));
+	g_ptr_array_free(now, TRUE);
+	g_free(a->imap_user);
+	a->imap_user = g_strdup("somebody.else");
+	quiet();
+	visit(a, NULL, NULL);
+	all_here(a, all, "another user's messages by the same names");
+	CHECK(heard("RETR") == 2, "only those are fetched: %d", heard("RETR"));
+	g_ptr_array_free(all, TRUE);
+
+	/* a server that claims two million messages, and lists three */
+	few(3);
+	a = account("claims", "pops");
+	conf("stat 2000000");
+	struct rusage r0, r1;
+	getrusage(RUSAGE_SELF, &r0);
+	CHECK(visit(a, NULL, NULL) == -1, "a server that claims two million messages");
+	getrusage(RUSAGE_SELF, &r1);
+	CHECK(r1.ru_maxrss - r0.ru_maxrss < 40000, "%ld KB for that", r1.ru_maxrss - r0.ru_maxrss);
+	GPtrArray *three = there();
+	all_here(a, three, "its three");
+	g_ptr_array_free(three, TRUE);
+
 	/* no names: they can't be left there, and that's said; nothing is fetched twice or removed */
 	few(2);
 	a = account("noname", "pops");
@@ -742,6 +1007,7 @@ static void t_rules(void)
 	visit(a, &m, NULL);
 	CHECK(left_there() == 4, "they stay for ten days");
 	sql("UPDATE popped SET at=at-9*86400");
+	sql("UPDATE popseen SET days=days+10");
 	visit(a, &m, NULL);
 	CHECK(left_there() == 4, "...nine of them");
 	sql("UPDATE popped SET at=at-86400-5 WHERE uid IN (SELECT uid FROM popped ORDER BY uid LIMIT 2)");
@@ -834,7 +1100,8 @@ static void t_rules(void)
 	letter(2, "U2", "RATA");
 	letter(3, "U3", "rimu");
 	c->pop_days = 1;
-	sql("UPDATE popped SET at=at-2*86400 WHERE account='swapped'");
+	sql("UPDATE popped SET at=at-300*86400 WHERE account='swapped'");       /* (longer ago than the last mail) */
+	sql("UPDATE popseen SET days=days+1 WHERE account='swapped'");
 	quiet();
 	visit(c, NULL, NULL);
 	h = here(c);
@@ -1238,6 +1505,814 @@ static void t_mail(void)
 	g_free(id);
 }
 
+/* ---- Faults from underneath ---- */
+
+static void set_back(Account *a, const char *how)
+{
+	(void)a;
+	conf("%s", how);
+	quiet();
+}
+
+/* As when Mail is started: the store looked at, what's waiting done, the files held against it, a visit. */
+static int start_and_visit(Account *a)
+{
+	store_close(ui_db);
+	char *say = store_check();
+	g_free(say);
+	ui_db = store_open();
+	return visit(a, NULL, NULL);
+}
+
+/* How many files are kept apart, because they seemed to be here twice. */
+static int put_apart(Account *a)
+{
+	char *d = g_build_filename(dir_data(), "local", a->id, "found-again", NULL);
+	GDir *dir = g_dir_open(d, 0, NULL);
+	int n = 0;
+	while (dir && g_dir_read_name(dir))
+		n++;
+	if (dir)
+		g_dir_close(dir);
+	g_free(d);
+	return n;
+}
+
+#define ALL_LIST "WHERE f.account=? AND m.folder=f.id AND m.uid<4026531840"
+
+/* The list of what's here breaks off, once: nothing's taken for a stray, or for missing. */
+static void t_listing(void)
+{
+	empty_box();
+	Account *a = account("listing", "pops");
+	set_back(a, "pipelining;many 200");
+	visit(a, NULL, NULL);
+	static const struct { const char *only, *sql; int at; } W[] = {
+		{"step", ALL_LIST, 1}, {"step", ALL_LIST, 2}, {"step", ALL_LIST, 100}, {"step", ALL_LIST, 201}, {"readdir", NULL, 1}, {"readdir", NULL, 100},
+	};
+	for (gsize i = 0; i < G_N_ELEMENTS(W); i++) {
+		PopBox *b = popbox_open(a, ui_db);
+		faults(W[i].at, FALSE, W[i].only, W[i].sql);
+		popbox_prepare(b, yes, NULL);
+		no_faults();
+		CHECK(*fault.what, "%s %d failed", W[i].only, W[i].at);
+		popbox_close(b);
+		GPtrArray *h = here(a);
+		CHECK(h->len == 200 && !put_apart(a), "the list broke off (%s %d): %u messages are here, %d put apart", W[i].only, W[i].at, h->len, put_apart(a));
+		CHECK(!sql("SELECT COUNT(*) FROM popped WHERE lost!=0"), "...and %d are taken for missing", (int)sql("SELECT COUNT(*) FROM popped WHERE lost!=0"));
+		g_ptr_array_free(h, TRUE);
+		quiet();
+		CHECK(start_and_visit(a) == -1 && !heard("RETR"), "none is fetched again: %d", heard("RETR"));
+		h = here(a);
+		CHECK(h->len == 200, "after the next start: %u", h->len);
+		g_ptr_array_free(h, TRUE);
+	}
+}
+
+static guint32 be(const guchar *p, int n)
+{
+	guint32 v = 0;
+	while (n--)
+		v = v << 8 | *p++;
+	return v;
+}
+
+/* A leaf of the store's index NAME, so far into it, written over: nobody has said yet that the store's damaged. */
+static gboolean spoil(const char *name, int percent)
+{
+	char *q = g_strdup_printf("SELECT rootpage FROM sqlite_master WHERE name='%s'", name), *db = g_build_filename(dir_data(), "cache.db", NULL), *raw = NULL;
+	guint32 page = (guint32)sql(q);
+	gsize n = 0;
+	g_free(q);
+	store_close(ui_db);             /* (the last to use it: its log is written into it) */
+	g_file_get_contents(db, &raw, &n, NULL);
+	const guchar *f = (const guchar *)raw;
+	guint32 size = f ? be(f + 16, 2) : 0;
+	while (size > 1 && page && (gsize)page * size <= n) {
+		const guchar *p = f + (gsize)(page - 1) * size;
+		if (p[0] == 10) {
+			memset(raw + (gsize)(page - 1) * size, 0xa5, size);
+			gboolean ok = g_file_set_contents(db, raw, (gssize)n, NULL);
+			g_free(raw);
+			g_free(db);
+			return ok;
+		}
+		guint32 cells = be(p + 3, 2), c = cells * (guint32)percent / 100;
+		if (p[0] != 2)
+			break;
+		page = c < cells ? be(p + be(p + 12 + 2 * c, 2), 4) : be(p + 8, 4);
+	}
+	g_free(raw);
+	g_free(db);
+	return FALSE;
+}
+
+/* A damaged index, and nobody knows it yet: each message is here once, in its mailbox, at the first start, the second and the third. */
+static void t_index(void)
+{
+	static const int AT[] = {5, 50, 95};
+	for (gsize k = 0; k < G_N_ELEMENTS(AT); k++) {
+		empty_box();
+		char *id = g_strdup_printf("index%d", (int)k);
+		Account *a = account(id, "pops");
+		set_back(a, "pipelining;many 1200");
+		visit(a, NULL, NULL);
+		PopBox *b = popbox_open(a, ui_db);
+		GArray *folders = g_array_new(FALSE, FALSE, sizeof(gint64)), *u = store_uids(ui_db, box_of(a, ROLE_INBOX));
+		gint64 made = 0;
+		popbox_mailbox(b, MB_NEW, 0, "Family", &made, folders, NULL);
+		g_array_set_size(u, 800);
+		Op o = {.account = a->id, .kind = OP_MOVE, .folder = box_of(a, ROLE_INBOX), .dest = made, .uids = u};
+		CHECK(popbox_op(b, &o, folders, NULL) && in_box(a, "Family") == 800, "800 moved");
+		popbox_close(b);
+		CHECK(spoil("sqlite_autoindex_msgs_1", AT[k]), "a leaf of the index is spoiled");
+		ui_db = store_open();
+		for (int i = 1; i <= 3; i++) {
+			start_and_visit(a);
+			char *q = g_strdup_printf("SELECT COUNT(DISTINCT m.subject) FROM msgs m, folders f WHERE m.folder=f.id AND f.account='%s'", id);
+			if (i > 1) {            /* (the first start can't see them all) */
+				GPtrArray *h = here(a);
+				CHECK(h->len == 1200 && sql(q) == 1200, "start %d: %u here, %d different ones", i, h->len, (int)sql(q));
+				CHECK(in_box(a, "Family") == 800, "...%d where they were put", in_box(a, "Family"));
+				g_ptr_array_free(h, TRUE);
+			}
+			g_free(q);
+		}
+		CHECK(!put_apart(a), "%d were put apart", put_apart(a));
+		char *mark = g_build_filename(dir_data(), "cache.db.check", NULL);
+		CHECK(!g_file_test(mark, G_FILE_TEST_EXISTS), "the damage was seen to");
+		g_free(mark);
+		g_array_unref(u);
+		g_array_unref(folders);
+		CHECK(popbox_put_away(a->id, a->id), "an account's end");
+		store_forget_account(ui_db, a->id);
+		g_free(id);
+	}
+}
+
+/* Let the account's workers do what's written down, and stop them. */
+static void let_do(Account *a)
+{
+	sync_start(a);
+	CHECK(done(a), "%s: what was to be done is done", a->id);
+	sync_stop(a);
+	g_usleep(400000);
+}
+
+static guint32 uid_at(Account *a, int role, guint i)
+{
+	GArray *u = store_uids(ui_db, box_of(a, role));
+	guint32 v = i < u->len ? g_array_index(u, guint32, i) : 0;
+	g_array_unref(u);
+	return v;
+}
+
+static GArray *just(guint32 uid)
+{
+	GArray *u = g_array_new(FALSE, FALSE, sizeof(guint32));
+	g_array_append_val(u, uid);
+	return u;
+}
+
+/* Something that's to be deleted where it isn't any more: it's left where it is now. */
+static void t_stale(void)
+{
+	few(4);
+	Account *a = account("stale", "pops");
+	set_back(a, "");
+	visit(a, NULL, NULL);
+	gint64 inbox = box_of(a, ROLE_INBOX), drafts = box_of(a, ROLE_DRAFTS), trash = box_of(a, ROLE_TRASH);
+	PopBox *b = popbox_open(a, ui_db);
+	GArray *folders = g_array_new(FALSE, FALSE, sizeof(gint64));
+	gint64 templates = 0;
+	popbox_mailbox(b, MB_NEW, 0, "Templates", &templates, folders, NULL);
+	popbox_close(b);
+	/* a draft that's open, put into another mailbox meanwhile; then the composer throws the old one away */
+	GArray *one = just(uid_at(a, ROLE_INBOX, 0));
+	sync_move(a, inbox, one, drafts, 0);
+	let_do(a);
+	sync_move(a, drafts, one, templates, 0);
+	let_do(a);
+	sync_discard_uid(a, drafts, g_array_index(one, guint32, 0));
+	let_do(a);
+	CHECK(in_box(a, "Templates") == 1, "a draft that was put elsewhere: %d there", in_box(a, "Templates"));
+	g_ptr_array_free(here(a), TRUE);
+	/* ...with the move still waiting, and by its Message-ID */
+	g_array_unref(one);
+	one = just(uid_at(a, ROLE_INBOX, 0));
+	sync_move(a, inbox, one, drafts, 0);
+	let_do(a);
+	sync_move(a, drafts, one, templates, 0);
+	store_set_gone(ui_db, drafts, (guint32 *)one->data, 1, TRUE);
+	sync_discard_draft(a, "<rata@example.invalid>", drafts, g_array_index(one, guint32, 0));
+	let_do(a);
+	CHECK(in_box(a, "Templates") == 2, "...while that was still waiting: %d there", in_box(a, "Templates"));
+	g_ptr_array_free(here(a), TRUE);
+	/* into the Trash, back again by Undo, and Delete there before that is done */
+	g_array_unref(one);
+	one = just(uid_at(a, ROLE_INBOX, 0));
+	sync_delete(a, inbox, one, FALSE);
+	let_do(a);
+	CHECK(in_box(a, "Trash") == 1, "in the Trash");
+	sync_move(a, trash, one, inbox, 0);
+	sync_delete(a, trash, one, TRUE);
+	store_set_gone(ui_db, trash, (guint32 *)one->data, 1, TRUE);
+	let_do(a);
+	CHECK(in_box(a, "INBOX") == 2 && in_box(a, "Trash") == 0, "Undo, and then Delete: %d in the Inbox, %d in the Trash", in_box(a, "INBOX"), in_box(a, "Trash"));
+	GPtrArray *h = here(a);
+	CHECK(h->len == 4, "%u here", h->len);
+	g_ptr_array_free(h, TRUE);
+	CHECK(!sql("SELECT COUNT(*) FROM msgs WHERE (flags & 1024)!=0"), "none is out of sight");
+	/* and the server's aren't taken for deleted ones */
+	a->pop_follow = TRUE;
+	quiet();
+	visit(a, NULL, NULL);
+	CHECK(left_there() == 4 && !heard("RETR"), "%d left on the server, %d fetched again", left_there(), heard("RETR"));
+	/* an older draft goes when it's saved again, though it's out of sight already; and when it's thrown away */
+	char *id = NULL;
+	GBytes *m = write_letter(a, "A letter", "one", &id, TRUE);
+	sync_save_draft(a, id, m);
+	let_do(a);
+	g_bytes_unref(m);
+	m = write_letter(a, "A letter", "two", &id, TRUE);
+	sync_save_draft(a, id, m);
+	let_do(a);
+	CHECK(in_box(a, "Drafts") == 1, "saved again: %d", in_box(a, "Drafts"));
+	g_bytes_unref(m);
+	sync_discard_draft(a, id, drafts, 0);
+	let_do(a);
+	CHECK(in_box(a, "Drafts") == 0, "thrown away: %d", in_box(a, "Drafts"));
+	h = here(a);
+	CHECK(h->len == 4, "%u here", h->len);
+	g_ptr_array_free(h, TRUE);
+	g_free(id);
+	g_array_unref(one);
+	g_array_unref(folders);
+}
+
+/* The store is damaged while messages are on their way to another mailbox, or out: they can be seen again. */
+static void t_hidden(void)
+{
+	few(5);
+	Account *a = account("hidden", "pops");
+	set_back(a, "");
+	visit(a, NULL, NULL);
+	GPtrArray *all = there();
+	gint64 inbox = box_of(a, ROLE_INBOX);
+	GArray *u = just(uid_at(a, ROLE_INBOX, 0)), *v = just(uid_at(a, ROLE_INBOX, 1));
+	sync_move(a, inbox, u, 0, ROLE_ARCHIVE);
+	store_set_gone(ui_db, inbox, (guint32 *)u->data, 1, TRUE);
+	sync_delete(a, inbox, v, FALSE);
+	store_set_gone(ui_db, inbox, (guint32 *)v->data, 1, TRUE);
+	CHECK(sql("SELECT COUNT(*) FROM msgs WHERE (flags & 1024)!=0") == 2, "two are on their way");
+	CHECK(spoil("msgs_date", 50), "the store is damaged");
+	char *mark = g_build_filename(dir_data(), "cache.db.check", NULL);
+	g_file_set_contents(mark, "", 0, NULL);
+	ui_db = store_open();
+	start_and_visit(a);
+	CHECK(!sql("SELECT COUNT(*) FROM msgs WHERE (flags & 1024)!=0"), "%d are out of sight, with nothing on its way",
+	      (int)sql("SELECT COUNT(*) FROM msgs WHERE (flags & 1024)!=0"));
+	all_here(a, all, "after that");
+	/* what can't be done is seen again, in one step with its being forgotten */
+	store_set_gone(ui_db, inbox, (guint32 *)u->data, 1, TRUE);
+	sync_move(a, inbox, u, 987654, 0);
+	let_do(a);
+	CHECK(!sql("SELECT COUNT(*) FROM msgs WHERE (flags & 1024)!=0") && in_box(a, "INBOX") == 5, "to a mailbox that isn't there: it stays, and is seen");
+	g_free(mark);
+	g_array_unref(u);
+	g_array_unref(v);
+	g_ptr_array_free(all, TRUE);
+}
+
+/* A message that comes shorter than the server said, though with a proper end: kept, and never removed there. */
+static void t_short(void)
+{
+	GString *s = g_string_new("Subject: lines\r\n\r\n");
+	for (int i = 0; i < 400; i++)
+		g_string_append(s, "abc\r\n");
+	static const struct { const char *how; int there, here; } W[] = {
+		{"short 60", 1, 3}, {"short 89", 1, 3}, {"short 97", 0, 3}, {"bare-lf", 0, 3}, {"bare-lf;no-top", 0, 3},
+		{"short 30", 1, 3}, {"no-sizes;empty 1", 1, 2}, {"empty 1", 1, 2}, {"no-uidl;short 60", 1, 3},
+	};
+	for (gsize i = 0; i < G_N_ELEMENTS(W); i++) {
+		empty_box();
+		put(1, "U1", s->str, (gssize)s->len);
+		letter(2, "U2", "rata");
+		letter(3, "U3", "rimu");
+		char *id = g_strdup_printf("short%d", (int)i), *said = NULL;
+		Account *a = account(id, "pops");
+		a->pop_leave = FALSE;
+		conf("%s", W[i].how);
+		PopMemory m = {0};
+		int told = 0, r = -1;
+		for (int k = 0; k < 5; k++) {
+			g_clear_pointer(&said, g_free);
+			r = visit(a, &m, &said);
+			told += said != NULL;
+		}
+		GPtrArray *h = here(a);
+		CHECK(r == -1 && left_there() == W[i].there && (int)h->len == W[i].here, "“%s”: %d here and %d there, not %d and %d", W[i].how, h->len, left_there(), W[i].here,
+		      W[i].there);
+		CHECK((told > 0) == (W[i].there > 0), "“%s”: it's said %d times", W[i].how, told);
+		CHECK(strstr(W[i].how, "empty") || told <= 1, "“%s”: ...once: %d", W[i].how, told);
+		/* nor later, by any rule: and Mail knows that it isn't on the server only here */
+		a->pop_leave = TRUE;
+		a->pop_follow = TRUE;
+		sql("UPDATE msgs SET folder=(SELECT f.id FROM folders f, folders g WHERE g.id=msgs.folder AND f.account=g.account AND f.role=5)");
+		store_folder_recount(ui_db, box_of(a, ROLE_INBOX));
+		store_folder_recount(ui_db, box_of(a, ROLE_TRASH));
+		visit(a, &m, NULL);
+		CHECK(left_there() == W[i].there, "“%s”: nor when it's in the Trash: %d there", W[i].how, left_there());
+		g_ptr_array_free(h, TRUE);
+		popbox_memory_clear(&m);
+		g_free(said);
+		g_free(id);
+	}
+	g_string_free(s, TRUE);
+}
+
+static void letter_on(int n, const char *name, const char *subject, gint64 when)
+{
+	GDateTime *t = g_date_time_new_from_unix_utc(when);
+	char *d = g_date_time_format(t, "%a, %d %b %Y %H:%M:%S +0000");
+	char *s = g_strdup_printf("Received: from a.example.invalid; %s\r\nFrom: Kea <kea@example.invalid>\r\nSubject: %s\r\nMessage-ID: <%s@example.invalid>\r\n\r\nx\r\n", d, subject, subject);
+	put(n, name, s, -1);
+	g_free(s);
+	g_free(d);
+	g_date_time_unref(t);
+}
+
+#define DAYS(n) ((gint64)(n) * 86400)
+/* "Remove after 14 days", and the Mac's clock is wrong for a while. */
+static void t_clock(void)
+{
+	gint64 now = time(NULL);
+	set_back(NULL, "");
+	/* ahead, for one visit */
+	empty_box();
+	for (int i = 1; i <= 3; i++) {
+		char *n = g_strdup_printf("A%d", i);
+		letter_on(i, n, n, now);
+		g_free(n);
+	}
+	Account *a = account("ahead", "pops");
+	a->pop_days = 14;
+	PopMemory m = {0};
+	visit(a, &m, NULL);
+	fault.ahead = DAYS(20);
+	visit(a, &m, NULL);
+	CHECK(left_there() == 3, "a clock that's 20 days ahead: %d left", left_there());
+	fault.ahead = 0;
+	visit(a, &m, NULL);
+	CHECK(left_there() == 3, "and right again: %d left", left_there());
+	/* ...and then day after day */
+	for (int d = 1; d <= 13; d++) {
+		fault.ahead = DAYS(d);
+		visit(a, &m, NULL);
+		visit(a, &m, NULL);
+	}
+	CHECK(left_there() == 3, "13 days: %d left", left_there());
+	for (int d = 14; d <= 15; d++) {
+		fault.ahead = DAYS(d) + 60;
+		visit(a, &m, NULL);
+	}
+	CHECK(!left_there(), "15 days: %d left", left_there());
+	/* behind when they're fetched, and then set right */
+	for (int i = 1; i <= 3; i++) {
+		char *n = g_strdup_printf("B%d", i);
+		letter_on(i, n, n, now);
+		g_free(n);
+	}
+	popbox_memory_clear(&m);
+	a = account("behind", "pops");
+	a->pop_days = 14;
+	fault.ahead = DAYS(-20);
+	visit(a, &m, NULL);
+	fault.ahead = 0;
+	visit(a, &m, NULL);
+	visit(a, &m, NULL);
+	CHECK(left_there() == 3, "a clock that was behind when they came: %d left", left_there());
+	/* a Mac that's used once a week: new mail tells that the days have really gone by */
+	empty_box();
+	popbox_memory_clear(&m);
+	a = account("weekly", "pops");
+	a->pop_days = 14;
+	for (int w = 0; w < 4; w++) {
+		char *n = g_strdup_printf("C%d", w);
+		fault.ahead = DAYS(7 * w);
+		letter_on(w + 1, n, n, now + fault.ahead);
+		visit(a, &m, NULL);
+		g_free(n);
+	}
+	GPtrArray *s = there();
+	CHECK(s->len >= 2 && s->len <= 3, "once a week, 21 days: %u left", s->len);
+	CHECK(s->len && !g_strstr_len(g_bytes_get_data(s->pdata[0], NULL), 150, "C0"), "the first is gone");
+	g_ptr_array_free(s, TRUE);
+	/* no clock at all when they come */
+	empty_box();
+	popbox_memory_clear(&m);
+	a = account("noclock", "pops");
+	a->pop_days = 14;
+	letter_on(1, "D1", "D1", now);
+	fault.ahead = -now + 1000;
+	visit(a, &m, NULL);
+	fault.ahead = 0;
+	visit(a, &m, NULL);
+	visit(a, &m, NULL);
+	CHECK(left_there() == 1, "a clock that wasn't set: %d left", left_there());
+	popbox_memory_clear(&m);
+}
+
+/* Drafts saved while the account is started anew, on a slow disk: each is here, once. */
+static void t_twice(void)
+{
+	empty_box();
+	set_back(NULL, "");
+	Account *a = account("twice", "pops");
+	sync_start(a);
+	event_free(wait_for(EV_ONLINE, 20));
+	fault.slow_ms = 25;
+	for (int i = 0; i < 40; i++) {
+		char *id = NULL, *what = g_strdup_printf("draft %d", i);
+		GBytes *b = write_letter(a, what, what, &id, TRUE);
+		CHECK(sync_save_draft(a, id, b), "%s", what);
+		g_bytes_unref(b);
+		g_free(id);
+		g_free(what);
+		g_usleep((gulong)g_random_int_range(1000, 40000));
+		sync_restart(a);
+	}
+	CHECK(done(a) || done(a) || done(a) || done(a), "all are saved");
+	fault.slow_ms = 0;
+	sync_restart(a);
+	g_usleep(700000);
+	sync_stop(a);
+	g_usleep(500000);
+	GPtrArray *h = here(a);
+	CHECK(h->len == 40 && in_box(a, "Drafts") == 40 && sql("SELECT COUNT(DISTINCT subject) FROM msgs") == 40, "40 drafts: %u messages, %d in Drafts, %d different ones",
+	      h->len, in_box(a, "Drafts"), (int)sql("SELECT COUNT(DISTINCT subject) FROM msgs"));
+	CHECK(!put_apart(a), "%d were put apart", put_apart(a));
+	g_ptr_array_free(h, TRUE);
+}
+
+/* A second Mail (there's no session bus that would hand over to the first): it leaves this account's files to that one. */
+static void t_alone(void)
+{
+	few(3);
+	set_back(NULL, "");
+	Account *a = account("alone", "pops");
+	visit(a, NULL, NULL);
+	GPtrArray *all = there();
+	letter(4, "U4", "since");
+	char *d = g_build_filename(dir_data(), "local", a->id, NULL), *say = NULL;
+	int fd = open(d, O_RDONLY | O_DIRECTORY);
+	CHECK(fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0, "another Mail has it");
+	quiet();
+	int r = visit(a, NULL, &say);
+	CHECK(r == MAIL_ERR_BUSY && say && !heard("CONNECT"), "it's left alone: %d, %s", r, say);
+	gint64 inbox = box_of(a, ROLE_INBOX);
+	GArray *u = just(uid_at(a, ROLE_INBOX, 0));
+	sync_delete(a, inbox, u, TRUE);
+	sync_start(a);
+	Event *e = wait_for(EV_ERROR, 10);
+	CHECK(e && e->code == MAIL_ERR_BUSY, "that's said: %s", e ? e->text : "no");
+	event_free(e);
+	gint64 one = sql("SELECT id FROM msgs WHERE uid<4026531840 ORDER BY uid DESC LIMIT 1");
+	sync_fetch_body(a, one);
+	e = wait_for(EV_BODY, 10);
+	CHECK(e && e->bytes, "a message can be read all the same");
+	event_free(e);
+	CHECK(store_ops_waiting(ui_db, a->id, FALSE) == 1, "what's to be done waits");
+	all_here(a, all, "nothing's touched");
+	close(fd);
+	CHECK(done(a) || done(a) || done(a), "the other one has gone: it's done");
+	event_free(wait_for(EV_ONLINE, 20));
+	sync_stop(a);
+	g_usleep(400000);
+	GPtrArray *h = here(a);
+	CHECK(h->len == 3, "one deleted, one new: %u", h->len);
+	g_ptr_array_free(h, TRUE);
+	g_ptr_array_free(all, TRUE);
+	g_array_unref(u);
+	g_free(d);
+	g_free(say);
+}
+
+/* A file with a place that can't be read: Mail goes on, and fetches it again where that can be done. */
+static void t_unread(void)
+{
+	few(5);
+	set_back(NULL, "");
+	Account *a = account("unread", "pops");
+	visit(a, NULL, NULL);
+	GPtrArray *all = there();
+	guint32 uid = uid_at(a, ROLE_INBOX, 2);
+	char *leaf = g_strdup_printf("/unread/%u.eml", uid), *words = g_build_filename(g_get_user_cache_dir(), "g4linux", "mail", "words.db", NULL);
+	g_unlink(words);
+	fault.file = leaf;
+	/* it isn't here, so it stays there */
+	a->pop_leave = FALSE;
+	unprepared = TRUE;
+	visit(a, NULL, NULL);
+	unprepared = FALSE;
+	CHECK(left_there() == 1, "it stays on the server: %d left", left_there());
+	PopBox *b = popbox_open(a, ui_db);
+	CHECK(!popbox_prepare(b, yes, NULL), "nothing new is found");
+	int turns = 0;
+	while (popbox_words(b, 3) && turns < 50)
+		turns++;
+	CHECK(turns < 50, "the words of the others are looked at, and that's that");
+	GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+	popbox_search(b, box_of(a, ROLE_INBOX), "dear tui", ids, yes, NULL);
+	CHECK(ids->len == 4, "%u are found", ids->len);
+	g_array_unref(ids);
+	popbox_close(b);
+	char *q = g_strdup_printf("SELECT id FROM msgs WHERE uid=%u", uid);
+	sync_start(a);
+	sync_fetch_body(a, sql(q));
+	Event *e = wait_for(EV_BODY, 20);
+	CHECK(e && !e->bytes && e->text && strstr(e->text, "read"), "it's said: %s", e ? e->text : "no");
+	event_free(e);
+	fault.file = NULL;
+	sync_get_mail(a);
+	for (int i = 0; i < 100 && left_there(); i++) {
+		sync_get_mail(a);
+		g_usleep(100000);
+	}
+	sync_stop(a);
+	g_usleep(400000);
+	CHECK(!left_there(), "fetched again, and only then removed there: %d left", left_there());
+	all_here(a, all, "all are here");
+	g_ptr_array_free(all, TRUE);
+	g_free(q);
+	g_free(leaf);
+	g_free(words);
+}
+
+/* ---- Every call failing once ---- */
+
+static void wipe(const char *d)
+{
+	GDir *dir = g_dir_open(d, 0, NULL);
+	for (const char *n; dir && (n = g_dir_read_name(dir));) {
+		char *f = g_build_filename(d, n, NULL);
+		if (g_file_test(f, G_FILE_TEST_IS_DIR) && !g_file_test(f, G_FILE_TEST_IS_SYMLINK))
+			wipe(f);
+		else
+			g_unlink(f);
+		g_free(f);
+	}
+	if (dir)
+		g_dir_close(dir);
+	g_rmdir(d);
+}
+
+static void copy(const char *from, const char *to)
+{
+	GDir *dir = g_dir_open(from, 0, NULL);
+	g_mkdir_with_parents(to, 0700);
+	for (const char *n; dir && (n = g_dir_read_name(dir));) {
+		char *f = g_build_filename(from, n, NULL), *t = g_build_filename(to, n, NULL), *s;
+		gsize len;
+		if (g_file_test(f, G_FILE_TEST_IS_DIR))
+			copy(f, t);
+		else if (g_file_get_contents(f, &s, &len, NULL)) {
+			int fd = __real_open(t, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+			if (__real_write(fd, s, len) != (ssize_t)len)
+				CHECK(0, "%s can't be written", t);
+			__real_close(fd);
+			g_free(s);
+		}
+		g_free(f);
+		g_free(t);
+	}
+	if (dir)
+		g_dir_close(dir);
+}
+
+/* Which message is where, and what's on the server: a line for each. */
+static char *state(Account *a)
+{
+	GString *o = g_string_new(NULL);
+	sqlite3_stmt *s;
+	sqlite3_prepare_v2(ui_db, "SELECT f.path, m.subject, m.flags, m.id FROM msgs m, folders f WHERE m.folder=f.id AND f.account=? ORDER BY f.path, m.subject, m.size", -1, &s, NULL);
+	sqlite3_bind_text(s, 1, a->id, -1, SQLITE_TRANSIENT);
+	while (sqlite3_step(s) == SQLITE_ROW) {
+		GBytes *b = store_body(ui_db, sqlite3_column_int64(s, 3));
+		char *sum = b ? g_compute_checksum_for_bytes(G_CHECKSUM_MD5, b) : g_strdup("no text");
+		g_string_append_printf(o, "%s: %s (%d) %.8s\n", sqlite3_column_text(s, 0), sqlite3_column_text(s, 1), sqlite3_column_int(s, 2), sum);
+		g_free(sum);
+		if (b)
+			g_bytes_unref(b);
+	}
+	sqlite3_finalize(s);
+	g_string_append_printf(o, "on the server: %d\nto do: %d\nin no mailbox: %d\n", left_there(), store_ops_waiting(ui_db, a->id, FALSE),
+			       (int)sql("SELECT COUNT(*) FROM msgs WHERE folder NOT IN (SELECT id FROM folders)"));
+	return g_string_free(o, FALSE);
+}
+
+/* What's in GOT and not in WANT ("+"), and the other way round ("-"); NULL: they're the same. ANYWHERE: whatever mailbox a message
+ * is in, and however it's marked. */
+static char *unlike(const char *got, const char *want, gboolean anywhere)
+{
+	GString *o = g_string_new(NULL);
+	GPtrArray *l[2];
+	for (int k = 0; k < 2; k++) {
+		gchar **v = g_strsplit(k ? want : got, "\n", -1);
+		l[k] = g_ptr_array_new_with_free_func(g_free);
+		for (int i = 0; v[i]; i++) {
+			const char *p = anywhere ? strrchr(v[i], ')') : NULL;
+			g_ptr_array_add(l[k], g_strdup(p ? p : v[i]));
+		}
+		g_strfreev(v);
+	}
+	for (int k = 0; k < 2; k++)
+		for (guint i = 0; i < l[k]->len; i++) {
+			guint j = 0;
+			while (j < l[!k]->len && strcmp(l[!k]->pdata[j], l[k]->pdata[i]))
+				j++;
+			if (j == l[!k]->len)
+				g_string_append_printf(o, " %c%s", k ? '-' : '+', (char *)l[k]->pdata[i]);
+			else if (!k)
+				g_ptr_array_remove_index(l[1], j), g_ptr_array_remove_index(l[0], i--);
+		}
+	g_ptr_array_free(l[0], TRUE);
+	g_ptr_array_free(l[1], TRUE);
+	return g_string_free(o, !o->len);
+}
+
+/* What Mail does with an account from its start on, on one thread and in one order. */
+static void a_day(Account *a, gboolean check)
+{
+	if (check) {
+		char *say = store_check();
+		g_free(say);
+	}
+	ui_db = store_open();
+	PopBox *b = popbox_open(a, ui_db);
+	Op *o;
+	for (gboolean on = TRUE; on && (o = store_op_next(ui_db, a->id, FALSE, 0)); op_free(o)) {
+		GArray *folders = g_array_new(FALSE, FALSE, sizeof(gint64));
+		GError *e = NULL;
+		if (!popbox_op(b, o, folders, &e))
+			on = CODE(e) != MAIL_ERR_DISK && CODE(e) != MAIL_ERR_BUSY && store_op_undo(ui_db, o->id, o->folder, o->uids);
+		g_clear_error(&e);
+		g_array_unref(folders);
+	}
+	popbox_prepare(b, yes, NULL);
+	for (int i = 0; i < 40 && popbox_words(b, 3); i++)
+		;
+	GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+	popbox_search(b, box_of(a, ROLE_INBOX), "dear", ids, yes, NULL);
+	g_array_set_size(ids, 0);
+	PopMemory m = {0};
+	PopWatch w = {yes, NULL, NULL, on_arrived, NULL};
+	popbox_check(b, &m, &w, NULL, NULL);
+	Folder *f = store_folder_by_path(ui_db, a->id, "Old");
+	gint64 made;
+	if (f)
+		popbox_mailbox(b, MB_DELETE, f->id, NULL, &made, ids, NULL);
+	folder_free(f);
+	popbox_check(b, &m, &w, NULL, NULL);
+	popbox_memory_clear(&m);
+	g_array_unref(ids);
+	popbox_close(b);
+	store_close(ui_db);
+	ui_db = NULL;
+}
+
+static void t_faults(int step)
+{
+	char *data = g_strdup(dir_data()), *first = g_build_filename(D, "first-home", NULL), *box = g_build_filename(D, "box", NULL);
+	char *first_box = g_build_filename(D, "first-box", NULL), *words = g_build_filename(g_get_user_cache_dir(), "g4linux", "mail", NULL);
+	for (int round = 0; round < 3; round++) {
+		/* 0: messages stay on the server until they're deleted here. 1: they're removed there. 2: ...and the store is damaged */
+		few(6);
+		letter(7, "U7", "tawa");
+		letter(8, "U8", "karaka");
+		conf("pipelining");
+		if (!ui_db)
+			ui_db = store_open();
+		char *id = g_strdup_printf("faults%d", round);
+		Account *a = account(id, "pops");
+		visit(a, NULL, NULL);
+		PopBox *b = popbox_open(a, ui_db);
+		GArray *folders = g_array_new(FALSE, FALSE, sizeof(gint64)), *u = store_uids(ui_db, box_of(a, ROLE_INBOX));
+		gint64 family = 0, old = 0, inbox = box_of(a, ROLE_INBOX);
+		popbox_mailbox(b, MB_NEW, 0, "Family", &family, folders, NULL);
+		popbox_mailbox(b, MB_NEW, 0, "Old", &old, folders, NULL);
+#define MOVE(i, k, to, good) do { GArray *x = just(g_array_index(u, guint32, i)); \
+			Op o = {.account = a->id, .kind = k, .folder = inbox, .dest = to, .uids = x, .add = good}; popbox_op(b, &o, folders, NULL); g_array_unref(x); } while (0)
+		MOVE(0, OP_MOVE, family, FALSE);
+		MOVE(1, OP_MOVE, old, FALSE);
+		char *key = NULL;
+		GBytes *m1 = write_letter(a, "A draft", "first thoughts", &key, TRUE), *m2 = write_letter(a, "A draft", "second thoughts", &key, TRUE);
+		Op d = {.account = a->id, .kind = OP_APPEND, .role = ROLE_DRAFTS, .flags = F_SEEN | F_DRAFT, .key = key, .raw = m1};
+		popbox_op(b, &d, folders, NULL);
+		popbox_close(b);
+		/* waiting to be done: */
+		GArray *x = just(g_array_index(u, guint32, 2)), *y = just(g_array_index(u, guint32, 3)), *z = just(g_array_index(u, guint32, 4)), *t = just(g_array_index(u, guint32, 5));
+		sync_move(a, inbox, x, family, 0);
+		store_set_gone(ui_db, inbox, (guint32 *)x->data, 1, TRUE);
+		sync_delete(a, inbox, y, FALSE);
+		store_set_gone(ui_db, inbox, (guint32 *)y->data, 1, TRUE);
+		if (round < 2)          /* (the damaged one forgets what was waiting, so none is to be deleted for good there) */
+			sync_delete(a, inbox, z, TRUE), store_set_gone(ui_db, inbox, (guint32 *)z->data, 1, TRUE);
+		sync_set_flags(a, inbox, t, TRUE, F_FLAGGED);
+		sync_save_draft(a, key, m2);
+		/* a file that the store hasn't heard of, and one that's here twice */
+		char *mine = g_build_filename(data, "local", id, NULL), *f1 = g_strdup_printf("%s/901.eml", mine), *f2 = g_strdup_printf("%s/902.eml", mine);
+		char *f0 = g_strdup_printf("%s/%u.eml", mine, g_array_index(u, guint32, 0)), *s;
+		gsize n;
+		g_file_get_contents(f0, &s, &n, NULL);
+		g_file_set_contents(f2, s, (gssize)n, NULL);
+		g_free(s);
+		g_file_set_contents(f1, "Received: from here; Mon, 04 May 2026 08:00:00 +0000\r\nFrom: Kea <kea@example.invalid>\r\nSubject: a stray\r\n\r\nDear Tui\r\n", -1, NULL);
+		/* and new mail */
+		letter(9, "U9", "miro two");
+		letter(10, "U10", "matai two");
+		a->pop_leave = !round;
+		a->pop_follow = !round;
+		char *mark = g_build_filename(data, "cache.db.check", NULL);
+		if (round == 2) {
+			CHECK(spoil("popped_uid", 0), "the store is damaged");
+			g_file_set_contents(mark, "", 0, NULL);
+		} else {
+			store_close(ui_db);
+		}
+		ui_db = NULL;
+		wipe(first);
+		wipe(first_box);
+		copy(data, first);
+		copy(box, first_box);
+#define AS_IT_WAS do { wipe(data); wipe(words); wipe(box); copy(first, data); copy(first_box, box); } while (0)
+		/* how it should be */
+		faults(0, FALSE, NULL, NULL);
+		a_day(a, round == 2);
+		int calls = no_faults();
+		for (int i = 0; i < 2; i++)
+			a_day(a, TRUE);
+		ui_db = store_open();
+		char *want = state(a);
+		GPtrArray *h = here(a);
+		CHECK(h->len == (round == 2 ? 12u : 11u), "%u here, as it should be", h->len);
+		g_ptr_array_free(h, TRUE);
+		store_close(ui_db);
+		printf("     %s: %d calls\n%s", !round ? "messages stay on the server" : round == 1 ? "removed there" : "removed there, and a damaged store", calls, g_getenv("SHOW") ? want : "");
+		int runs = 0;
+		for (int ever = 0; ever < 2; ever++)
+			for (int at = 1; at <= calls && fails < 30; at += ever ? 7 * step : step, runs++) {
+				AS_IT_WAS;
+				faults(at, ever, NULL, NULL);
+				a_day(a, round == 2);
+				no_faults();
+				char *what = g_strdup(fault.what);
+				a_day(a, TRUE);
+				a_day(a, TRUE);
+				a_day(a, TRUE);
+				ui_db = store_open();
+				char *got = state(a);
+				char *odd = unlike(got, want, round == 2);
+				CHECK(!odd, "%d, %s %d (%s):%s", round, ever ? "nothing worked from call" : "one call failed, number", at, what, odd);
+				/* (the file that's here twice; and there may be a draft that the store didn't take at once) */
+				CHECK(put_apart(a) == 1 || put_apart(a) == 2, "%d are put apart after %s", put_apart(a), what);
+				g_free(odd);
+				h = here(a);
+				g_ptr_array_free(h, TRUE);
+				store_close(ui_db);
+				g_free(what);
+				g_free(got);
+			}
+		printf("     %d times\n", runs);
+		AS_IT_WAS;
+		ui_db = store_open();
+		popbox_put_away(a->id, a->id);
+		store_forget_account(ui_db, a->id);
+		g_unlink(mark);
+		g_free(want);
+		g_free(id);
+		g_free(key);
+		g_free(mine);
+		g_free(mark);
+		g_free(f0);
+		g_free(f1);
+		g_free(f2);
+		g_bytes_unref(m1);
+		g_bytes_unref(m2);
+		g_array_unref(x);
+		g_array_unref(y);
+		g_array_unref(z);
+		g_array_unref(t);
+		g_array_unref(u);
+		g_array_unref(folders);
+	}
+	g_free(data);
+	g_free(first);
+	g_free(box);
+	g_free(first_box);
+	g_free(words);
+}
+
 /* Run until it's killed (mail-pop3.sh does), or everything has been fetched and removed there; then "finished". */
 static void t_run(void)
 {
@@ -1452,6 +2527,16 @@ int main(int argc, char **argv)
 	else if (!strcmp(what, "disk")) t_disk();
 	else if (!strcmp(what, "damage")) t_damage();
 	else if (!strcmp(what, "mail")) t_mail();
+	else if (!strcmp(what, "listing")) t_listing();
+	else if (!strcmp(what, "index")) t_index();
+	else if (!strcmp(what, "stale")) t_stale();
+	else if (!strcmp(what, "hidden")) t_hidden();
+	else if (!strcmp(what, "short")) t_short();
+	else if (!strcmp(what, "clock")) t_clock();
+	else if (!strcmp(what, "twice")) t_twice();
+	else if (!strcmp(what, "alone")) t_alone();
+	else if (!strcmp(what, "unread")) t_unread();
+	else if (!strcmp(what, "faults")) t_faults(MAX(n, 1));
 	else if (!strcmp(what, "run")) t_run();
 	else if (!strcmp(what, "ran")) t_ran();
 	else if (!strcmp(what, "many")) t_many(n ? n : 4000);

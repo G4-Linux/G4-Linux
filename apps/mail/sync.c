@@ -1404,9 +1404,9 @@ static gboolean here_op(Worker *w, sqlite3 *db, PopBox *b)
 	GError *e = NULL;
 	GArray *folders = g_array_new(FALSE, FALSE, sizeof(gint64));
 	gboolean ok = popbox_op(b, o, folders, &e), more = TRUE;
-	if (!ok && e->code == MAIL_ERR_DISK) {
+	if (!ok && (e->code == MAIL_ERR_DISK || e->code == MAIL_ERR_BUSY)) {
 		more = FALSE;           /* (it stays written down, and is tried again) */
-		status(w, MAIL_ERR_DISK, "%s", e->message);
+		status(w, e->code, "%s", e->message);
 	} else {
 		w->my_op = 0;
 		if (!ok) {
@@ -1448,19 +1448,32 @@ static gpointer here_main(gpointer p)
 	Worker *w = p;
 	sqlite3 *db = store_open();
 	PopBox *b = popbox_open(w->a, db);
-	/* what was left to do first: then the files and the store are held against each other */
-	while (!stopping(w) && here_op(w, db, b))
-		;
-	popbox_prepare(b, goes_on, w);
-	post(ev(w, EV_FOLDERS));
-	g_mutex_lock(&w->lock);
-	w->ready = TRUE;
-	g_cond_broadcast(&w->wake);
-	g_mutex_unlock(&w->lock);
+	gboolean ours = FALSE, told = FALSE;
 	gboolean words = TRUE;                  /* (some messages' words aren't in yet: a few at a time, with pauses) */
 	while (!stopping(w)) {
-		Job *j = g_async_queue_timeout_pop(w->q, words ? 30000 : 120 * G_USEC_PER_SEC);
-		if (!j && words) {
+		if (!ours) {
+			GError *e = NULL;
+			ours = popbox_ours(b, &e);
+			if (ours) {
+				/* what was left to do first: then the files and the store are held against each other */
+				while (!stopping(w) && here_op(w, db, b))
+					;
+				popbox_prepare(b, goes_on, w);
+				g_mutex_lock(&w->lock);
+				w->ready = TRUE;
+				g_cond_broadcast(&w->wake);
+				g_mutex_unlock(&w->lock);
+			} else if (!told) {
+				/* (another Mail has it: its messages can be read, and what's done to them waits) */
+				status(w, e->code, "%s", e->message);
+			}
+			if (ours || !told)
+				post(ev(w, EV_FOLDERS));
+			told = TRUE;
+			g_clear_error(&e);
+		}
+		Job *j = g_async_queue_timeout_pop(w->q, !ours ? 3 * G_USEC_PER_SEC : words ? 30000 : 120 * G_USEC_PER_SEC);
+		if (!j && ours && words) {
 			words = popbox_words(b, 3);
 			continue;
 		}
@@ -1468,15 +1481,23 @@ static gpointer here_main(gpointer p)
 			job_free(j);
 			break;
 		}
-		while (!stopping(w) && here_op(w, db, b))
+		while (ours && !stopping(w) && here_op(w, db, b))
 			;
 		if (j && j->kind == J_BODY) {
 			g_atomic_int_add(&w->bodies, -1);
 			Event *x = ev(w, EV_BODY);
 			x->msg = j->msg;
 			x->bytes = store_body(db, j->msg);
-			if (!x->bytes)
+			Msg *m = x->bytes ? NULL : store_msg(db, j->msg);
+			if (m && popbox_unreadable(b, m->id)) {
+				x->text = g_strdup(_("The message can’t be read from this computer’s disk. Mail is fetching it from the mail server again."));
+				nudge(w);
+			} else if (m) {
+				x->text = g_strdup(_("The message can’t be read from this computer’s disk, and it isn’t on the mail server any more."));
+			} else if (!x->bytes) {
 				x->text = g_strdup(_("The message is no longer here."));
+			}
+			msg_free(m);
 			post(x);
 		} else if (j && j->kind == J_SEARCH) {
 			Event *x = ev(w, EV_SEARCH);
@@ -1794,7 +1815,7 @@ gboolean sync_save_draft(Account *a, const char *key, GBytes *msg)
 {
 	gint64 drafts = store_folder_role(ui_db, a->id, ROLE_DRAFTS);
 	Op o = {.kind = OP_APPEND, .role = ROLE_DRAFTS, .flags = F_SEEN | F_DRAFT, .key = (char *)key, .raw = msg};
-	GArray *old = drafts ? store_uids_of(ui_db, drafts, key) : NULL;
+	GArray *old = drafts ? store_uids_of(ui_db, drafts, key, FALSE) : NULL;
 	o.account = a->id;
 	gint64 id = store_op_add(ui_db, &o, drafts, F_SEEN | F_DRAFT);
 	if (id) {
@@ -1826,7 +1847,7 @@ void sync_discard_draft(Account *a, const char *key, gint64 folder, guint32 uid)
 	if (key)
 		store_drop_drafts(ui_db, a->id, key, 0);
 	gint64 drafts = store_folder_role(ui_db, a->id, ROLE_DRAFTS);
-	GArray *uids = drafts && key ? store_uids_of(ui_db, drafts, key) : g_array_new(FALSE, FALSE, sizeof(guint32));
+	GArray *uids = drafts && key ? store_uids_of(ui_db, drafts, key, FALSE) : g_array_new(FALSE, FALSE, sizeof(guint32));
 	if (uid && uid < LOCAL_UID && folder == drafts) {
 		gboolean have = FALSE;
 		for (guint i = 0; i < uids->len && !have; i++)

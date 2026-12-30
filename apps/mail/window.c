@@ -1026,7 +1026,7 @@ static void step_redo(Step *s)
 		if (a->pop)
 			g_array_append_vals(uids, t->uids->data, t->uids->len);
 		for (int k = 0; v[k]; k++) {
-			GArray *u = store_uids_of(ui_db, t->folder, v[k]);
+			GArray *u = store_uids_of(ui_db, t->folder, v[k], FALSE);
 			g_array_append_vals(uids, u->data, u->len);
 			g_array_unref(u);
 		}

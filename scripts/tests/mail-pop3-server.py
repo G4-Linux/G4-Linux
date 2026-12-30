@@ -16,6 +16,7 @@
 #   bare-lf          all lines end in LF           stuff-crlf   dots are only doubled after CR LF        no-stuff   never
 #   raw-end          no CR LF is put before the last dot (a message that ends in LF: "text LF . CR LF")
 #   broken N         message N can't be read: -ERR               empty N       ...or comes as nothing
+#   short N          message 1 comes with only N % of it, and a proper end      stat N    STAT claims N messages
 #   forget           QUIT is answered, and nothing is removed    quit-cut      QUIT isn't answered, and all is removed
 #   quit-err         QUIT: -ERR, and nothing is removed          no-sizes      LIST: -ERR
 #   many N           N messages that aren't files, "m00000001" and so on
@@ -207,7 +208,7 @@ def pop(s, how):
             elif not box:
                 t.out(b"-ERR not known\r\n")
             elif verb == "STAT":
-                t.out(b"+OK %d %d\r\n" % (len(box.left()), sum(box.size(i) for i in box.left()) if not box.many else 700 * box.n))
+                t.out(b"+OK %d %d\r\n" % (int(c.get("stat", len(box.left()))), sum(box.size(i) for i in box.left()) if not box.many else 700 * box.n))
             elif verb in ("UIDL", "LIST") and not arg and ("no-uidl" not in c or verb == "LIST") and ("no-sizes" not in c or verb == "UIDL"):
                 what = [f"{i} {box.name(i) if verb == 'UIDL' else box.size(i)}\r\n" for i in box.left()]
                 if "garbage" in c:
@@ -219,6 +220,8 @@ def pop(s, how):
                     t.out(b"-ERR can't read it\r\n")
                     continue
                 raw = b"" if c.get("empty") == str(i) else box.raw(i)
+                if "short" in c and i == 1 and verb == "RETR":
+                    raw = raw[:len(raw) * int(c["short"]) // 100]
                 if verb == "TOP":
                     raw = raw.split(b"\r\n\r\n", 1)[0] + b"\r\n\r\n"
                 t.out(b"+OK\r\n")
