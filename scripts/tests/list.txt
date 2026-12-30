@@ -507,6 +507,7 @@ browser-compiler.py            test   600  browser
 browser-dark.py                test   600  browser,apps/settings
 browser-disc.sh                hand   -    browser                    # a disc and an emulated Mac
 browser-drive.py               hand   -    browser                    # the live preview (scripts/preview.sh start)
+browser-film-shown.py          test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine; without, only the pictures
 browser-give-way.py            test   300  browser
 browser-keyboard.py            test   600  browser
 browser-lib.sh                 part   -    browser-sites.sh,browser_test.py
