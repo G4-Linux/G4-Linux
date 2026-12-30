@@ -385,7 +385,7 @@ Tools: overlay/.shchk/jsperf (not published).
              their posts.
 0289         ours: the scroll bar's handle has 3.4 to 1 against a white page and 3.8 to 1 against a dark one, not 1.6 and 1.9.
 0290         ours: moving pictures (animated WebP, GIF, PNG) that repeat for ever have a third of the time in their first two
-             rounds and a tenth afterwards, all together. Three of them on a page took 66 % of a PowerBook, now 18 %. Off with
+             rounds and a tenth afterwards, all together. Four of them on a page took 66 % of a PowerBook, now 18 %. Off with
              WEBKIT_MOVING_PICTURES_IN_FULL=1
 0291         ours: a selection made with the mouse stays out of an editor within the editor, as a quote in a post is made: it ends
              before or after it, or goes past it. Upward it went in, and the keyboard's focus with it; an editor that puts the old
