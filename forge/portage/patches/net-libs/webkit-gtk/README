@@ -397,6 +397,9 @@ Tools: overlay/.shchk/jsperf (not published).
              repeats that came while it was drawn go to it together when the picture has arrived, and those that still wait when
              the key is let go are dropped; letters never are. Only in the window's process (WebPageProxy). No switch.
              scripts/tests/browser-held-keys.py. WebKitGTK 2.54.5 and WebKit's main branch (31 December 2026) still have the fault.
+0294         ours: CSS blurs and shadows without divisions, and with AltiVec in one walk down the picture. Each pixel is the same as
+             before (proved for every box of 2 to 501 pixels). On a 1 GHz G4 1024x576 with a radius of 20 takes 45 ms, not 688, and
+             with 60 104 ms, not 1195; without AltiVec it's 2.3 times as fast. No switch. scripts/tests/browser-blurred-picture.py.
 
 Styles, tested
 --------------
