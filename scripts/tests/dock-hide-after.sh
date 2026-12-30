@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # In the VM: dock-hide-after.sh [TREE]. A Dock that hides, after things that end without a word to it: the screen locked from a Hot
-# Corner on the Dock's own edge, and unlocked; something over the whole screen just as the pointer reached the edge; a program that's
+# Corner on the Dock's own edge, and unlocked; something over the whole screen just as the pointer reached the edge, which goes or gets small; a program that's
 # killed while something is dragged from it at the edge. The pointer still brings the Dock, and it still goes. And while it's hidden
 # a picture of a window (Command-Shift-4, Space, a click) is of the window that's seen there. (TREE: another tree's shell.)
 set -u; ROOT=$(cd "$(dirname "$0")/../.." && pwd); B=$(mktemp -d /var/tmp/dockafter-b.XXXXXX) || exit 2; trap 'rm -rf --one-file-system "${B:?}"' EXIT
@@ -22,6 +22,8 @@ one() ( # SIDE EFFECTS
 		: > "$T/lock.log"; for q in $way; do xdotool mousemove ${q/,/ }; sleep .05; done; sleep 1.5; away; sleep 4; ok "locked from the corner along its edge, and unlocked: it comes and goes" "$(tail -1 "$T/lock.log") $(come) $(back)" "locked there hidden"; done
 	xdotool mousemove $near; sleep .1; xdotool mousemove $edge; sleep .1; { "$T/dock-window" flash Flash 0 0 1024 768 000000 cover 2000 > /dev/null 2>&1; } 2> /dev/null; away; sleep 1
 	ok "something over all the screen just as the pointer reached the edge: it comes and goes after it" "$(come) $(back)" "there hidden"
+	xdotool mousemove $near; sleep .1; xdotool mousemove $edge; sleep .1; "$T/dock-window" shrinks Shrinks 0 0 1024 768 000000 cover > /dev/null 2>&1 < /dev/null & c=$!; own_started $c; until_so 10 window_there shrinks; sleep 1; away; sleep .5
+	xdotool search --classname '^shrinks$' windowmove 400 100 windowsize 200 200; sleep 1; ok "it gets small instead of going: it comes and goes, too" "$(come) $(back)" "there hidden"; kill $c; sleep .5
 	echo hello > "$HOME/Documents/x.txt"; dock_file "$HOME/Documents/x.txt" 400 300; xdotool mousemove 480 350; sleep .3; xdotool mousedown 1; sleep .2
 	for p in 5 12 24 40; do xdotool mousemove $((480 + p)) $((350 + p)); sleep .1; done; xdotool mousemove $near; sleep .1; xdotool mousemove $edge; sleep 1.2; a=$(seen); kill -9 $FILE_PID; sleep .2; xdotool mouseup 1; sleep .3; away; sleep 2.5
 	ok "what's dragged brings it; its program killed there: it goes" "$a $(seen)" "there hidden"; ok "and it comes and goes" "$(come) $(back)" "there hidden"

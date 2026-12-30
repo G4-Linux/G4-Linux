@@ -51,7 +51,7 @@ static struct {
 	int menus;                  /* of its menus, open */
 	Window front;
 	gboolean full;              /* the window in front fills the Dock's screen */
-	Window cover;               /* what fills it though it isn't in front: watched, till it goes */
+	Window cover;               /* what fills it though it isn't in front: watched, till it goes or shrinks */
 	Pixmap pic;                 /* the Dock at rest, with as much of nothing on its inner side */
 	GC gc;
 	cairo_rectangle_int_t r;    /* where it is in the window */
@@ -225,7 +225,8 @@ static GdkFilterReturn dh_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 	XEvent *ev = (XEvent *)x;
 	if (ev->type == PropertyNotify && dh.front && ev->xproperty.window == dh.front && ev->xproperty.atom == atom("_NET_WM_STATE"))
 		dockhide_front(dh.front);
-	if (dh.cover && ev->xany.window == dh.cover && (ev->type == UnmapNotify || ev->type == DestroyNotify)) {
+	if (dh.cover && ev->xany.window == dh.cover &&
+	    (ev->type == UnmapNotify || ev->type == DestroyNotify || (ev->type == ConfigureNotify && !dh_fills(dh.cover)))) {
 		dh.cover = None;
 		dockhide_front(dh.front);
 	}
