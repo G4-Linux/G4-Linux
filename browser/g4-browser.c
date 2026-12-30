@@ -100,6 +100,10 @@ static WebKitWebView *current_view(Browser *b)
 	return n < 0 ? NULL : WEBKIT_WEB_VIEW(gtk_notebook_get_nth_page(b->tabs, n));
 }
 
+static void look_show(WebKitWebView *v, const char *uri);      /* lastlook.h, and the next three */
+static void look_end(WebKitWebView *v);
+static void look_gone(WebKitWebView *v);
+static void look_failed(WebKitWebView *v);
 #include "tabsleep.h"
 #include "compiler.h"
 #include "kept.h"
@@ -528,6 +532,7 @@ static void load_as_it_is(WebKitWebView *v, const char *uri)
 	g_object_set_data(G_OBJECT(v), "first-page", NULL);   /* (this one instead) */
 	g_debug("begins to load: %s", uri);
 	tab_begins(v);
+	look_show(v, uri);
 	apply_site(v, uri, FALSE);
 	webkit_web_view_load_uri(v, uri);
 }
@@ -883,6 +888,7 @@ static void on_open_in_reader(GSimpleAction *act, GVariant *param, Browser *b)
 }
 
 #include "lightway.h"
+#include "lastlook.h"
 
 /* (WebKitGTK 4.1 gives the event too; 6.0 doesn't. Without it here the event is taken for what's under the
  * pointer, and every right-click ends the Browser.) */
@@ -1044,6 +1050,7 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 	if (ev == WEBKIT_LOAD_FINISHED)
 		remember(uri, webkit_web_view_get_title(v));
 	tab_loads(v, ev);
+	look_tells(v, ev);
 	if (v == current_view(b))
 		update_chrome(b);
 }
@@ -1054,6 +1061,11 @@ static gboolean on_chrome_soon(gpointer b)
 	update_chrome(b);
 	silent_front(b);
 	offer_look(b);
+	if (current_view(b)) {
+		look_late(current_view(b));
+		if (looks_on && !webkit_web_view_is_loading(current_view(b)))
+			look_keep_soon(current_view(b));
+	}
 	return G_SOURCE_REMOVE;
 }
 
@@ -1145,6 +1157,7 @@ static gboolean on_tls_error(WebKitWebView *v, char *uri, GTlsCertificate *cert,
 			     GTlsCertificateFlags errors, Browser *b)
 {
 	(void)cert; (void)b;
+	look_end(v);
 	if (light_missing(v))
 		return TRUE;
 	g_autoptr(GUri) parsed = g_uri_parse(uri, G_URI_FLAGS_NONE, NULL);
@@ -1172,6 +1185,7 @@ static gboolean on_load_failed(WebKitWebView *v, WebKitLoadEvent ev, char *uri, 
 		return FALSE;
 	if (light_missing(v))
 		return TRUE;
+	look_failed(v);
 	gboolean online = g_network_monitor_get_network_available(g_network_monitor_get_default());
 	notice(v, uri, "This page didn't open", "#e4e6ea", "This page didn't open", online ? err->message :
 	       "This computer isn't online. Choose a network from the Wi-Fi menu in the menu bar.", "Try Again");
@@ -1222,6 +1236,7 @@ static gboolean without_compiler(WebKitWebView *v, const char *uri)
 static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, Browser *b)
 {
 	(void)b;
+	look_gone(v);
 	page_ended(v, rest_of(v), FALSE);
 	silent_over(v);
 	if (why == WEBKIT_WEB_PROCESS_TERMINATED_BY_API && rest_of(v)->asleep)
@@ -1316,6 +1331,9 @@ static gboolean on_decide_policy(WebKitWebView *v, WebKitPolicyDecision *dec,
 		gboolean post = !g_strcmp0(webkit_uri_request_get_http_method(req), "POST");
 		g_object_set_data_full(G_OBJECT(v), "posted", post ? g_strdup(webkit_uri_request_get_uri(req)) : NULL, g_free);
 		tab_sends_form(v, webkit_uri_request_get_uri(req), post);
+		WebKitNavigationType kind = webkit_navigation_action_get_navigation_type(act);
+		if (!webkit_navigation_action_is_redirect(act))      /* (for lastlook.h) */
+			g_object_set_data(G_OBJECT(v), "form-next", GINT_TO_POINTER(post || kind == WEBKIT_NAVIGATION_TYPE_FORM_SUBMITTED || kind == WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED));
 		if (webkit_navigation_action_get_navigation_type(act) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED &&
 		    !g_str_has_prefix(webkit_uri_request_get_uri(req), FULL_FROM_NOW_ON) &&      /* (that's no page) */
 		    (webkit_navigation_action_get_mouse_button(act) == 2 ||
@@ -1330,7 +1348,7 @@ static gboolean on_decide_policy(WebKitWebView *v, WebKitPolicyDecision *dec,
 		}
 		WebKitNavigationType how = webkit_navigation_action_get_navigation_type(act);
 		if (how == WEBKIT_NAVIGATION_TYPE_BACK_FORWARD || how == WEBKIT_NAVIGATION_TYPE_RELOAD)
-			g_object_set_data(G_OBJECT(v), "goes-back", GINT_TO_POINTER(TRUE));
+			g_object_set_data(G_OBJECT(v), "goes-back", GINT_TO_POINTER((int)how + 1));
 		if (how == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED && !post && !webkit_navigation_action_is_redirect(act) &&
 		    link_goes_light(v, webkit_uri_request_get_uri(req))) {
 			webkit_policy_decision_ignore(dec);
@@ -1532,6 +1550,7 @@ static void on_clear_history(GtkMenuItem *i, Browser *b)
 	gtk_list_store_clear(visited);
 	g_autofree char *path = data_path("history.tsv");
 	g_unlink(path);
+	looks_clear(NULL);
 }
 
 #include "sitedata.h"
@@ -1576,7 +1595,10 @@ static void on_reload(GtkButton *x, Browser *b)
 	(void)x;
 	WebKitWebView *v = current_view(b);
 	if (!v) return;
-	if (webkit_web_view_is_loading(v)) webkit_web_view_stop_loading(v);
+	if (webkit_web_view_is_loading(v)) {
+		webkit_web_view_stop_loading(v);
+		look_end(v);
+	}
 	else webkit_web_view_reload(v);
 }
 
@@ -1584,6 +1606,7 @@ static void zoom(Browser *b, double factor)
 {
 	WebKitWebView *v = current_view(b);
 	if (!v) return;
+	look_end(v);
 	double z = factor == 0 ? 1.0 : webkit_web_view_get_zoom_level(v) * factor;
 	webkit_web_view_set_zoom_level(v, CLAMP(z, 0.3, 4.0));
 }
@@ -1959,7 +1982,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 		}
 		}
 	}
-	if (v && !(mods & GDK_MOD1_MASK) && (!cmd || gdk_keyval_to_lower(ev->keyval) == GDK_KEY_v) &&
+	if (v && !shown_on(v) && !(mods & GDK_MOD1_MASK) && (!cmd || gdk_keyval_to_lower(ev->keyval) == GDK_KEY_v) &&
 	    gdk_keyval_to_unicode(ev->keyval) > ' ' && gtk_window_get_focus(GTK_WINDOW(b->window)) == GTK_WIDGET(v))
 		written_in(v, TRUE);
 	if (mods == GDK_MOD1_MASK && v) {
@@ -1972,7 +1995,11 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 			gtk_search_bar_set_search_mode(b->findbar, FALSE);
 			return TRUE;
 		}
-		if (v && webkit_web_view_is_loading(v)) { webkit_web_view_stop_loading(v); return TRUE; }
+		if (v && (webkit_web_view_is_loading(v) || shown_on(v))) {
+			webkit_web_view_stop_loading(v);
+			look_end(v);
+			return TRUE;
+		}
 	}
 	return FALSE;
 }
@@ -2360,6 +2387,7 @@ static void setup(GApplication *app, gpointer data)
 	load_history();
 	load_marks();
 	bar_on = bar_wanted();
+	looks_on = looks_wanted();
 	load_sites();
 	load_blocker();
 }

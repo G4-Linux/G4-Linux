@@ -48,6 +48,8 @@ static void on_clear_site_data(GtkMenuItem *i, Browser *b)
 	gtk_widget_destroy(d);
 
 	WebKitWebsiteDataManager *manager = webkit_web_context_get_website_data_manager(context);
+	if (answer == SITE_DATA_ONE || answer == SITE_DATA_ALL_OF_THEM)
+		looks_clear(answer == SITE_DATA_ONE ? site : NULL);
 	if (answer == SITE_DATA_ONE)
 		webkit_website_data_manager_fetch(manager, SITE_DATA, NULL, site_data_found, g_steal_pointer(&site));
 	else if (answer == SITE_DATA_ALL_OF_THEM)

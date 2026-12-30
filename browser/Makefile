@@ -22,7 +22,7 @@ LISTS := $(sort $(wildcard blocklist/g4-*.json))
 
 all: g4-browser g4-page.so filters
 
-g4-browser: g4-browser.c reader.c reader.h g4pages.h standstill.h tabsleep.h compiler.h kept.h startpage.h marksbar.h bookmarks.h bookmarks-file.h settings.h sitedata.h giveway.h noanswer.h lightway.h first-libraries
+g4-browser: g4-browser.c reader.c reader.h g4pages.h standstill.h tabsleep.h compiler.h kept.h startpage.h marksbar.h bookmarks.h bookmarks-file.h settings.h sitedata.h giveway.h noanswer.h lightway.h lastlook.h first-libraries
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(FIRST) g4-browser.c reader.c $(LDLIBS)
 
 # (goes into the pages' processes, which have these libraries already)

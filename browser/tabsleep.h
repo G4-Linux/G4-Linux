@@ -337,6 +337,7 @@ static void tab_shown(WebKitWebView *v)
 		r->put_back = r->at != NULL;
 		tab_begins(v);
 		tab_dim(v, FALSE);
+		g_object_set_data(G_OBJECT(v), "woken", GINT_TO_POINTER(TRUE));   /* (for look_late(), once the tab is really in front) */
 		webkit_web_view_reload(v);   /* (with no process, WebKit goes to the entry in the history, from the cache if it can) */
 	}
 }
