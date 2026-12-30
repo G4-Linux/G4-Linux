@@ -25,6 +25,7 @@ Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times w
 
 ## Update 23
 
+- Fixed: **Browser:** Selecting text upwards past a quote in a forum's answer field stopped the page for up to 64 seconds. Now it takes 0.2.
 - Fixed: **iMac G4 of 2002:** Its own graphics chip draws the desktop. The screen used to go dark, and only Safe graphics worked.
 - Fixed: **iMac G4 of 2003:** The screen's light keeps its strength with the chip's own driver.
 - Fixed: **iMac G4:** An empty plug for a second screen isn't taken for a screen.
