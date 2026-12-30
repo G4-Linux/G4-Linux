@@ -25,7 +25,7 @@ Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times w
 
 ## Update 23
 
-- Fixed: **iMac G4 of 2002:** It shows the desktop with all its effects on its own graphics chip. The screen used to go dark.
+- Fixed: **iMac G4 of 2002:** Its own graphics chip draws the desktop. The screen used to go dark, and only Safe graphics worked.
 - Fixed: **iMac G4 of 2003:** The screen's light keeps its strength with the chip's own driver.
 - Fixed: **iMac G4:** An empty plug for a second screen isn't taken for a screen.
 - New: **Older trackpads:** Two fingers scroll on PowerBooks and iBooks from before 2005. It's a switch in System Settings, off at first.
