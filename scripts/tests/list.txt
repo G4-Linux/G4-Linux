@@ -234,6 +234,7 @@ film-screen.sh                 test   300  shell,apps/videos,apps/lock
 isolate.sh                     part   -    run-test.sh
 label-sizes.sh                 test   300  branding/desktop/theme
 launcher-pictures.sh           test   300  shell
+last-words.py                  quick  90   shell/lastwords.h,shell/g4-shell.c
 launchpad-dock.sh              test   300  shell
 lock-early.sh                  test   300  apps/lock
 lock-held.sh                   test   300  apps/lock

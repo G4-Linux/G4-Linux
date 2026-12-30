@@ -335,6 +335,8 @@ static void reserve(GtkWidget *w, long top, long bottom)
 
 /* ------------------------------------------------------------- Programs -- */
 
+#include "lastwords.h"
+
 static void run(const char *cmd)
 {
 	if (g_str_has_prefix(cmd, "g4-shell --open ") && !strpbrk(cmd + 16, " ;|&")) {
@@ -345,9 +347,7 @@ static void run(const char *cmd)
 		XChangeProperty(dpy, root, atom("_G4_OPEN"), XA_STRING, 8, PropModeReplace, (const unsigned char *)what, strlen(what));
 		return;
 	}
-	char *argv[] = {"/bin/sh", "-c", (char *)cmd, NULL};
-	g_spawn_async(g_get_home_dir(), argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
-		      NULL, NULL, NULL, NULL);
+	words_run(cmd);
 }
 
 static char *settings_file(const char *name) { return g_build_filename(g_get_user_config_dir(), "g4linux", name, NULL); }
