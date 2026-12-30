@@ -8,7 +8,8 @@
  *                      open the next one, across the bar's several GtkMenuBars. (The pointer sliding along
  *                      the bar with a menu open does too: kn_slid, at the end of the menu bar's part.)
  *   Control-Option-D   (or Control-F3) the Dock: Left and Right (Home, End, or a name's first letter) choose, Return
- *                      opens, Up or Down opens the icon's menu, Escape leaves.
+ *                      opens, Up or Down opens the icon's menu, Escape leaves. In a Dock at the side of the
+ *                      screen Up and Down choose, and Left or Right opens the menu.
  *
  * Both are in ~/.config/g4linux/shortcuts (menu-bar=, dock=). Neither window takes the keyboard by
  * itself, so while one is in use the shell holds it, and the pointer (grab_hold, capture.h): it lets go
@@ -53,6 +54,7 @@ static void kn_end(void)
 	kn_dock_item = -1;
 	grab_release();
 	redraw_dock();
+	dockhide_let_go();
 }
 
 static gboolean kn_idle(gpointer u)
@@ -326,6 +328,7 @@ static void dock_keys(void)
 	kn_end();
 	if (was || !items->len)
 		return;
+	dockhide_show();
 	kn_begin(KN_DOCK, dock);
 	kn_dock_choose(MIN(kn.dock, (int)items->len - 1));
 }
@@ -352,7 +355,11 @@ static gboolean kn_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 	if (!kn.mode)
 		return FALSE;
 	kn_awake();
-	switch (e->keyval) {
+	guint key = e->keyval;
+	if (!in_bar && dock_side != SIDE_BOTTOM)        /* (a column: up and down go along it) */
+		key = key == GDK_KEY_Up ? GDK_KEY_Left : key == GDK_KEY_Down ? GDK_KEY_Right :
+		      key == GDK_KEY_Left ? GDK_KEY_Up : key == GDK_KEY_Right ? GDK_KEY_Down : key;
+	switch (key) {
 	case GDK_KEY_Escape:
 		kn_end();
 		break;

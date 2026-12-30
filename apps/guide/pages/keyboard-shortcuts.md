@@ -25,6 +25,8 @@ For example, {Control-F2} is {fn-Control-F2} on a laptop. On a separate keyboard
 | Go to a Dock item by name | The first letter of its name |
 | Leave | {Escape} |
 
+When the Dock is at the left or the right of the screen, {Up Arrow} and {Down Arrow} move along it, and {Left Arrow} or {Right Arrow} opens the chosen item's menu.
+
 If you press nothing for 30 seconds, the keyboard goes back to your program.
 
 ## Search, Launchpad and looking up a word

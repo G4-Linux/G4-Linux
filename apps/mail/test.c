@@ -295,6 +295,13 @@ static void t_mime(void)
 	mime_free(m);
 	g_string_free(bomb, TRUE);
 
+	/* A part with nothing in it, whatever its lines end in: nothing, not what stands behind it */
+	for (int i = 0; i < 2; i++) {
+		m = parse(i ? "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\n--b--\r\n" : "Content-Type: multipart/mixed; boundary=b\n\n--b\n\n--b--\n");
+		CHECK(m->root->kids && m->root->kids->len == 1 && ((Part *)m->root->kids->pdata[0])->body_len == 0, "an empty part (%s)", i ? "CR LF" : "LF");
+		mime_free(m);
+	}
+
 	/* format=flowed */
 	m = parse("Content-Type: text/plain; format=flowed; delsp=no\n\nThis is \nflowed text.\n> quoted \n> more\n-- \nsig\n");
 	p = mime_best_text(m, FALSE, &html);

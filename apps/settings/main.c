@@ -32,7 +32,7 @@ static Pane panes[] = {
 	 N_("accessibility larger text size pointer cursor contrast motion animation sticky slow bounce mouse keys keyboard tab focus see"),
 	 FALSE, access_build, access_shown, access_hidden, NULL, NULL},
 	{"desktop", N_("Desktop & Dock"), "preferences-desktop-wallpaper-symbolic", .22, .62, .96,
-	 N_("wallpaper background picture dock icons magnification ready style glass shade effects shadows genie cube wobbly compositor"),
+	 N_("wallpaper background picture dock position left right side hide icons magnification ready style glass shade effects shadows minimise genie scale cube wobbly compositor"),
 	 FALSE, desktop_build, desktop_shown, NULL, NULL, NULL},
 	{"lock", N_("Lock Screen"), "system-lock-screen-symbolic", .26, .27, .32, N_("screen saver password lock lid"), FALSE,
 	 lock_build, lock_shown, lock_hidden, NULL, NULL},
@@ -177,8 +177,8 @@ static const struct {
 		   "clear ring around the one in use. Sticky keys let you press Command, then C, one after the other.\n\n"
 		   "Pointer: the keypad moves the pointer."), NULL, NULL},
 	{"desktop", N_("Wallpaper: G4 Linux's own pictures, and yours in Pictures \xe2\x80\xba Wallpapers. Choose a Picture\xe2\x80\xa6 takes "
-		    "one from anywhere.\n\nDock: Classic or Modern, how dark its glass is, its size, and magnification under the "
-		    "pointer.\n\nMenu Bar: the processor and its temperature, and the Programs menu. Hot Corners: what happens "
+		    "one from anywhere.\n\nDock: Classic or Modern, how dark its glass is, its size, magnification under the "
+		    "pointer, the edge of the screen it's at, and whether it hides till the pointer reaches that edge.\n\nMenu Bar: the processor and its temperature, and the Programs menu. Hot Corners: what happens "
 		    "when the pointer reaches a corner of the screen. Desktop Effects: windows that fade, shrink into the Dock and "
 		    "turn on a cube, where the graphics chip can draw them."), "the-desktop", "getting-started#yours"},
 	{"lock", N_("Screen Saver: which one, and how soon it starts. On battery the screen just goes black, unless you choose "
