@@ -160,7 +160,7 @@ try:
             wait(.6); tell("step", k); wait(1.6)
             if k in rounds: tell("stop"); seen[k] = look(); tell("run", "")
         tell("stop"); before = None
-        # The new page is painted in full once more before it's looked at: when a picture arrives late, WebKit paints its own place again and not the rim that the blur gives it, with and without our patches.
+        # The new page is painted in full once more before it's looked at: when a picture arrives late, a WebKit without our patch 0297 paints its own place again and not the rim that the blur gives it (browser-blur-rim.py looks at that).
         for k in rounds:
             go(k + 1, "new"); wait(1.4); tell("run", ""); wait(.6); tell("stop"); fresh = look(); wrong = differ(seen[k], fresh); what = STEPS[k][0]; ok(not wrong, what + (": " + wrong if wrong else ""))
             if k and before and k - 1 in rounds: ok(bool(differ(before, fresh)), "   (that can be seen)")
