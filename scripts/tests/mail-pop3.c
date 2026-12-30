@@ -2433,9 +2433,8 @@ static double cpu_ms(void)
 	return (double)(r.ru_utime.tv_sec + r.ru_stime.tv_sec) * 1000 + (double)(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1000;
 }
 
-static double timed(Account *a, PopMemory *m, const char *what, int n)
+static double timed(PopBox *b, PopMemory *m, const char *what, int n)
 {
-	PopBox *b = popbox_open(a, ui_db);
 	PopWatch w = {yes, NULL, NULL, on_arrived, NULL};
 	GError *e = NULL;
 	double c = cpu_ms();
@@ -2445,7 +2444,6 @@ static double timed(Account *a, PopMemory *m, const char *what, int n)
 	CHECK(!e, "%s: %s", what, SAID(e));
 	printf("     %6d messages, %s: %.1f ms of the processor, %.1f ms in all\n", n, what, c, (double)(g_get_monotonic_time() - t) / 1000);
 	g_clear_error(&e);
-	popbox_close(b);
 	return c;
 }
 
@@ -2462,27 +2460,27 @@ static void t_many(int n)
 		conf("pipelining;many %d", N[k]);
 		PopBox *b = popbox_open(a, ui_db);
 		popbox_prepare(b, yes, NULL);
-		popbox_close(b);
 		arrived_n = 0;
-		timed(a, &m, "fetched", N[k]);
+		timed(b, &m, "fetched", N[k]);
 		CHECK(arrived_n == N[k], "%d of %d arrived", arrived_n, N[k]);
-		timed(a, &m, "nothing new", N[k]);
+		timed(b, &m, "nothing new", N[k]);
 		quiet();
-		timed(a, &m, "nothing new", N[k]);
+		timed(b, &m, "nothing new", N[k]);
 		CHECK(!heard("UIDL"), "then the list isn't even asked for");
-		full[k] = timed(a, &none, "the whole list compared", N[k]);
+		full[k] = timed(b, &none, "the whole list compared", N[k]);
 		conf("pipelining;many %d", N[k] + 1);
-		timed(a, &m, "one new one", N[k]);
+		timed(b, &m, "one new one", N[k]);
 		CHECK(arrived_n == N[k] + 1, "one more: %d", arrived_n);
 		if (!k) {
 			conf("pipelining;many %d;names X", N[k] + 1);
 			quiet();
 			popbox_memory_clear(&m);
-			timed(a, &m, "all by new names", N[k]);
+			timed(b, &m, "all by new names", N[k]);
 			CHECK(arrived_n == N[k] + 1 && !heard("RETR"), "none is fetched again: %d, %d", arrived_n, heard("RETR"));
 		}
 		popbox_memory_clear(&m);
 		popbox_memory_clear(&none);
+		popbox_close(b);
 		g_free(id);
 	}
 	CHECK(full[1] < 8 * full[0] + 20, "four times as many take four times as long, not sixteen: %.1f and %.1f ms", full[0], full[1]);
