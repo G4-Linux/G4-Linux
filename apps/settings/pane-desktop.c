@@ -9,7 +9,8 @@
  *                                 it as it starts, so it's restarted
  *   ~/.config/g4linux/dock-place  [Dock] Side=bottom (the default), left or right: the edge of
  *                                 the screen the Dock is at; Hide=yes: it hides (g4-shell --open dock)
- *   ~/.config/g4linux/effects     shadows, fade, genie, cube, wobbly: =1 or =0
+ *   ~/.config/g4linux/effects     shadows, fade, genie, cube, wobbly: =1 or =0; scale=1: windows
+ *                                 shrink into the Dock as they are, instead of the Genie
  *                                 (g4-compositor reads it again on SIGUSR1)
  *   ~/.config/g4linux/no-effects, effects-on   the compositor off, or on at each login
  *   ~/.config/g4linux/effects-problem   (read) why= the compositor left the desktop to X
@@ -34,7 +35,7 @@
 #define THUMB_W 128
 #define THUMB_H 96
 
-static GtkWidget *flow, *size_scale, *mag_switch, *mag_scale, *fx_switch, *fx_checks[5], *style_buttons[2], *side_buttons[3];
+static GtkWidget *flow, *size_scale, *mag_switch, *mag_scale, *fx_switch, *fx_checks[5], *style_buttons[2], *side_buttons[3], *min_buttons[2];
 static GtkWidget *processor_switch, *programs_switch, *ready_switch, *hide_switch;
 static guint dock_timer, thumb_idle;
 static GPtrArray *thumb_queue;          /* flowbox children still to get their pictures */
@@ -621,7 +622,7 @@ static void on_hide(GObject *o, GParamSpec *ps, gpointer u)
 /* ---- Effects ---- */
 
 static const char *fx_keys[5] = {"shadows", "fade", "genie", "cube", "wobbly"};
-static const char *fx_names[5] = {N_("Window shadows"), N_("Fade windows in and out"), N_("Genie into the Dock"),
+static const char *fx_names[5] = {N_("Window shadows"), N_("Fade windows in and out"), N_("Shrink windows into the Dock"),
 				  N_("Cube between workspaces"), N_("Wobbly windows")};
 static const int fx_default[5] = {0, 1, 1, 1, 0};   /* as g4-compositor: shadows off unless chosen */
 
@@ -632,18 +633,41 @@ static int effect_on(const char *key, int fallback)
 	return kv_get(kv, key) ? kv_get_int(kv, key, fallback) != 0 : fallback;
 }
 
-static void on_effect(GtkToggleButton *b, gpointer key)
+static void effect_save(const char *key, gboolean on)
 {
 	/* The whole file, as the menu bar writes it, then the compositor told. */
 	GString *out = g_string_new("");
 	for (int i = 0; i < 5; i++)
-		g_string_append_printf(out, "%s=%d\n", fx_keys[i],
-				       !strcmp(fx_keys[i], key) ? gtk_toggle_button_get_active(b) : effect_on(fx_keys[i], fx_default[i]));
+		g_string_append_printf(out, "%s=%d\n", fx_keys[i], !strcmp(fx_keys[i], key) ? on : effect_on(fx_keys[i], fx_default[i]));
+	if (!strcmp(key, "scale") ? on : effect_on("scale", 0))
+		g_string_append(out, "scale=1\n");
 	g_autofree char *f = config_path("effects"), *dir = g_path_get_dirname(f);
 	g_mkdir_with_parents(dir, 0755);
 	g_file_set_contents(f, out->str, -1, NULL);
 	g_string_free(out, TRUE);
 	signal_mine("g4-compositor", SIGUSR1);
+}
+
+/* How windows go into the Dock can be chosen while they're drawn doing it: with the effects on, and that one of them. */
+static gboolean fx_playing;     /* (the effects are on: fx_sensitive) */
+
+static void min_sensitive(void)
+{
+	for (int i = 0; i < 2; i++)
+		if (min_buttons[i])
+			gtk_widget_set_sensitive(min_buttons[i], fx_playing && effect_on("genie", 1));
+}
+
+static void on_effect(GtkToggleButton *b, gpointer key)
+{
+	effect_save(key, gtk_toggle_button_get_active(b));
+	min_sensitive();
+}
+
+static void on_minimise(GtkToggleButton *b, gpointer scale)
+{
+	if (gtk_toggle_button_get_active(b) && !effect_on("scale", 0) == !!scale)
+		effect_save("scale", scale != NULL);
 }
 
 /* Why the effects aren't on though they're wanted (g4-compositor's own words, written as
@@ -673,6 +697,8 @@ static void fx_sensitive(gboolean on)
 	for (int i = 0; i < 5; i++)
 		if (fx_checks[i])
 			gtk_widget_set_sensitive(fx_checks[i], on);
+	fx_playing = on;
+	min_sensitive();
 }
 
 static void on_fx_switch(GObject *o, GParamSpec *ps, gpointer u)
@@ -908,6 +934,12 @@ void desktop_shown(void)
 	block_signals(size_scale, on_dock_scale, FALSE);
 	block_signals(mag_scale, on_dock_scale, FALSE);
 	block_signals(mag_switch, on_mag_switch, FALSE);
+	for (int i = 0; i < 2 && min_buttons[0]; i++)
+		block_signals(min_buttons[i], on_minimise, TRUE);
+	if (min_buttons[0])
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(min_buttons[!!effect_on("scale", 0)]), TRUE);
+	for (int i = 0; i < 2 && min_buttons[0]; i++)
+		block_signals(min_buttons[i], on_minimise, FALSE);
 	for (int i = 0; i < 5; i++)
 		if (fx_checks[i]) {
 			block_signals(fx_checks[i], on_effect, TRUE);
@@ -987,6 +1019,13 @@ GtkWidget *desktop_build(void)
 	const char *names[3] = {_("Left"), _("Bottom"), _("Right")};
 	seg = segments(side_buttons, names, 3, G_CALLBACK(on_side));
 	group_row(g, _("Position on screen"), seg);
+	/* (Where G4 Linux's compositor is installed: it's an effect of its.) */
+	g_autofree char *compositor = g_find_program_in_path("g4-compositor");
+	if (compositor) {
+		const char *ways[2] = {_("Genie effect"), _("Scale effect")};
+		seg = segments(min_buttons, ways, 2, G_CALLBACK(on_minimise));
+		group_row(g, _("Minimise windows using"), seg);
+	}
 	hide_switch = switch_new(FALSE, G_CALLBACK(on_hide), NULL);
 	group_row(g, _("Hide the Dock automatically"), hide_switch);
 	ready_switch = switch_new(FALSE, G_CALLBACK(on_ready), NULL);
@@ -1012,7 +1051,6 @@ GtkWidget *desktop_build(void)
 	gtk_box_pack_start(GTK_BOX(hr), note_new(_("Something happens when the pointer reaches a corner of the screen.")), TRUE, TRUE, 0);
 
 	/* Desktop effects: where G4 Linux's compositor is installed. */
-	g_autofree char *compositor = g_find_program_in_path("g4-compositor");
 	if (compositor) {
 		g = group_new(page, _("Desktop Effects"));
 		fx_switch = switch_new(FALSE, NULL, NULL);

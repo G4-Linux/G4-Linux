@@ -183,6 +183,14 @@ effects() {
 	grep -q usr1 $T/fx.log && pass "the compositor told (SIGUSR1)" || fail "no SIGUSR1: $(cat $T/fx.log)"
 	check "Window shadows"
 	[ "$(value $C/effects shadows)" = 1 ] && [ "$(value $C/effects wobbly)" = 1 ] && pass "window shadows on: shadows=1, wobbly still 1" || fail "effects: $(cat $C/effects)"
+	# How windows go into the Dock: kept with the effects, whichever of them is changed after it.
+	tab Dock; radio "Scale effect" .8
+	[ "$(value $C/effects scale)" = 1 ] && [ "$(value $C/effects genie)" = 1 ] && [ "$(value $C/effects wobbly)" = 1 ] && pass "minimise with Scale: scale=1, the others as they were" || fail "effects: $(tr '\n' ' ' < $C/effects)"
+	shot dock-minimise; tab "Desktop Effects"; check "Wobbly windows"
+	[ "$(value $C/effects scale)" = 1 ] && [ "$(value $C/effects wobbly)" = 0 ] && pass "another effect changed: still scale=1" || fail "effects: $(tr '\n' ' ' < $C/effects)"
+	tab Dock; radio "Genie effect" .8
+	grep -q scale $C/effects && fail "effects: $(tr '\n' ' ' < $C/effects)" || pass "the Genie again: the file as before"
+	tab "Desktop Effects"
 	shot effects
 	check "Smooth effects" 1
 	[ -e $C/no-effects ] && [ ! -e $C/effects-on ] && pass "smooth effects off: no-effects, effects-on gone" || fail "off files"

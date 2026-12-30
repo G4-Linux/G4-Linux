@@ -110,7 +110,8 @@ partitions you've made yourself.
 **Smooth effects** are windows that pour into the Dock, a desktop that turns as a cube, and every
 window at a glance. They're on from the start on Macs with a GeForce FX and enough memory. On other
 Macs you can turn them on in **System Settings ▸ Desktop & Dock**. If the graphics chip can't draw
-them properly they turn themselves off.
+them properly they turn themselves off. If you'd rather have windows shrink straight into the Dock,
+choose **Scale effect** beside **Minimise windows using** there.
 
 **Shutting down** and restarting show the G4 losing its colour. If it takes more than ten seconds, a
 line says the Mac is still at work. Press **Esc** for the text console, where anything that goes wrong is

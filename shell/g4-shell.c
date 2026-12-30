@@ -4039,6 +4039,8 @@ static void set_effect(const char *key, int on)
 	GString *out = g_string_new("");
 	for (guint i = 0; i < G_N_ELEMENTS(keys); i++)
 		g_string_append_printf(out, "%s=%d\n", keys[i], !strcmp(keys[i], key) ? on : effect_on(keys[i], dflt[i]));
+	if (effect_on("scale", 0))      /* (System Settings: minimised windows shrink, instead of the Genie) */
+		g_string_append(out, "scale=1\n");
 	g_autofree char *f = settings_file("effects"), *dir = g_path_get_dirname(f);
 	g_mkdir_with_parents(dir, 0755);
 	g_file_set_contents(f, out->str, -1, NULL);
@@ -4231,7 +4233,7 @@ static void dock_menu(GdkEventButton *e)
 		GtkWidget *e5[5];
 		e5[0] = menu_check(menu, _("Window Shadows"), effect_on("shadows", 1), G_CALLBACK(on_effect), "shadows");
 		e5[1] = menu_check(menu, _("Fade Windows In and Out"), effect_on("fade", 1), G_CALLBACK(on_effect), "fade");
-		e5[2] = menu_check(menu, _("Genie into the Dock"), effect_on("genie", 1), G_CALLBACK(on_effect), "genie");
+		e5[2] = menu_check(menu, _("Shrink Windows into the Dock"), effect_on("genie", 1), G_CALLBACK(on_effect), "genie");
 		e5[3] = menu_check(menu, _("Cube Between Workspaces"), effect_on("cube", 1), G_CALLBACK(on_effect), "cube");
 		e5[4] = menu_check(menu, _("Wobbly Windows"), effect_on("wobbly", 0), G_CALLBACK(on_effect), "wobbly");
 		for (int i = 0; i < 5; i++)
