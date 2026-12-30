@@ -404,6 +404,8 @@ Tools: overlay/.shchk/jsperf (not published).
              something else in its place has changed, a video in front of it for example. Known without painting for still
              pictures and boxes around them, compared pixel by pixel for all others. 8 MB at most for one, 16 MB for all, gone
              after 5 seconds without use. No switch. scripts/tests/browser-blurred-picture.py.
+0296         ours: a film's picture that's drawn into a canvas has its memory as long as it's there. Before, it was given back
+             too early, and a page could end when a film changed its size. No switch. scripts/tests/browser-film-changes-size.py.
 
 Styles, tested
 --------------
