@@ -305,9 +305,15 @@ static void fill(int tab)
 		else
 			set(p, 3, "—");
 		if (sys.have_battery) {
-			set(p, 4, "%.0f%%", sys.battery_pc);
+			if (sys.battery_pc >= 0)
+				set(p, 4, "%.0f%%", sys.battery_pc);
+			else
+				set(p, 4, "%s", _("Capacity unknown"));
+			gtk_widget_set_tooltip_text(p->vals[4], sys.battery_pc >= 0 ? NULL : _("Capacity unknown: the battery may be worn out"));
 			if (sys.minutes_left > 0)
 				set(p, 5, "%ld:%02ld%s", sys.minutes_left / 60, sys.minutes_left % 60, sys.charging ? _(" until full") : "");
+			else if (sys.battery_pc < 0)
+				set(p, 5, "—");
 			else
 				set(p, 5, "%s", sys.adapter && sys.battery_pc > 98 ? _("Charged") : _("Calculating…"));
 		} else {

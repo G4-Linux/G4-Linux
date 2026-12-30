@@ -1,6 +1,7 @@
 
 #include "g4tr.h"
 #include "g4temp.h"
+#include "g4battery.h"
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * stats.h: the menu bar's Activity, and Energy Saver (g4-shell).
@@ -28,7 +29,8 @@ typedef struct {
 	double gpu_core, gpu_mem;               /* MHz; 0: not known */
 	double cpu_temp, gpu_temp, fan_rpm;     /* -1: not known */
 	double watts;                           /* through the battery; -1: not known */
-	double battery_pc;                      /* -1: no battery */
+	double battery_pc;                      /* -1: no battery, or: */
+	int battery_unknown;                    /* there is one, but how full it is isn't known (g4battery.h) */
 	double mem_used, mem_total, swap_used;  /* MB */
 	int adapter, have_power;                /* on the power adapter; g4-power running */
 	char mode[16], adapter_mode[16], battery_mode[16];
@@ -154,13 +156,19 @@ static void look_power(Stats *s)
 	/* The battery: the PMU's current (mA) and voltage (mV), its charge. */
 	s->watts = -1; s->battery_pc = -1;
 	if (g_file_get_contents("/proc/pmu/battery_0", &bat, NULL, NULL)) {
-		char c[32], vo[32], ch[32], mx[32];
+		char c[32], vo[32], ch[32], mx[32], fl[32];
 		if (text_value(bat, "current", c, sizeof c) && text_value(bat, "voltage", vo, sizeof vo))
 			s->watts = fabs(g_ascii_strtod(c, NULL)) * g_ascii_strtod(vo, NULL) / 1e6;
-		if (text_value(bat, "charge", ch, sizeof ch) && text_value(bat, "max_charge", mx, sizeof mx) && g_ascii_strtod(mx, NULL) > 0)
-			s->battery_pc = CLAMP(100 * g_ascii_strtod(ch, NULL) / g_ascii_strtod(mx, NULL), 0, 100);
+		if (text_value(bat, "charge", ch, sizeof ch) && text_value(bat, "max_charge", mx, sizeof mx)) {
+			if (g4_battery_full_known(g_ascii_strtod(mx, NULL)))
+				s->battery_pc = CLAMP(100 * g_ascii_strtod(ch, NULL) / g_ascii_strtod(mx, NULL), 0, 100);
+			else
+				s->battery_unknown = text_value(bat, "flags", fl, sizeof fl) && (strtoul(fl, NULL, 16) & 1);
+		}
 	} else if (battery >= 0) {
 		s->battery_pc = battery;
+	} else {
+		s->battery_unknown = battery_unknown;
 	}
 }
 
@@ -329,6 +337,7 @@ static void stats_fill(void)
 	stats_label(2, g);
 	GString *p = g_string_new(s->adapter ? _("Power adapter") : _("Battery"));
 	if (s->battery_pc >= 0) g_string_append_printf(p, _(" · battery <b>%.0f%%</b>"), s->battery_pc);
+	else if (s->battery_unknown) g_string_append_printf(p, "\n%s", _("Capacity unknown: the battery may be worn out"));
 	if (s->watts > 0) g_string_append_printf(p, s->adapter ? _(" · <b>%.1f W</b> charging") : _(" · <b>%.1f W</b> used"), s->watts);
 	if (s->mode[0]) {
 		int m = 0;
@@ -468,7 +477,7 @@ static void on_energy_menu(GtkWidget *menu, gpointer u)
 	g_autofree char *bat = s->battery_pc >= 0
 		? g_strdup_printf(charging ? _("Battery: %.0f%%, charging") : s->adapter && s->battery_pc > 98 ? _("Battery: %.0f%%, charged")
 										       : _("Battery: %.0f%%"), s->battery_pc)
-		: g_strdup(_("No battery"));
+		: g_strdup(s->battery_unknown ? _("Capacity unknown: the battery may be worn out") : _("No battery"));
 	gtk_menu_item_set_label(GTK_MENU_ITEM(battery_state_item), bat);
 	const char *set[2] = {s->adapter_mode, s->battery_mode};
 	energy_quiet = TRUE;

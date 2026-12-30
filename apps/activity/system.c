@@ -14,6 +14,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "g4tr.h"
+#include "g4battery.h"
 
 Sys sys;
 int hist_count;
@@ -384,13 +385,15 @@ static void look_power(void)
 		double charge = text_number(sbuf, "charge", -1), max = text_number(sbuf, "max_charge", -1);
 		double cur = text_number(sbuf, "current", 0), volt = text_number(sbuf, "voltage", 0);
 		double rem = text_number(sbuf, "time rem.", -1);
-		if ((flags & 1) && max > 0) {
+		if (flags & 1) {
+			gboolean known = g4_battery_full_known(max);
 			sys.have_battery = TRUE;
 			sys.charging = (flags & 2) != 0;
-			sys.battery_pc = CLAMP(100 * charge / max, 0, 100);
+			if (known)
+				sys.battery_pc = CLAMP(100 * charge / max, 0, 100);
 			if (cur != 0 && volt > 0)
 				sys.watts = fabs(cur) * volt / 1e6;
-			if (rem > 0)
+			if (rem > 0 && (known || !sys.charging))     /* (until full: worked out from its capacity) */
 				sys.minutes_left = (long)(rem / 60);
 		}
 	} else if (!have_pmu) {
