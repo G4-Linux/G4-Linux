@@ -19,6 +19,9 @@
  * the screen, a film or a game, there's no edge at all; nor under what covers the screen
  * without being in front, as a locked one's does, until that has gone.
  *
+ * Where another display goes on beyond its edge it doesn't hide (dock_hides_here): nothing
+ * stops the pointer there, and sliding away it would be seen on the other display.
+ *
  * It goes DH_LEAVE after the pointer has left it, if it isn't in use: not while one of its
  * menus or folders is open, something's dragged over it, the keyboard has it or Launchpad's
  * up. (While it's out, the edge is there too, for the pointer beside the bar or under it.)

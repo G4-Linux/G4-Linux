@@ -5,7 +5,8 @@ second monitor has them; RandR's primary output marks the main display. The menu
 must sit on the main display, reserve their room there only, the wallpaper must cover each
 display, and g4-wm's zoom must fill the main display between them. Cases: one display (as
 before), the main display on the left, the main display on the right; and the Dock at the main
-display's left or right edge, the screen's or the one where the other display begins.
+display's left or right edge, the screen's or the one where the other display begins; and one that's
+to hide, which it does at the screen's edge and not where the other display begins, nor once that one is there.
    python3 shell_dualhead.py SHELL WM            """
 import glob, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -25,13 +26,13 @@ def check(ok, what):
     fails += not ok
 
 
-def run_case(name, size, monitors, side='bottom'):
-    """monitors: [(name, w, h, x, y, primary)]; side: the Dock's edge"""
-    names = ['one', 'short-main', 'main-right', 'tall-main', 'side-outer', 'side-inner', 'side-right']
+def run_case(name, size, monitors, side='bottom', hide=None):
+    """monitors: [(name, w, h, x, y, primary)]; side: the Dock's edge; hide: it's to hide there, and whether it then may"""
+    names = ['one', 'short-main', 'main-right', 'tall-main', 'side-outer', 'side-inner', 'side-right', 'hide-outer', 'hide-inner']
     place = T + '/home/.config/g4linux/dock-place'
     os.makedirs(os.path.dirname(place), exist_ok=True)
     if side != 'bottom':
-        open(place, 'w').write('[Dock]\nSide=%s\n' % side)
+        open(place, 'w').write('[Dock]\nSide=%s\n%s' % (side, 'Hide=yes\n' if hide is not None else ''))
     elif os.path.exists(place):
         os.remove(place)
     dpy_n = ':%d' % (182 + names.index(name))
@@ -95,6 +96,20 @@ def run_case(name, size, monitors, side='bottom'):
             (bx, by, bw, bh), bs = bar[0]
             check((bx, by, bw) == (mx, my, mw), '%s: the menu bar across the main display: %r' % (name, (bx, by, bw, bh)))
             check(bs and bs[2] == my + bh and bs[8] == mx and bs[9] == mx + mw - 1, '%s: its room at the main display\'s top: %r' % (name, bs))
+        if hide is not None:
+            # (Hidden, it has no room of its own; with the other display off it may hide at that edge, too, and back again not.)
+            room_now = lambda: next((list(s.value)[0 if side == 'left' else 1] for s in [d.create_resource_object('window', c).get_full_property(
+                A('_NET_WM_STRUT_PARTIAL'), Xatom.CARDINAL) for c in shown()] if s and s.value[2] == 0), 0)
+            far = mx if side == 'left' else d.screen().width_in_pixels - (mx + mw)
+            has = lambda r, beyond: r - beyond > 40
+            check(has(room_now(), far) == (not hide), '%s: %s: %r' % (name, 'it hides at the end of the screen' if hide else 'it stays where the other display begins', room_now()))
+            if not hide:
+                print('     the other display off, and on again')
+                x('--output', 'DUMMY1', '--off', '--fb', '%dx%d' % (mw, mh)); time.sleep(4)
+                check(not has(room_now(), 0), '%s: the other display off: now it hides: %r' % (name, room_now()))
+                x(*cmd); time.sleep(4)
+                check(has(room_now(), far), '%s: and with that display again it stays: %r' % (name, room_now()))
+            return
         if dock:
             (dx, dy, dw, dh), ds = dock[0]
             check(mx <= dx and dx + dw <= mx + mw and my <= dy and dy + dh <= my + mh,
@@ -161,5 +176,7 @@ two = [('main', 1024, 768, 0, 0, True), ('second', 1280, 1024, 1024, 0, False)]
 run_case('side-outer', '2304x1024', two, 'left')
 run_case('side-inner', '2304x1024', two, 'right')
 run_case('side-right', '2304x1024', [('second', 1280, 1024, 0, 0, False), ('main', 1024, 768, 1280, 0, True)], 'left')
+run_case('hide-outer', '2304x1024', two, 'left', True)
+run_case('hide-inner', '2304x1024', two, 'right', False)
 print('%d failed' % fails)
 sys.exit(1 if fails else 0)

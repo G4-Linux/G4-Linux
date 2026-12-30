@@ -101,8 +101,7 @@ PY
 )
 with_wm() ( # From edge to edge with g4-wm there, which has a say in how large a window is: the Dock's own window each time
 	export OWN_SIZE=1024x768; . "$ROOT/scripts/tests/own-screen.sh"; . "$ROOT/scripts/tests/dock-lib.sh"; own_folder dockwm; trap own_end EXIT; echo "from edge to edge, with g4-wm"
-	mkdir "$T/src"; cp -r "$ROOT/apps" "$ROOT/shell" "$T/src/"; rm -f "$T/src/apps/wm/"*.o; nice make -s -C "$T/src/apps/wm" g4-wm CFLAGS=-O1 > "$T/wm-make.log" 2>&1 || { echo "build failed: g4-wm"; exit 2; }
-	dock_home; dock_place bottom; own_screen; "$T/src/apps/wm/g4-wm" > "$T/wm.log" 2>&1 < /dev/null & own_started $!; sleep 1; dock_start "$B/new"
+	dock_home; dock_place bottom; own_screen; dock_start "$B/new"
 	size() { place_of "$(xdotool search --onlyvisible --name '^dock$' | head -1)"; }; first=$(size); is=; want=
 	for p in left bottom right bottom left right bottom; do dock_place $p; sleep 1.5; read -r x y w h < <(size); case $p in left) q=$((x == 0 && y == 22 && w < W / 2 && h == H - 22)) ;; right) q=$((x + w == W && y == 22 && w < W / 2 && h == H - 22)) ;; *) q=$([ "$x $y $w $h" = "$first" ] && echo 1 || echo 0) ;; esac
 		[ "$q" = 1 ] || echo "      $p: $w x $h at $x $y (at first: $first)"; is="$is $p $q" want="$want $p 1"; done

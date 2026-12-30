@@ -1154,7 +1154,8 @@ static int dock_bar_y(void) { return dock_side == SIDE_BOTTOM ? SH - DOCK_H - DO
 static int dock_deep(int side) { return dock_side == side ? DOCK_H + DOCK_UP : 0; }
 
 /* A Dock that hides (dockhide.h). */
-static gboolean dock_hides;     /* it does */
+static gboolean dock_may_hide;  /* as chosen */
+static gboolean dock_hides;     /* it does (dock_hides_here) */
 static gboolean dock_away;      /* it's out of sight, or on its way: what of it's drawn isn't the window's */
 static gboolean dock_reshape;   /* its window's shape isn't what shape_dock last made it */
 static double dock_l, dock_r;   /* the bar's ends as last shaped, along it */
@@ -4140,7 +4141,26 @@ static void load_dock_place(void)
 	g_autofree char *side = g_key_file_get_string(k, "Dock", "Side", NULL);
 	dock_side = !g_strcmp0(side, "left") ? SIDE_LEFT : !g_strcmp0(side, "right") ? SIDE_RIGHT : SIDE_BOTTOM;
 	g_autofree char *hide = g_key_file_get_string(k, "Dock", "Hide", NULL);
-	dock_hides = !g_strcmp0(hide, "yes");
+	dock_may_hide = !g_strcmp0(hide, "yes");
+}
+
+/* It hides, if it's to and its edge is the end of the screen: where another display goes on beyond it the pointer
+ * can't be held at the edge, so the Dock stays. TRUE if that's something else than before. */
+static gboolean dock_hides_here(void)
+{
+	gboolean hid = dock_hides, more = FALSE;
+	int n = 0, x = MX, y = MY, w = 1, h = 1;                /* (a row or a column just beyond it) */
+	if (dock_side == SIDE_BOTTOM) { y += SH; w = SW; }
+	else { x += dock_side == SIDE_LEFT ? -1 : SW; h = SH; }
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	XRRMonitorInfo *m = dock_may_hide ? XRRGetMonitors(dpy, root, True, &n) : NULL;
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+	for (int i = 0; m && i < n; i++)
+		more |= m[i].x < x + w && x < m[i].x + m[i].width && m[i].y < y + h && y < m[i].y + m[i].height;
+	if (m)
+		XRRFreeMonitors(m);
+	dock_hides = dock_may_hide && !more;
+	return dock_hides != hid;
 }
 
 static void save_dock_size(void)
@@ -6430,6 +6450,7 @@ static gboolean screen_settled(gpointer u)
 		set_wallpaper(wall_file, FALSE);
 	/* The menu bar, the screen's width again; the Dock centred at its foot; their struts. */
 	dockhide_settle();
+	gboolean another = dock_hides_here();
 	bar_place();
 	layout_dock();
 	gtk_widget_set_size_request(dock, dock_win_w(), dock_win_h());
@@ -6442,6 +6463,8 @@ static gboolean screen_settled(gpointer u)
 	place_icons();
 	hotcorners_moved();
 	dockhide_moved();
+	if (another)
+		dockhide_setting();
 	note_place();
 	gtk_widget_queue_draw(bar);
 	gtk_widget_queue_draw(dock);
@@ -6535,6 +6558,7 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 				/* System Settings changed the Dock's size, its magnification or its place, or whether it hides. */
 				dockhide_settle();
 				load_dock_size();
+				dock_hides_here();
 				if (mag_px && mag_px <= icon_want) mag_px = MIN(icon_want + 16, ICON_SRC);
 				layout_dock();
 				dock_reserve();
@@ -6636,6 +6660,7 @@ static void set_wallpaper(const char *file, gboolean remember)
 static void make_dock(void)
 {
 	load_dock_size();
+	dock_hides_here();
 	items = g_ptr_array_new_with_free_func((GDestroyNotify)item_free);
 	g_autoptr(GKeyFile) k = settings("dock.conf");
 	g_auto(GStrv) groups = g_key_file_get_groups(k, NULL);
