@@ -32,6 +32,7 @@ Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times w
 - Faster: **Desktop:** On the GeForce FX, windows move at 58 pictures a second, not 30, and open, close and slip into the Dock as smoothly.
 - Faster: **Films:** Beside a film in full screen the desktop's effects take 1 % of the processor, not 40. In 480p, picture and sound stay together.
 - Fixed: **GeForce FX:** A film or window beside a 3D program no longer lacks parts of its picture: 16 of 100 in our test before, none now.
+- Fixed: **mpv:** The comma key goes one picture back again. It ended mpv.
 - Fixed: **Desktop:** After a film or game in full screen, no old picture is left beside it.
 - Fixed: **Browser:** A page stops scrolling when the key is let go. A slow one went on for seconds.
 - Fixed: **iMac G4 of 2002:** The light goes off with the screen, and its brightness can be set.
