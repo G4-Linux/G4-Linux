@@ -17,6 +17,8 @@ depend() {
 start() {
 	[ -x /usr/libexec/g4linux/g4-major ] || return 0
 	grep -qs 'g4linux.live' /proc/cmdline && return 0
+	# (An update that was put in place as one image as the power went: finished first, or taken back.)
+	[ ! -d /var/lib/g4linux/image ] && [ ! -d /var/lib/g4linux/image.done ] || /usr/libexec/g4linux/g4-update-image finish
 	# (What an update that was cut off had put off to its end: the programs' settings, the theme, /Applications.)
 	[ ! -e /var/lib/g4linux/after-packages ] || /usr/libexec/g4linux/g4-after-packages
 	# (Its own words go to the first console, under the boot screen: Esc shows them.)
