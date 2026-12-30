@@ -1159,6 +1159,7 @@ static gboolean dock_away;      /* it's out of sight, or on its way: what of it'
 static gboolean dock_reshape;   /* its window's shape isn't what shape_dock last made it */
 static double dock_l, dock_r;   /* the bar's ends as last shaped, along it */
 static void dockhide_front(Window w);
+static gboolean dh_fills(Window top);
 static void dockhide_let_go(void);
 static void dockhide_gone(void);
 static gboolean dockhide_over(double at);
