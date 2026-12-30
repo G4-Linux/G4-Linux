@@ -42,7 +42,7 @@ section 8 says what its owner confirms.
 | PowerBook5,2 | 15", Sep 2003 | 1/1.25 GHz 7455 | Mobility Radeon 9600 (RV350) | 64 MB | 15.2" 1280x854; DVI (SiI164) |
 | PowerBook5,3 | 17", Sep 2003 | 1.33 GHz 7455 | Mobility Radeon 9600 (RV350) | 64 MB | 17" 1440x900; DVI (SiI164) |
 | PowerBook5,4 | 15", Apr 2004 | 1.33/1.5 GHz 7447A | Mobility Radeon 9700 (RV350) | 64/128 MB | 15.2" 1280x854; DVI (SiI164) |
-| PowerBook5,5 | 17", Apr 2004 | 1.5 GHz 7447 | Mobility Radeon 9700 (RV350) | 64 MB | 17" 1440x900; DVI (SiI164) |
+| PowerBook5,5 | 17", Apr 2004 | 1.5 GHz 7447A (an owner's) | Mobility Radeon 9700 (RV350) | 64 MB | 17" 1440x900; DVI (SiI164) |
 | PowerBook5,6 | 15", Jan 2005 | 1.5/1.67 GHz 7447A | Mobility Radeon 9700 (RV350) | 64/128 MB | 15.2" 1280x854; DVI |
 | PowerBook5,7 | 17", Jan 2005 | 1.67 GHz 7447A | Mobility Radeon 9700 (RV350) | 128 MB | 17" 1440x900; DVI (dual link) |
 | PowerBook5,8 | 15" hi-res, Oct 2005 | 1.67 GHz 7447A | Mobility Radeon 9700 (RV350) | 128 MB | 15.2" 1440x960; DVI (dual link) |
@@ -193,7 +193,7 @@ G4 Linux turns tapping on (a choice made for the 12-inch) and natural scrolling 
 
 **With linux/0106 an ADB trackpad that can tell two fingers from one can scroll with them.** Some laptops from before 2005 have one. The
 driver goes by register 1, which starts with `tpad` and ends in 04 then. That was read on two Macs, a PowerBook6,2 and
-a PowerBook5,5 (`74 70 61 64 01 90 03 04` on both); which others have it isn't known until theirs is read
+a PowerBook5,5 (`74 70 61 64 01 90 03 04` on both; an owner scrolls with two fingers on the 5,5); which others have it isn't known until theirs is read
 (`scripts/tests/adb-trackpad/probe.py`). What the PowerBook5,5's sends was read as well: five bytes a packet, a bit that says two fingers
 (which comes and goes while they move slowly, so scrolling lasts until the last finger is lifted), and leaps of the position as a finger lands or
 lifts, which are left out. Nobody has scrolled with it on a real Mac yet. The switch is
