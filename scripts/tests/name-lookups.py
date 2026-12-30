@@ -65,7 +65,7 @@ t, a = lookup(1, 0)
 ok(f"...and a lost question costs five seconds ({t:.1f} s)", 4.5 < t < 7 and a == "10.1.2.3", (t, a))
 subprocess.run(["install", "-m", "0644", R + "/branding/system/resolv.conf.tail", "/etc/resolv.conf.tail"], check=True)
 text = hook()
-ok("with it, the name server and the options", "\nnameserver 127.0.0.1\n" in text and text.endswith("\noptions timeout:1 attempts:3\n"), text)
+ok("with it, the name server and the options", "\nnameserver 127.0.0.1\n" in text and text.endswith("\noptions timeout:1 attempts:5\n"), text)
 for what, lost, slow, least, most in (("nothing lost", 0, 0, 0, .9), ("the first question lost", 1, 0, .9, 1.9), ("the first two lost", 2, 0, 1.9, 2.9),
                                       ("a server that takes 0.8 s", 0, .8, .7, 1.7), ("one that takes 2.5 s", 0, 2.5, 2.4, 3.4)):
     t, a = lookup(lost, slow)
