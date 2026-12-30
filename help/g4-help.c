@@ -306,9 +306,24 @@ static void reply_say(void)
 			 : asked ? "The G4 Linux team has written to you. You can answer here:" : "You can write to the G4 Linux team here:");
 }
 
+/* A text field of GTK's hides the pointer at a key, and it's shown again only once the program has seen it move. Until
+ * then it's missing, over the whole window if the program is busy just then. Here it stays in sight: the field's own
+ * window has its pointer for text again as soon as something was typed. */
+static void keep_pointer(void)
+{
+	GdkWindow *in = gtk_widget_get_window(reply_text);
+	if (!in)
+		return;
+	g_autoptr(GList) own = gdk_window_get_children_with_user_data(in, reply_text);
+	g_autoptr(GdkCursor) c = gdk_cursor_new_from_name(gtk_widget_get_display(reply_text), "text");
+	for (GList *l = own; l; l = l->next)
+		gdk_window_set_cursor(l->data, c);
+}
+
 static void on_reply_typed(GtkEditable *e, gpointer u)
 {
 	(void)e; (void)u;
+	keep_pointer();
 	gtk_widget_set_sensitive(reply_send, has_words(gtk_entry_get_text(GTK_ENTRY(reply_text))));
 	reply_say();
 }
