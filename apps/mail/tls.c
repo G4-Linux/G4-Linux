@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Connections: TCP with a time limit on everything, and TLS through OpenSSL.
  *
- * Every connection is encrypted: either TLS from the first byte (IMAPS 993, SMTPS 465)
- * or STARTTLS before anything else is said (143, 587), and if the server won't
+ * Every connection is encrypted: either TLS from the first byte (IMAPS 993, POP3S 995, SMTPS 465)
+ * or STARTTLS before anything else is said (143, 110, 587), and if the server won't
  * start TLS the connection ends there; Mail never falls back to plain text. The
  * certificate is always checked: against the system's authorities, and for the host
  * name asked for. A certificate that fails is refused before a single byte of ours
@@ -656,4 +656,26 @@ gboolean conn_read_bytes(Conn *c, GString *out, gsize n, GError **err)
 		n -= take;
 	}
 	return TRUE;
+}
+
+/* What has come, without taking it: *N bytes, WANT or more (it waits for them; WANT is small). NULL on error. For what has no
+ * length of its own and may be any size (a message, by POP3): conn_skip takes what's been dealt with. */
+const char *conn_peek(Conn *c, gsize want, gsize *n, GError **err)
+{
+	while (c->len - c->pos < want) {
+		if (c->pos && c->pos < c->len) {        /* (room for the rest of it) */
+			memmove(c->buf, c->buf + c->pos, c->len - c->pos);
+			c->len -= c->pos;
+			c->pos = 0;
+		}
+		if (!fill(c, c->timeout_ms, err))
+			return NULL;
+	}
+	*n = c->len - c->pos;
+	return c->buf + c->pos;
+}
+
+void conn_skip(Conn *c, gsize n)
+{
+	c->pos += MIN(n, c->len - c->pos);
 }

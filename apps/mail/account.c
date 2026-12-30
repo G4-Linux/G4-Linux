@@ -9,7 +9,8 @@
  * MX record (an address at your own domain hosted by Google, Microsoft, Fastmail...);
  * and last, a guess (imap.DOMAIN, mail.DOMAIN) that must answer with a good
  * certificate. Only HTTPS is used: settings fetched in the clear could send your
- * password to someone else's server.
+ * password to someone else's server. IMAP comes first everywhere; POP3 is what's
+ * left where only that answers, or what somebody has asked for.
  *
  * Signing in with Google or Microsoft (oauth.c): the account says Authentication=oauth2,
  * and what's kept where its password would be is the refresh token.
@@ -67,28 +68,28 @@ static const AppPassword AP_FASTMAIL = {
 
 const Provider providers[] = {
 	{"icloud", "iCloud", "icloud.com me.com mac.com", "imap.mail.me.com", "smtp.mail.me.com", 993, 587, SEC_TLS, SEC_STARTTLS, FALSE,
-	 N_("iCloud needs an app-specific password: make one at appleid.apple.com, under Sign-In and Security."), FALSE, &AP_ICLOUD},
+	 N_("iCloud needs an app-specific password: make one at appleid.apple.com, under Sign-In and Security."), FALSE, &AP_ICLOUD, NULL},
 	{"gmail", "Google", "gmail.com googlemail.com", "imap.gmail.com", "smtp.gmail.com", 993, 465, SEC_TLS, SEC_TLS, TRUE,
 	 N_("Google needs an app password: turn on 2-Step Verification, then make one at myaccount.google.com/apppasswords."), FALSE,
-	 &AP_GOOGLE},
+	 &AP_GOOGLE, "pop.gmail.com"},
 	{"yahoo", "Yahoo!", "yahoo.com yahoo.co.nz yahoo.com.au yahoo.co.uk ymail.com rocketmail.com", "imap.mail.yahoo.com",
 	 "smtp.mail.yahoo.com", 993, 465, SEC_TLS, SEC_TLS, FALSE,
-	 N_("Yahoo needs an app password: Account Security, Create app password."), FALSE, &AP_YAHOO},
+	 N_("Yahoo needs an app password: Account Security, Create app password."), FALSE, &AP_YAHOO, "pop.mail.yahoo.com"},
 	{"outlook", "Outlook.com", "outlook.com hotmail.com live.com msn.com passport.com hotmail.co.nz outlook.co.nz live.co.nz",
 	 "outlook.office365.com", "smtp-mail.outlook.com", 993, 587, SEC_TLS, SEC_STARTTLS, TRUE,
 	 N_("Since September 2024 Microsoft only lets mail programs sign in to Outlook.com through its own sign-in page. "
-	 "A password will be refused."), TRUE, NULL},
+	 "A password will be refused."), TRUE, NULL, "outlook.office365.com"},
 	{"fastmail", "Fastmail", "fastmail.com fastmail.fm fastmail.net fastmail.org fastmail.co.uk fastmail.us messagingengine.com",
 	 "imap.fastmail.com", "smtp.fastmail.com", 993, 465, SEC_TLS, SEC_TLS, FALSE,
-	 N_("Fastmail needs an app password: Settings, Privacy & Security, Manage app passwords."), FALSE, &AP_FASTMAIL},
+	 N_("Fastmail needs an app password: Settings, Privacy & Security, Manage app passwords."), FALSE, &AP_FASTMAIL, "pop.fastmail.com"},
 	{"xtra", N_("Spark (Xtra Mail)"), "xtra.co.nz", "imap.xtra.co.nz", "send.xtra.co.nz", 993, 465, SEC_TLS, SEC_TLS, FALSE,
-	 N_("Use your Xtra Mail address and password."), FALSE, NULL},
+	 N_("Use your Xtra Mail address and password."), FALSE, NULL, "pop3.xtra.co.nz"},
 	{"onenz", N_("One NZ"), "vodafone.co.nz vodafone.net.nz clear.net.nz paradise.net.nz ihug.co.nz es.co.nz quik.co.nz wave.co.nz",
 	 NULL, NULL, 0, 0, SEC_TLS, SEC_TLS, FALSE,
-	 N_("One NZ (Vodafone) no longer runs its own mail: Mail looks up where your address is kept now."), FALSE, NULL},
+	 N_("One NZ (Vodafone) no longer runs its own mail: Mail looks up where your address is kept now."), FALSE, NULL, NULL},
 	{"livemail", N_("Fasthosts (Livemail)"), "livemail.co.uk", "mail.livemail.co.uk", "smtp.livemail.co.uk", 993, 465, SEC_TLS, SEC_TLS, FALSE,
-	 N_("Use your whole email address and its password, not those of your Fasthosts account."), FALSE, NULL},
-	{NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, FALSE, NULL, FALSE, NULL},
+	 N_("Use your whole email address and its password, not those of your Fasthosts account."), FALSE, NULL, NULL},
+	{NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, FALSE, NULL, FALSE, NULL, NULL},
 };
 
 const Provider *provider_by_id(const char *id)
@@ -130,7 +131,8 @@ const Provider *provider_for_account(const Account *a)
 {
 	const Provider *p = a ? provider_by_id(a->provider) : NULL;
 	for (const Provider *q = providers; a && !p && a->imap_host && q->id; q++)
-		if (q->imap_host && !g_ascii_strcasecmp(q->imap_host, a->imap_host))
+		if ((q->imap_host && !g_ascii_strcasecmp(q->imap_host, a->imap_host)) ||
+		    (q->pop_host && !g_ascii_strcasecmp(q->pop_host, a->imap_host)))
 			p = q;
 	return p;
 }
@@ -161,6 +163,7 @@ Account *account_new(void)
 	a->smtp_port = 465;
 	a->imap_sec = a->smtp_sec = SEC_TLS;
 	a->enabled = TRUE;
+	a->pop_leave = TRUE;
 	a->provider = g_strdup("other");
 	return a;
 }
@@ -191,6 +194,11 @@ Account *account_copy(const Account *a)
 	c->desc = g_strdup(a->desc);
 	c->name = g_strdup(a->name);
 	c->email = g_strdup(a->email);
+	c->pop = a->pop;
+	c->pop_leave = a->pop_leave;
+	c->pop_days = a->pop_days;
+	c->pop_follow = a->pop_follow;
+	c->want = a->want;
 	c->imap_host = g_strdup(a->imap_host);
 	c->imap_user = g_strdup(a->imap_user);
 	c->imap_port = a->imap_port;
@@ -249,6 +257,16 @@ void accounts_load(void)
 #undef S
 		if (!a->provider)
 			a->provider = g_strdup("other");
+		char *t = g_key_file_get_string(k, g, "IncomingType", NULL);
+		a->pop = t && !g_ascii_strcasecmp(t, "pop3");
+		g_free(t);
+		if (a->pop) {
+			GError *e = NULL;       /* (only a plain no lets the server's copies go) */
+			a->pop_leave = g_key_file_get_boolean(k, g, "LeaveOnServer", &e) || e;
+			a->pop_days = MAX(g_key_file_get_integer(k, g, "RemoveAfterDays", NULL), 0);
+			a->pop_follow = g_key_file_get_boolean(k, g, "RemoveWhenDeleted", NULL);
+			g_clear_error(&e);
+		}
 		a->imap_port = g_key_file_get_integer(k, g, "IncomingPort", NULL);
 		a->smtp_port = g_key_file_get_integer(k, g, "OutgoingPort", NULL);
 		char *s = g_key_file_get_string(k, g, "IncomingSecurity", NULL);
@@ -258,7 +276,7 @@ void accounts_load(void)
 		a->smtp_sec = s && !g_ascii_strcasecmp(s, "starttls") ? SEC_STARTTLS : SEC_TLS;
 		g_free(s);
 		if (a->imap_port <= 0)
-			a->imap_port = a->imap_sec == SEC_TLS ? 993 : 143;
+			a->imap_port = a->pop ? (a->imap_sec == SEC_TLS ? 995 : 110) : a->imap_sec == SEC_TLS ? 993 : 143;
 		if (a->smtp_port <= 0)
 			a->smtp_port = a->smtp_sec == SEC_TLS ? 465 : 587;
 		a->server_saves_sent = g_key_file_get_boolean(k, g, "ServerSavesSent", NULL);
@@ -307,6 +325,12 @@ void accounts_save(void)
 		S("Description", a->desc);
 		S("Name", a->name);
 		S("Email", a->email);
+		if (a->pop) {
+			S("IncomingType", "pop3");
+			g_key_file_set_boolean(k, g, "LeaveOnServer", a->pop_leave);
+			g_key_file_set_integer(k, g, "RemoveAfterDays", a->pop_days);
+			g_key_file_set_boolean(k, g, "RemoveWhenDeleted", a->pop_follow);
+		}
 		S("IncomingServer", a->imap_host);
 		g_key_file_set_integer(k, g, "IncomingPort", a->imap_port);
 		S("IncomingSecurity", a->imap_sec == SEC_STARTTLS ? "starttls" : "tls");
@@ -395,12 +419,17 @@ static char *https_get(const char *url, GString *log)
 }
 
 typedef struct {
-	char *in_host, *in_user, *out_host, *out_user;
-	int in_port, out_port;
-	Security in_sec, out_sec;
-	gboolean in_ok, out_ok, oauth_only;
+	char *host, *user;
+	int port;
+	Security sec;
+	gboolean ok;
+} CfgServer;
+
+typedef struct {
+	CfgServer in, out, pop;
+	gboolean oauth_only;
 	/* while parsing */
-	int which;            /* 1 imap incoming, 2 smtp outgoing, -1 one we skip */
+	int which;            /* 1 imap incoming, 2 smtp outgoing, 3 pop3 incoming, -1 one we skip */
 	char *elem;
 	char *host, *user, *sock;
 	int port;
@@ -418,8 +447,9 @@ static void cfg_start(GMarkupParseContext *ctx, const char *name, const char **a
 			if (!strcmp(an[i], "type"))
 				type = av[i];
 		gboolean in = !strcmp(name, "incomingServer");
-		c->which = (in && type && !strcmp(type, "imap") && !c->in_ok) ? 1 :
-			   (!in && type && !strcmp(type, "smtp") && !c->out_ok) ? 2 : -1;
+		c->which = (in && type && !strcmp(type, "imap") && !c->in.ok) ? 1 :
+			   (in && type && !strcmp(type, "pop3") && !c->pop.ok) ? 3 :
+			   (!in && type && !strcmp(type, "smtp") && !c->out.ok) ? 2 : -1;
 		g_clear_pointer(&c->host, g_free);
 		g_clear_pointer(&c->user, g_free);
 		g_clear_pointer(&c->sock, g_free);
@@ -463,20 +493,15 @@ static void cfg_end(GMarkupParseContext *ctx, const char *name, gpointer u, GErr
 	gboolean tls = c->sock && !g_ascii_strcasecmp(c->sock, "SSL");
 	gboolean starttls = c->sock && !g_ascii_strcasecmp(c->sock, "STARTTLS");
 	if (c->host && c->port > 0 && (tls || starttls)) {
+		CfgServer *v = c->which == 1 ? &c->in : c->which == 3 ? &c->pop : &c->out;
 		if (!c->password) {
 			c->oauth_only = TRUE;
-		} else if (c->which == 1) {
-			c->in_host = g_strdup(c->host);
-			c->in_port = c->port;
-			c->in_sec = tls ? SEC_TLS : SEC_STARTTLS;
-			c->in_user = g_strdup(c->user);
-			c->in_ok = TRUE;
 		} else {
-			c->out_host = g_strdup(c->host);
-			c->out_port = c->port;
-			c->out_sec = tls ? SEC_TLS : SEC_STARTTLS;
-			c->out_user = g_strdup(c->user);
-			c->out_ok = TRUE;
+			v->host = g_strdup(c->host);
+			v->port = c->port;
+			v->sec = tls ? SEC_TLS : SEC_STARTTLS;
+			v->user = g_strdup(c->user);
+			v->ok = TRUE;
 		}
 	}
 	c->which = 0;
@@ -510,27 +535,31 @@ static gboolean apply_config(Account *a, const char *xml, gboolean *oauth)
 	GMarkupParseContext *ctx = g_markup_parse_context_new(&p, 0, &c, NULL);
 	g_markup_parse_context_parse(ctx, xml, -1, NULL);
 	g_markup_parse_context_free(ctx);
-	gboolean ok = c.in_ok && c.out_ok;
+	/* IMAP, or POP3 if that's all there is (or what's wanted) */
+	CfgServer *in = c.in.ok && a->want != IN_POP ? &c.in : c.pop.ok && a->want != IN_IMAP ? &c.pop : NULL;
+	gboolean ok = in && c.out.ok;
 	if (ok) {
+		a->pop = in == &c.pop;
 		g_free(a->imap_host);
-		a->imap_host = fill_in(c.in_host, a->email);
-		a->imap_port = c.in_port;
-		a->imap_sec = c.in_sec;
+		a->imap_host = fill_in(in->host, a->email);
+		a->imap_port = in->port;
+		a->imap_sec = in->sec;
 		g_free(a->imap_user);
-		a->imap_user = fill_in(c.in_user, a->email);
+		a->imap_user = fill_in(in->user, a->email);
 		g_free(a->smtp_host);
-		a->smtp_host = fill_in(c.out_host, a->email);
-		a->smtp_port = c.out_port;
-		a->smtp_sec = c.out_sec;
+		a->smtp_host = fill_in(c.out.host, a->email);
+		a->smtp_port = c.out.port;
+		a->smtp_sec = c.out.sec;
 		g_free(a->smtp_user);
-		a->smtp_user = fill_in(c.out_user, a->email);
+		a->smtp_user = fill_in(c.out.user, a->email);
 	}
 	if (oauth)
 		*oauth = !ok && c.oauth_only;
-	g_free(c.in_host);
-	g_free(c.in_user);
-	g_free(c.out_host);
-	g_free(c.out_user);
+	CfgServer *all[] = {&c.in, &c.out, &c.pop};
+	for (gsize i = 0; i < G_N_ELEMENTS(all); i++) {
+		g_free(all[i]->host);
+		g_free(all[i]->user);
+	}
 	g_free(c.host);
 	g_free(c.user);
 	g_free(c.sock);
@@ -556,6 +585,14 @@ static void use_provider(Account *a, const Provider *p)
 	a->smtp_user = g_strdup(a->email);
 	a->server_saves_sent = p->saves_sent;
 	a->provider = g_strdup(p->id);
+	a->pop = a->want == IN_POP && p->pop_host;
+	if (a->pop) {
+		g_free(a->imap_host);
+		a->imap_host = g_strdup(p->pop_host);
+		a->imap_port = 995;
+		a->imap_sec = SEC_TLS;
+		a->server_saves_sent = FALSE;   /* (there, not here) */
+	}
 	/* For the tests only: G4_MAIL_TEST_PROVIDERS="gmail=localhost:12993:12465,..." puts a
 	 * provider's servers on a stand-in (scripts/tests/mail-fake-provider.py), as
 	 * G4_MAIL_ISPDB does for the lookups, so that a test never reaches the real ones. */
@@ -624,13 +661,28 @@ static char *mx_of(const char *domain)
 	return best;
 }
 
+/* (143 and 110: asked to begin TLS, as they aren't of any use without) */
+static gboolean begins_tls(Conn *c, int port)
+{
+	const char *yes = port == 143 ? "a OK" : "+OK";
+	GString *l = g_string_new(NULL);
+	gboolean ok = conn_read_line(c, l, -1, NULL) && conn_printf(c, NULL, port == 143 ? "a STARTTLS\r\n" : "STLS\r\n") &&
+		      conn_read_line(c, l, -1, NULL);
+	for (int i = 0; ok && i < 10 && l->str[0] == '*'; i++)
+		ok = conn_read_line(c, l, -1, NULL);
+	ok = ok && !g_ascii_strncasecmp(l->str, yes, strlen(yes)) && conn_starttls(c, NULL);
+	g_string_free(l, TRUE);
+	return ok;
+}
+
 static gboolean answers_tls(const char *host, int port)
 {
 	GError *e = NULL;
-	Conn *c = conn_open(host, port, port == 993 || port == 465, 8, &e);
+	Conn *c = conn_open(host, port, port == 993 || port == 995 || port == 465, 8, &e);
 	if (c) {
+		gboolean ok = (port != 143 && port != 110) || begins_tls(c, port);
 		conn_close(c);
-		return TRUE;
+		return ok;
 	}
 	g_clear_error(&e);
 	return FALSE;
@@ -657,22 +709,27 @@ static gboolean lookup_domain(Account *a, const char *domain, GString *log, gboo
 	return ok;
 }
 
-/* The usual names in DOMAIN, both or none. */
-static void guess_servers(Account *a, const char *domain)
+/* The usual names in DOMAIN, both or none: IMAP, or (POP) POP3. */
+static void guess_servers(Account *a, const char *domain, gboolean pop)
 {
-	const char *in[] = {"imap", "mail"}, *out[] = {"smtp", "mail"};
+	const char *in[] = {"imap", "mail", NULL}, *in3[] = {"pop", "pop3", "mail"}, *out[] = {"smtp", "mail"};
+	const int ports[] = {993, 143, 995, 110};       /* (TLS at once; or asked for) */
 	g_clear_pointer(&a->imap_host, g_free);
 	g_clear_pointer(&a->smtp_host, g_free);
-	for (gsize i = 0; i < G_N_ELEMENTS(in) && !a->imap_host; i++) {
-		char *h = g_strdup_printf("%s.%s", in[i], domain);
-		if (answers_tls(h, 993)) {
-			a->imap_host = h;
-			a->imap_port = 993;
-			a->imap_sec = SEC_TLS;
-		} else {
-			g_free(h);
+	for (int way = 0; way < 2; way++)
+		for (gsize i = 0; i < G_N_ELEMENTS(in) && !a->imap_host; i++) {
+			const char *name = (pop ? in3 : in)[i];
+			char *h = name ? g_strdup_printf("%s.%s", name, domain) : NULL;
+			int port = ports[2 * pop + way];
+			if (h && answers_tls(h, port)) {
+				a->pop = pop;
+				a->imap_host = h;
+				a->imap_port = port;
+				a->imap_sec = way ? SEC_STARTTLS : SEC_TLS;
+			} else {
+				g_free(h);
+			}
 		}
-	}
 	for (gsize i = 0; i < G_N_ELEMENTS(out) && a->imap_host && !a->smtp_host; i++) {
 		char *h = g_strdup_printf("%s.%s", out[i], domain);
 		if (answers_tls(h, 465)) {
@@ -735,9 +792,11 @@ gboolean autoconfig_find(Account *a, GString *log, GError **err)
 		/* a guess, which must answer TLS with a good certificate: at the domain, then where its mail is kept
 		 * (an address at your own domain, whose mail a hosting company keeps: only its names have a certificate) */
 		const char *where[] = {domain, host_domain};
-		for (gsize i = 0; i < G_N_ELEMENTS(where) && !(a->imap_host && a->smtp_host); i++)
-			if (where[i])
-				guess_servers(a, where[i]);
+		g_clear_pointer(&a->imap_host, g_free);
+		for (int pop = a->want == IN_POP; pop <= (a->want != IN_IMAP); pop++)
+			for (gsize i = 0; i < G_N_ELEMENTS(where) && !(a->imap_host && a->smtp_host); i++)
+				if (where[i])
+					guess_servers(a, where[i], pop);
 		ok = a->imap_host && a->smtp_host;
 		if (ok) {
 			g_free(a->imap_user);
@@ -786,8 +845,9 @@ static void signin_ended(Account *a, GError *e)
  * about, and never without: STARTTLS that isn't offered is an error (imap.c, smtp.c). */
 static gboolean ask_starttls(Security sec, const GError *e) { return sec == SEC_TLS && e && e->code == MAIL_ERR_TLS; }
 
-/* The second try counts if it got as far as the certificate or the password; else the first one's error is told. */
-static gboolean second_counts(const GError *e) { return !e || e->code == MAIL_ERR_CERT || e->code == MAIL_ERR_AUTH; }
+/* The second try counts if it got as far as the certificate or the password (or a mailbox in use); else the first one's error is
+ * told. */
+static gboolean second_counts(const GError *e) { return !e || e->code == MAIL_ERR_CERT || e->code == MAIL_ERR_AUTH || e->code == MAIL_ERR_BUSY || e->code == MAIL_ERR_POP3; }
 
 Imap *account_try_imap(Account *a, const char *secret, gboolean bearer, GError **err)
 {
@@ -806,6 +866,79 @@ Imap *account_try_imap(Account *a, const char *secret, gboolean bearer, GError *
 	if (e)
 		g_propagate_error(err, e);
 	return im;
+}
+
+static Pop *try_pop(Account *a, int port, Security *sec, const char *secret, gboolean bearer, GError **err)
+{
+	const char *user = a->imap_user && *a->imap_user ? a->imap_user : a->email;
+	GError *e = NULL, *e2 = NULL;
+	Pop *p = pop_connect(a->imap_host, port, *sec == SEC_TLS, user, secret, bearer, &e);
+	if (!p && ask_starttls(*sec, e)) {
+		p = pop_connect(a->imap_host, port, FALSE, user, secret, bearer, &e2);
+		if (second_counts(e2)) {
+			*sec = SEC_STARTTLS;
+			g_clear_error(&e);
+			e = g_steal_pointer(&e2);
+		}
+		g_clear_error(&e2);
+	}
+	if (e)
+		g_propagate_error(err, e);
+	return p;
+}
+
+gboolean account_try_in(Account *a, const char *secret, gboolean bearer, gboolean *no_uidl, GError **err)
+{
+	GError *e = NULL, *e2 = NULL;
+	char *tls = NULL;
+	Pop *p = NULL;
+	gboolean by_port = a->want == IN_ANY && (a->imap_port == 995 || a->imap_port == 110);
+	if (!a->pop && a->want != IN_POP && !by_port) {
+		Imap *im = account_try_imap(a, secret, bearer, &e);
+		if (im)
+			tls = g_strdup(imap_tls_summary(im));
+		imap_close(im);
+		/* (nobody's there, or nobody who speaks IMAP: only then is POP3 looked for) */
+		gboolean usual = a->imap_port == 993 || a->imap_port == 143, there = e && e->code == MAIL_ERR_POP3;
+		gboolean nobody = there || (usual && e && (e->code == MAIL_ERR_NET || e->code == MAIL_ERR_TIMEOUT || e->code == MAIL_ERR_TLS));
+		if (im || a->want == IN_IMAP || !nobody) {
+			if (e)
+				g_propagate_error(err, e);
+			g_free(a->tls_summary);
+			a->tls_summary = tls;
+			return im != NULL;
+		}
+		/* on its own ports; or on that one, where it has answered */
+		const int ports[] = {there ? a->imap_port : 995, there ? 0 : 110};
+		for (gsize i = 0; i < G_N_ELEMENTS(ports) && ports[i] && !a->pop; i++) {
+			Security sec = ports[i] == 110 ? SEC_STARTTLS : SEC_TLS;
+			g_clear_error(&e2);
+			p = try_pop(a, ports[i], &sec, secret, bearer, &e2);
+			if (second_counts(e2)) {
+				a->pop = TRUE;
+				a->imap_port = ports[i];
+				a->imap_sec = sec;
+				g_clear_error(&e);
+				e = g_steal_pointer(&e2);
+			}
+		}
+		g_clear_error(&e2);
+	} else {
+		if (by_port)
+			a->imap_sec = a->imap_port == 110 ? SEC_STARTTLS : a->imap_sec;
+		p = try_pop(a, a->imap_port, &a->imap_sec, secret, bearer, &e);
+		a->pop |= p != NULL || second_counts(e);
+	}
+	if (p) {
+		if (no_uidl)
+			*no_uidl = !pop_has_uidl(p);
+		g_free(a->tls_summary);
+		a->tls_summary = g_strdup(pop_tls_summary(p));
+		pop_quit(p);
+	}
+	if (e)
+		g_propagate_error(err, e);
+	return p != NULL;
 }
 
 gboolean account_try_smtp(Account *a, const char *secret, gboolean bearer, GError **err)
@@ -850,6 +983,30 @@ Imap *account_imap_connect(Account *a, GError **err)
 		g_propagate_error(err, e);
 	}
 	return im;
+}
+
+Pop *account_pop_connect(Account *a, GError **err)
+{
+	const char *user = a->imap_user && *a->imap_user ? a->imap_user : a->email;
+	GError *e = NULL;
+	Pop *p = NULL;
+	for (int round = 0; round < 2 && !p; round++) {
+		gboolean fresh = FALSE;
+		char *secret = credential(a, round > 0, &fresh, &e);
+		if (!secret && a->oauth)
+			break;
+		p = pop_connect(a->imap_host, a->imap_port, a->imap_sec == SEC_TLS, user, secret, a->oauth, &e);
+		wipe_free(secret);
+		if (p || round || !a->oauth || fresh || e->code != MAIL_ERR_AUTH)
+			break;
+		dbg("%s: the kept token was refused by POP3: a new one", a->id);
+		g_clear_error(&e);
+	}
+	if (!p) {
+		signin_ended(a, e);
+		g_propagate_error(err, e);
+	}
+	return p;
 }
 
 gboolean account_smtp(Account *a, GPtrArray *rcpts, GBytes *msg, SmtpHanding handing, gpointer u, GError **err)

@@ -126,7 +126,7 @@ static GtkWidget *page_general(void)
 	g_signal_connect(c, "changed", G_CALLBACK(on_combo_setting), (gpointer)"check-minutes");
 	form_row(g, 0, _("Check for new messages:"), c);
 	GtkWidget *cn = note(_("Automatically: new mail appears as it arrives, on servers that offer IDLE (most do); "
-			     "on others, every five minutes."));
+			     "on others, and for POP3 accounts, every five minutes."));
 	gtk_grid_attach(GTK_GRID(g), cn, 1, 1, 1, 1);
 	static const char *const nid[] = {"inbox", "none"};
 	static const char *const nl[] = {N_("Inbox Only"), N_("None")};
@@ -204,7 +204,8 @@ static GtkWidget *page_composing(void)
 	form_row(g, 2, NULL, check(_("Quote the text of the original message when replying"), "quote", setting_bool("quote", TRUE)));
 	gtk_grid_attach(GTK_GRID(g),
 			note(_("Drafts are saved to each account’s Drafts mailbox on its server while you write. A copy of each "
-			     "message sent goes to its Sent mailbox, unless the provider keeps its own (Google, Outlook).")),
+			     "message sent goes to its Sent mailbox, unless the provider keeps its own (Google, Outlook). A POP3 account’s Drafts "
+			     "and Sent mailboxes are on this computer.")),
 			1, 3, 1, 1);
 	return g;
 }
@@ -214,6 +215,7 @@ static GtkWidget *page_composing(void)
 typedef struct {
 	GtkWidget *list, *detail;
 	GtkWidget *enabled, *desc, *email, *name, *ihost, *iport, *isec, *iuser, *ohost, *oport, *osec, *ouser, *saves, *conn;
+	GtkWidget *leave, *days_on, *days, *follow;     /* POP3: when messages go from the server */
 	Account *a;
 } AccountsPage;
 
@@ -234,6 +236,56 @@ static GtkWidget *sec_combo(Security s)
 	return combo(ids, ls, 2, s == SEC_STARTTLS ? "starttls" : "tls");
 }
 
+/* Which messages stay on a POP3 account's server, and until when: the last two only matter while the first is on. */
+static void on_leave_toggled(GtkToggleButton *b, gpointer u)
+{
+	(void)b;
+	(void)u;
+	gboolean leave = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ap.leave));
+	gtk_widget_set_sensitive(ap.days_on, leave);
+	gtk_widget_set_sensitive(ap.days, leave && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ap.days_on)));
+	gtk_widget_set_sensitive(ap.follow, leave);
+}
+
+static GtkWidget *leave_box(Account *a)
+{
+	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6), *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	ap.leave = gtk_check_button_new_with_label(_("Leave messages on the server"));
+	/* (the number is where the language wants it) */
+	gchar **t = g_strsplit(_("Remove them after %d days"), "%d", 2);
+	ap.days_on = gtk_check_button_new_with_label(g_strstrip(t[0]));
+	ap.days = gtk_spin_button_new_with_range(1, 999, 1);
+	gtk_spin_button_set_value(GTK_SPIN_BUTTON(ap.days), a->pop_days > 0 ? a->pop_days : 30);
+	ap.follow = gtk_check_button_new_with_label(_("Remove them when I delete them here"));
+	gtk_box_pack_start(GTK_BOX(h), ap.days_on, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(h), ap.days, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(h), gtk_label_new(t[0] && t[1] ? g_strstrip(t[1]) : ""), FALSE, FALSE, 0);
+	g_strfreev(t);
+	gtk_widget_set_margin_start(h, 22);
+	gtk_widget_set_margin_start(ap.follow, 22);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ap.leave), a->pop_leave);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ap.days_on), a->pop_days > 0);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ap.follow), a->pop_follow);
+	g_signal_connect(ap.leave, "toggled", G_CALLBACK(on_leave_toggled), NULL);
+	g_signal_connect(ap.days_on, "toggled", G_CALLBACK(on_leave_toggled), NULL);
+	gtk_box_pack_start(GTK_BOX(v), ap.leave, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(v), h, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(v), ap.follow, FALSE, FALSE, 0);
+	on_leave_toggled(NULL, NULL);
+	return v;
+}
+
+static gboolean ask_first(GtkWindow *parent, const char *what, const char *more, const char *yes)
+{
+	GtkWidget *d = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", what);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", more);
+	gtk_dialog_add_buttons(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL, yes, GTK_RESPONSE_OK, NULL);
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
+	int r = gtk_dialog_run(GTK_DIALOG(d));
+	gtk_widget_destroy(d);
+	return r == GTK_RESPONSE_OK;
+}
+
 static void on_account_save(GtkButton *b, gpointer u)
 {
 	(void)b;
@@ -241,6 +293,19 @@ static void on_account_save(GtkButton *b, gpointer u)
 	Account *a = ap.a;
 	if (!a)
 		return;
+	if (a->pop) {
+		gboolean leave = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ap.leave));
+		if (a->pop_leave && !leave &&
+		    !ask_first(GTK_WINDOW(prefs_win), _("Remove this account’s messages from its server?"),
+			       _("Mail removes each message there once it’s safely on this computer. Your other devices won’t find it on the server any more."),
+			       _("Remove"))) {
+			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ap.leave), TRUE);
+			return;
+		}
+		a->pop_leave = leave;
+		a->pop_days = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ap.days_on)) ? gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ap.days)) : 0;
+		a->pop_follow = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ap.follow));
+	}
 #define T(e) g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(e))))
 	g_free(a->desc), a->desc = T(ap.desc);
 	g_free(a->email), a->email = T(ap.email);
@@ -254,7 +319,8 @@ static void on_account_save(GtkButton *b, gpointer u)
 	a->smtp_port = atoi(gtk_entry_get_text(GTK_ENTRY(ap.oport)));
 	a->imap_sec = !g_strcmp0(gtk_combo_box_get_active_id(GTK_COMBO_BOX(ap.isec)), "starttls") ? SEC_STARTTLS : SEC_TLS;
 	a->smtp_sec = !g_strcmp0(gtk_combo_box_get_active_id(GTK_COMBO_BOX(ap.osec)), "starttls") ? SEC_STARTTLS : SEC_TLS;
-	a->server_saves_sent = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ap.saves));
+	if (ap.saves)
+		a->server_saves_sent = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ap.saves));
 	gboolean was = a->enabled;
 	a->enabled = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ap.enabled));
 	if (!*a->desc) {
@@ -304,7 +370,7 @@ static void show_account(Account *a)
 	form_row(g, r++, _("Description:"), ap.desc = entry_with(a->desc, 240));
 	form_row(g, r++, _("Email Address:"), ap.email = entry_with(a->email, 240));
 	form_row(g, r++, _("Full Name:"), ap.name = entry_with(a->name, 240));
-	GtkWidget *h = gtk_label_new(_("Incoming Mail Server (IMAP)"));
+	GtkWidget *h = gtk_label_new(a->pop ? _("Incoming Mail Server (POP3)") : _("Incoming Mail Server (IMAP)"));
 	add_class(h, "big");
 	gtk_label_set_xalign(GTK_LABEL(h), 0);
 	gtk_grid_attach(GTK_GRID(g), h, 0, r++, 2, 1);
@@ -316,6 +382,11 @@ static void show_account(Account *a)
 	gtk_box_pack_start(GTK_BOX(pb), ap.isec = sec_combo(a->imap_sec), FALSE, FALSE, 0);
 	form_row(g, r++, _("Port:"), pb);
 	form_row(g, r++, _("User Name:"), ap.iuser = entry_with(a->imap_user, 240));
+	if (a->pop) {
+		form_row(g, r++, NULL, leave_box(a));
+		gtk_grid_attach(GTK_GRID(g), note(_("With POP3, this account’s mail is kept on this computer: its mailboxes, drafts and sent messages are only "
+						    "here. Backups copies them with your other files.")), 1, r++, 1, 1);
+	}
 	h = gtk_label_new(_("Outgoing Mail Server (SMTP)"));
 	add_class(h, "big");
 	gtk_label_set_xalign(GTK_LABEL(h), 0);
@@ -327,9 +398,12 @@ static void show_account(Account *a)
 	gtk_box_pack_start(GTK_BOX(pb), ap.osec = sec_combo(a->smtp_sec), FALSE, FALSE, 0);
 	form_row(g, r++, _("Port:"), pb);
 	form_row(g, r++, _("User Name:"), ap.ouser = entry_with(a->smtp_user, 240));
-	ap.saves = gtk_check_button_new_with_label(_("The provider keeps its own copy of messages sent"));
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ap.saves), a->server_saves_sent);
-	form_row(g, r++, NULL, ap.saves);
+	ap.saves = NULL;
+	if (!a->pop) {
+		ap.saves = gtk_check_button_new_with_label(_("The provider keeps its own copy of messages sent"));
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ap.saves), a->server_saves_sent);
+		form_row(g, r++, NULL, ap.saves);
+	}
 	GtkWidget *pw = gtk_button_new_with_label(a->oauth ? _("Sign In Again…") : _("Change Password…"));
 	g_signal_connect(pw, "clicked", G_CALLBACK(on_change_password), NULL);
 	if (a->oauth) {
@@ -369,7 +443,7 @@ static void fill_account_list(void)
 		GtkWidget *n = gtk_label_new(a->desc);
 		gtk_label_set_xalign(GTK_LABEL(n), 0);
 		gtk_label_set_ellipsize(GTK_LABEL(n), PANGO_ELLIPSIZE_END);
-		GtkWidget *e = note(a->enabled ? "IMAP" : _("Off"));
+		GtkWidget *e = note(!a->enabled ? _("Off") : a->pop ? "POP3" : "IMAP");
 		gtk_box_pack_start(GTK_BOX(b), n, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(b), e, FALSE, FALSE, 0);
 		gtk_list_box_insert(GTK_LIST_BOX(ap.list), b, -1);
@@ -413,24 +487,35 @@ static void on_remove_account(GtkButton *b, gpointer u)
 		return;
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(prefs_win), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
 					      _("Remove the account “%s”?"), a->desc);
-	int only = store_only_here(ui_db, a->id);
+	int only = store_only_here(ui_db, a->id), kept = a->pop ? popbox_only_here(ui_db, a->id) : 0;
 	char *here = only == 1 ? g_strdup(_("One message is only on this computer: it hasn’t been sent, or isn’t on the server yet. It will be deleted."))
 		   : g_strdup_printf(_("%d messages are only on this computer: they haven’t been sent, or aren’t on the server yet. They will be deleted."), only);
+	/* (a POP3 account's mail is here, and may be nowhere else) */
+	char *pop = !kept ? g_strdup(_("Mail puts its messages into the Trash of this computer, and forgets its settings and its password."))
+		  : kept == 1 ? g_strdup(_("Mail puts its messages into the Trash of this computer, and forgets its settings and its password. "
+					   "One of them isn’t on the server any more: keep it before you empty the Trash."))
+		  : g_strdup_printf(_("Mail puts its messages into the Trash of this computer, and forgets its settings and its password. "
+				      "%d of them aren’t on the server any more: keep them before you empty the Trash."), kept);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s%s%s",
-						 _("Its mail stays on the server; Mail forgets its copy here, its settings and its password."),
+						 a->pop ? pop : _("Its mail stays on the server; Mail forgets its copy here, its settings and its password."),
 						 only ? "\n\n" : "", only ? here : "");
 	g_free(here);
+	g_free(pop);
 	gtk_dialog_add_buttons(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL, _("Remove"), GTK_RESPONSE_OK, NULL);
 	int r = gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);
 	if (r != GTK_RESPONSE_OK)
 		return;
-	char *id = g_strdup(a->id);
+	char *id = g_strdup(a->id), *name = a->pop ? g_strdup_printf(_("Mail of %s"), a->email) : NULL;
 	if (sig_account == a)
 		sig_account = NULL;
 	account_remove(a);
 	ap.a = NULL;
+	if (name && !popbox_put_away(id, name))
+		message_dialog(GTK_WINDOW(prefs_win), GTK_MESSAGE_WARNING, _("Mail couldn’t put the account’s messages into the Trash."),
+			       _("They’re still on this computer, in the hidden folder .local/share/g4linux/mail/local of your home folder."));
 	store_forget_account(ui_db, id);
+	g_free(name);
 	g_free(id);
 	fill_account_list();
 	fill_sig_list();
@@ -939,13 +1024,13 @@ static gboolean on_signin_delete(GtkWidget *w, GdkEvent *ev, SignIn *si)
 
 /* Opens the provider's page in the browser and shows "Finish signing in in Browser…"
  * until it's done or cancelled; then done(), once. FALSE: it couldn't start (said). */
-static gboolean signin_start(GtkWindow *parent, const char *svc, const char *email, SignInDone done, gpointer user)
+static gboolean signin_start(GtkWindow *parent, const char *svc, const char *email, gboolean pop, SignInDone done, gpointer user)
 {
 	SignIn *si = g_new0(SignIn, 1);
 	si->done = done;
 	si->user = user;
 	GError *e = NULL;
-	si->flow = oauth_signin(svc, email, signin_flow_done, si, &e);
+	si->flow = oauth_signin(svc, email, pop, signin_flow_done, si, &e);
 	if (!si->flow) {
 		message_dialog(parent, GTK_MESSAGE_WARNING, _("Mail couldn’t start signing in."), e ? e->message : NULL);
 		g_clear_error(&e);
@@ -1049,7 +1134,7 @@ static void signin_again_sheet(GtkWindow *parent, char *id, const char *svc, con
 	int r = gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);
 	a = account_by_id(id);
-	if (r != GTK_RESPONSE_OK || !a || !signin_start(parent, svc, a->email, again_done, id)) {
+	if (r != GTK_RESPONSE_OK || !a || !signin_start(parent, svc, a->email, a->pop, again_done, id)) {
 		g_hash_table_remove(asking, id);
 		g_free(id);
 	}
@@ -1154,7 +1239,7 @@ void account_info_sheet(GtkWindow *parent, Account *a)
 	add_class(h, "big");
 	gtk_label_set_xalign(GTK_LABEL(h), 0);
 	gtk_box_pack_start(GTK_BOX(area), h, FALSE, FALSE, 0);
-	char *who = g_strdup_printf(_("%s · %s:%d (IMAP) and %s:%d (SMTP)"), a->email, a->imap_host, a->imap_port, a->smtp_host, a->smtp_port);
+	char *who = g_strdup_printf(a->pop ? _("%s · %s:%d (POP3) and %s:%d (SMTP)") : _("%s · %s:%d (IMAP) and %s:%d (SMTP)"), a->email, a->imap_host, a->imap_port, a->smtp_host, a->smtp_port);
 	gtk_box_pack_start(GTK_BOX(area), note(who), FALSE, FALSE, 0);
 	g_free(who);
 	if (a->status) {
@@ -1185,6 +1270,7 @@ void account_info_sheet(GtkWindow *parent, Account *a)
 typedef struct {
 	GtkWidget *dlg, *stack, *name, *email, *password, *note_l, *status, *spinner, *signin, *manual;
 	GtkWidget *ihost, *iport, *isec, *iuser, *ohost, *oport, *osec, *ouser;
+	GtkWidget *kind, *kind_caption, *kind_note, *in_caption;       /* IMAP or POP3 */
 	GtkWidget *provider_list;
 	const Provider *provider;
 	GtkWidget *ap_holder, *pw_caption, *where;
@@ -1204,7 +1290,7 @@ typedef struct {
 	GError *err;
 	CertInfo *cert;
 	char *log;
-	gboolean ok;
+	gboolean ok, no_uidl;
 	GThread *thread;
 } Setup;
 
@@ -1223,9 +1309,17 @@ static void setup_free(Setup *s)
 	g_free(s);
 }
 
+/* The kind of account that's asked for: IN_... (a provider that only has IMAP isn't asked about) */
+static int setup_kind(Setup *s)
+{
+	const char *id = gtk_widget_get_visible(s->kind) ? gtk_combo_box_get_active_id(GTK_COMBO_BOX(s->kind)) : "imap";
+	return !g_strcmp0(id, "pop3") ? IN_POP : !g_strcmp0(id, "imap") ? IN_IMAP : IN_ANY;
+}
+
 static Account *setup_account(Setup *s)
 {
 	Account *a = account_new();
+	a->want = setup_kind(s);
 	a->name = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(s->name))));
 	a->email = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(s->email))));
 	g_free(a->provider);
@@ -1245,7 +1339,7 @@ static Account *setup_account(Setup *s)
 	return a;
 }
 
-/* In a thread: find the settings, log in by IMAP, log in by SMTP. */
+/* In a thread: find the settings, log in by IMAP or POP3, log in by SMTP. */
 static gpointer setup_thread(gpointer u)
 {
 	Setup *s = u;
@@ -1255,16 +1349,9 @@ static gpointer setup_thread(gpointer u)
 	if (!a->imap_host || !*a->imap_host)
 		ok = autoconfig_find(a, log, &s->err);
 	if (ok) {
-		Imap *im = account_try_imap(a, s->pass, s->bearer, &s->err);
-		if (!im) {
-			ok = FALSE;
-			if (s->err->code == MAIL_ERR_CERT)
-				s->cert = conn_take_cert_problem();
-		} else {
-			g_free(a->tls_summary);
-			a->tls_summary = g_strdup(imap_tls_summary(im));
-			imap_close(im);
-		}
+		ok = account_try_in(a, s->pass, s->bearer, &s->no_uidl, &s->err);
+		if (!ok && s->err->code == MAIL_ERR_CERT)
+			s->cert = conn_take_cert_problem();
 	}
 	if (ok) {
 		ok = account_try_smtp(a, s->pass, s->bearer, &s->err);
@@ -1291,22 +1378,52 @@ static void set_busy(Setup *s, gboolean busy, const char *text)
 	gtk_label_set_text(GTK_LABEL(s->status), text ? text : "");
 }
 
+static void on_kind_changed(GtkComboBox *c, Setup *s)
+{
+	(void)c;
+	int kind = setup_kind(s);
+	gtk_label_set_text(GTK_LABEL(s->in_caption), kind == IN_POP ? _("Incoming (POP3)") : _("Incoming (IMAP)"));
+	gtk_label_set_text(GTK_LABEL(s->kind_note), kind == IN_POP ? _("New messages are copied to this computer, and your mailboxes are only here.")
+							   : kind == IN_IMAP ? _("Your mail stays on the server, and looks the same on all your devices.")
+									     : _("Mail uses IMAP, or POP3 where there’s nothing else."));
+	/* (the usual port goes with it) */
+	static const char *const PORT[][2] = {{"993", "995"}, {"143", "110"}};
+	for (int i = 0; i < 2 && kind != IN_ANY; i++)
+		if (!strcmp(gtk_entry_get_text(GTK_ENTRY(s->iport)), PORT[i][kind == IN_IMAP]))
+			gtk_entry_set_text(GTK_ENTRY(s->iport), PORT[i][kind == IN_POP]);
+}
+
 static void show_manual(Setup *s, Account *a)
 {
 	s->manual_shown = TRUE;
+	/* (what was found or tried is shown as what it is) */
+	if (a && a->pop && gtk_widget_get_visible(s->kind))
+		gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->kind), "pop3");
 	gtk_entry_set_text(GTK_ENTRY(s->ihost), a && a->imap_host ? a->imap_host : "");
 	gtk_entry_set_text(GTK_ENTRY(s->ohost), a && a->smtp_host ? a->smtp_host : "");
 	const char *email = gtk_entry_get_text(GTK_ENTRY(s->email));
 	gtk_entry_set_text(GTK_ENTRY(s->iuser), a && a->imap_user ? a->imap_user : email);
 	gtk_entry_set_text(GTK_ENTRY(s->ouser), a && a->smtp_user ? a->smtp_user : email);
 	char p[16];
-	g_snprintf(p, sizeof p, "%d", a && a->imap_port ? a->imap_port : 993);
+	g_snprintf(p, sizeof p, "%d", a && a->imap_host && a->imap_port ? a->imap_port : setup_kind(s) == IN_POP ? 995 : 993);
 	gtk_entry_set_text(GTK_ENTRY(s->iport), p);
 	g_snprintf(p, sizeof p, "%d", a && a->smtp_port ? a->smtp_port : 465);
 	gtk_entry_set_text(GTK_ENTRY(s->oport), p);
 	gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->isec), a && a->imap_sec == SEC_STARTTLS ? "starttls" : "tls");
 	gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->osec), a && a->smtp_sec == SEC_STARTTLS ? "starttls" : "tls");
 	gtk_widget_show_all(s->manual);
+	/* (room for it, as far as the screen has any) */
+	GdkRectangle area;
+	int x, y, w, h, all;
+	gdk_monitor_get_workarea(gdk_display_get_monitor_at_window(gtk_widget_get_display(s->dlg), gtk_widget_get_window(s->dlg)), &area);
+	gtk_window_get_size(GTK_WINDOW(s->dlg), &w, &h);
+	gtk_widget_get_preferred_height_for_width(s->dlg, w, NULL, &all);
+	all = MIN(all, area.height - 60);
+	if (all > h) {
+		gtk_window_get_position(GTK_WINDOW(s->dlg), &x, &y);
+		gtk_window_move(GTK_WINDOW(s->dlg), x, CLAMP(y, area.y, area.y + area.height - all - 40));
+		gtk_window_resize(GTK_WINDOW(s->dlg), w, all);
+	}
 }
 
 static void start_signin(Setup *s);
@@ -1414,6 +1531,12 @@ static void setup_update_provider(Setup *s, gboolean force)
 		gtk_widget_show_all(s->ap_holder);
 		gtk_widget_hide(s->note_l);
 	}
+	/* IMAP or POP3, where there's a choice */
+	gboolean kinds = mode != M_SOON && (!p || p->pop_host || !p->imap_host);
+	gtk_widget_set_visible(s->kind, kinds);
+	gtk_widget_set_visible(s->kind_caption, kinds);
+	gtk_widget_set_visible(s->kind_note, kinds);
+	on_kind_changed(NULL, s);
 	/* the password's row: not there for a sign-in in the browser */
 	gboolean pw = mode == M_PLAIN || mode == M_APW;
 	gtk_widget_set_visible(s->password, pw);
@@ -1439,9 +1562,19 @@ static gboolean setup_done_cb(gpointer u)
 	g_thread_join(s->thread);
 	s->thread = NULL;
 	gboolean ok = s->ok;
+	if (ok && s->a->pop && s->no_uidl &&
+	    !ask_first(GTK_WINDOW(s->dlg), _("This server can’t leave your messages where they are."),
+		       _("It doesn’t say which messages are new, so Mail would fetch all of them again each time. Mail can move them to this "
+			 "computer instead: each one is removed from the server once it’s safely here."), _("Move Them Here"))) {
+		ok = FALSE;
+		g_set_error_literal(&s->err, MAIL_ERROR, MAIL_ERR_CANCELLED, _("The account wasn’t added."));
+	}
 	if (ok) {
 		Account *a = s->a;
 		s->a = NULL;
+		if (a->pop && s->no_uidl)
+			a->pop_leave = FALSE;
+		gboolean told = a->pop && a->want == IN_ANY;    /* (found, not chosen) */
 		if (!a->desc || !*a->desc) {
 			g_free(a->desc);
 			a->desc = g_strdup(s->provider && s->provider->imap_host ? s->provider->label : a->email);
@@ -1471,8 +1604,18 @@ static gboolean setup_done_cb(gpointer u)
 			fill_account_list();
 			fill_sig_list();
 		}
+		GtkWindow *over = gtk_window_get_transient_for(GTK_WINDOW(s->dlg));
 		gtk_widget_destroy(s->dlg);
 		setup_free(s);
+		if (told) {
+			char *t = g_strdup_printf(a->pop_leave ? _("%s offers only POP3. Mail copies new messages to this computer and leaves them on the server too. "
+								   "Your mailboxes, drafts and sent messages are only here. When messages go from the server is "
+								   "in Mail’s Preferences, under Accounts.")
+							       : _("%s offers only POP3. Mail moves your messages to this computer, and your mailboxes, drafts "
+								   "and sent messages are only here."), a->imap_host);
+			message_dialog(over, GTK_MESSAGE_INFO, _("This is a POP3 account."), t);
+			g_free(t);
+		}
 		return G_SOURCE_REMOVE;
 	}
 	g_clear_pointer(&s->log, g_free);
@@ -1503,7 +1646,8 @@ static gboolean setup_done_cb(gpointer u)
 			const char *name = oauth_name(s->svc);
 			t = g_strdup_printf(_("You’re signed in to %s, but its mail server didn’t let Mail in: %s%s"), name, msg,
 					    s->svc && !strcmp(s->svc, "microsoft")
-						    ? _(" (In Outlook.com’s settings, under Forwarding and IMAP, let devices and apps use IMAP.)")
+						    ? s->a && s->a->pop ? _(" (In Outlook.com’s settings, under Forwarding and IMAP, let devices and apps use POP.)")
+									: _(" (In Outlook.com’s settings, under Forwarding and IMAP, let devices and apps use IMAP.)")
 						    : "");
 		} else if (found && s->mode == M_PLAIN && (found->app_password || found->needs_oauth || oauth_service_for_provider(found))) {
 			/* found only by looking the address up (your own domain, its mail kept by
@@ -1533,7 +1677,13 @@ static gboolean setup_done_cb(gpointer u)
 	if (!s->manual_shown && !known && !s->bearer) {
 		show_manual(s, s->a);
 	} else if (s->manual_shown && s->a) {
-		/* (one that turned out to want STARTTLS says so) */
+		/* (one that turned out to be POP3, or to want STARTTLS, says so) */
+		if (s->a->pop && setup_kind(s) != IN_POP) {
+			char port[16];
+			g_snprintf(port, sizeof port, "%d", s->a->imap_port);
+			gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->kind), "pop3");
+			gtk_entry_set_text(GTK_ENTRY(s->iport), port);
+		}
 		gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->isec), s->a->imap_sec == SEC_STARTTLS ? "starttls" : "tls");
 		gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->osec), s->a->smtp_sec == SEC_STARTTLS ? "starttls" : "tls");
 	}
@@ -1590,7 +1740,7 @@ static const char *servers_missing(Setup *s)
 			continue;
 		gtk_widget_grab_focus(given[i] ? port[i] : host[i]);
 		return given[i] ? _("Enter the port, a number.")
-				: i ? _("Enter the outgoing (SMTP) server as well.") : _("Enter the incoming (IMAP) server as well.");
+				: i ? _("Enter the outgoing (SMTP) server as well.") : _("Enter the incoming server as well.");
 	}
 	return NULL;
 }
@@ -1607,7 +1757,7 @@ static void start_signin(Setup *s)
 		return;
 	if (s->mode == M_OAUTH) {
 		char *em = g_strstrip(g_strdup(email));
-		if (signin_start(GTK_WINDOW(s->dlg), s->svc, em, setup_signed_in, s))
+		if (signin_start(GTK_WINDOW(s->dlg), s->svc, em, setup_kind(s) == IN_POP, setup_signed_in, s))
 			set_busy(s, TRUE, _("Waiting for you to sign in in Browser…"));
 		g_free(em);
 		return;
@@ -1755,12 +1905,20 @@ void setup_account_sheet(GtkWindow *parent)
 	form_row(g, 2, NULL, s->password);
 	s->pw_caption = caption(_("Password:"));
 	gtk_grid_attach(GTK_GRID(g), s->pw_caption, 0, 2, 1, 1);
+	static const char *const KIND[] = {"any", "imap", "pop3"}, *const KINDS[] = {N_("Automatic"), "IMAP", "POP3"};
+	s->kind = combo(KIND, KINDS, 3, "any");
+	form_row(g, 3, NULL, s->kind);
+	s->kind_caption = caption(_("Account Type:"));
+	gtk_grid_attach(GTK_GRID(g), s->kind_caption, 0, 3, 1, 1);
+	s->kind_note = note("");
+	gtk_label_set_max_width_chars(GTK_LABEL(s->kind_note), 40);
+	gtk_grid_attach(GTK_GRID(g), s->kind_note, 1, 4, 1, 1);
 	g_signal_connect(s->email, "changed", G_CALLBACK(on_setup_email_changed), s);
 	gtk_box_pack_start(GTK_BOX(fv), g, FALSE, FALSE, 4);
 	s->manual = form();
 	gtk_container_set_border_width(GTK_CONTAINER(s->manual), 0);
 	int r = 0;
-	GtkWidget *mh = gtk_label_new(_("Incoming (IMAP)"));
+	GtkWidget *mh = s->in_caption = gtk_label_new("");
 	gtk_label_set_xalign(GTK_LABEL(mh), 0);
 	add_class(mh, "note");
 	gtk_grid_attach(GTK_GRID(s->manual), mh, 1, r++, 1, 1);
@@ -1780,6 +1938,7 @@ void setup_account_sheet(GtkWindow *parent)
 	gtk_box_pack_start(GTK_BOX(pb), s->osec = sec_combo(SEC_TLS), FALSE, FALSE, 0);
 	form_row(s->manual, r++, _("Port:"), pb);
 	form_row(s->manual, r++, _("User Name:"), s->ouser = entry_with("", 250));
+	g_signal_connect(s->kind, "changed", G_CALLBACK(on_kind_changed), s);
 	GtkWidget *msc = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(msc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(msc), TRUE);

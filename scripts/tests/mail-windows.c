@@ -565,6 +565,136 @@ static int s_twice(int n)
 	return DONE;
 }
 
+/* A POP3 account: its mail is files here. Its settings, a message deleted and put back, and the account removed. */
+static void seed_pop(void)
+{
+	char *p = g_build_filename(dir_config(), "accounts.conf", NULL), *t = NULL;
+	g_file_get_contents(p, &t, NULL, NULL);
+	char *all = g_strconcat(t, "[Account a3]\nDescription=Tui\nName=Tui\nEmail=tui@g4test.nz\nIncomingType=pop3\nIncomingServer=127.0.0.1\n"
+				"IncomingPort=1\nOutgoingServer=127.0.0.1\nOutgoingPort=1\nEnabled=true\n", NULL);
+	g_file_set_contents(p, all, -1, NULL);
+	g_free(all);
+	g_free(t);
+	g_free(p);
+	char *dir = g_build_filename(dir_data(), "local", "a3", NULL);
+	g_mkdir_with_parents(dir, 0700);
+	p = g_build_filename(dir, "1.eml", NULL);
+	g_file_set_contents(p, "Received: from x; Mon, 21 Dec 2026 09:00:00 +1300\r\nFrom: Mere Ngata <mere@example.org>\r\nSubject: By POP3\r\n\r\nThe words of the message.\r\n", -1, NULL);
+	g_free(p);
+	g_free(dir);
+}
+
+static GtkWidget *check_with(void *in, const char *label)
+{
+	GPtrArray *all = all_in(in);
+	GtkWidget *b = NULL;
+	for (guint i = 0; i < all->len; i++)
+		if (GTK_IS_CHECK_BUTTON(all->pdata[i]) && !g_strcmp0(gtk_button_get_label(all->pdata[i]), label))
+			b = all->pdata[i];
+	g_ptr_array_free(all, TRUE);
+	return b;
+}
+
+static void tick_it(const char *label, gboolean on)
+{
+	GtkWidget *b = check_with(prefs(), label);
+	if (b)
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(b), on);
+}
+
+#define POP_IN(role) count("SELECT COUNT(*) FROM msgs m, folders f WHERE f.id=m.folder AND f.account='a3' AND f.role=" #role " AND (m.flags & 1024)=0")
+
+static int s_pop3(int n)
+{
+	static int waited;
+	GtkWidget *d = sheet();
+	Account *a = account_by_id("a3");
+	switch (n) {
+	case 0:
+		if (POP_IN(1) != 1)
+			return 0;
+		window_select_message(count("SELECT m.id FROM msgs m, folders f WHERE f.id=m.folder AND f.account='a3'"));
+		return 1;
+	case 1:
+		if (!body_shown())
+			return 1;
+		check(TRUE, "a file that's here is a message, without the network");
+		menu(main_window, "delete");
+		return 2;
+	case 2:
+		if (POP_IN(5) != 1 || store_ops_waiting(ui_db, "a3", FALSE))
+			return 2;
+		menu(main_window, "undo");
+		return 3;
+	case 3:
+		if (POP_IN(1) != 1 || store_ops_waiting(ui_db, "a3", FALSE))
+			return 3;
+		menu(main_window, "redo");
+		return 4;
+	case 4:
+		if (POP_IN(5) != 1 || store_ops_waiting(ui_db, "a3", FALSE))
+			return 4;
+		check(TRUE, "deleted, put back and deleted again, though it has no Message-ID");
+		prefs_show(1);
+		return 5;
+	case 5: {
+		GPtrArray *all = all_in(prefs());
+		GtkWidget *row = NULL;
+		for (guint i = 0; i < all->len; i++)
+			if (GTK_IS_LIST_BOX_ROW(all->pdata[i]) && says(all->pdata[i], "Tui") && says(all->pdata[i], "POP3"))
+				row = all->pdata[i];
+		g_ptr_array_free(all, TRUE);
+		if (!row)
+			return 5;
+		gtk_list_box_select_row(GTK_LIST_BOX(gtk_widget_get_parent(row)), GTK_LIST_BOX_ROW(row));
+		return 6;
+	}
+	case 6:
+		if (!says(prefs(), "Incoming Mail Server (POP3)"))
+			return 6;
+		check(a->pop_leave && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(check_with(prefs(), "Leave messages on the server"))),
+		      "messages stay on the server, unless it's changed");
+		tick_it("Leave messages on the server", FALSE);
+		check(!gtk_widget_is_sensitive(check_with(prefs(), "Remove them when I delete them here")), "without that there's no more to choose");
+		press(prefs(), "Save");
+		return 7;
+	case 7:
+		if (!d)
+			return 7;
+		check(says(d, "Remove this account’s messages from its server?"), "it asks before it takes them off the server");
+		answer(d, GTK_RESPONSE_CANCEL);
+		return 8;
+	case 8:
+		if (d)
+			return 8;
+		check(a->pop_leave && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(check_with(prefs(), "Leave messages on the server"))), "Cancel: they stay");
+		tick_it("Remove them after", TRUE);
+		tick_it("Remove them when I delete them here", TRUE);
+		press(prefs(), "Save");
+		waited = 0;
+		return 9;
+	case 9:
+		if (++waited < 10)
+			return 9;
+		check(!d && a->pop_leave && a->pop_days == 30 && a->pop_follow, "removed after 30 days, or when they're deleted here");
+		return press(prefs(), "−") ? 10 : 9;
+	case 10:
+		if (!d)
+			return 10;
+		check(says(d, "Trash of this computer") && says(d, "One of them isn’t on the server any more"), "removing it says that its mail is here");
+		answer(d, GTK_RESPONSE_OK);
+		return 11;
+	case 11:
+		if (accounts->len != 2)
+			return 11;
+		char *f = g_build_filename(g_get_home_dir(), ".local/share/Trash/files/Mail of tui@g4test.nz/1.eml", NULL);
+		check(g_file_test(f, G_FILE_TEST_EXISTS), "and its messages are in the Trash");
+		g_free(f);
+		check(count("SELECT (SELECT COUNT(*) FROM folders WHERE account='a3') + (SELECT COUNT(*) FROM popped)") == 0, "nothing else is left of it");
+	}
+	return DONE;
+}
+
 /* A server that takes the call and says nothing. */
 static int silent_port(int *fd)
 {
@@ -819,6 +949,7 @@ static const struct {
 	{"signature", s_signature, NULL},
 	{"twice", s_twice, NULL},
 	{"setup", s_setup, NULL},
+	{"pop3", s_pop3, NULL},
 	{"outbox", s_outbox, NULL},
 	{"off", s_off, s_off_after},
 	{"closed", s_closed, NULL},
@@ -861,6 +992,8 @@ int main(int argc, char **argv)
 	}
 	printf("%s\n", argv[1]);
 	seed();
+	if (SCENARIOS[now].go == s_pop3)
+		seed_pop();
 	if (SCENARIOS[now].go == s_unread) {
 		char *p = g_build_filename(dir_config(), "accounts.conf", NULL);
 		remove(p);

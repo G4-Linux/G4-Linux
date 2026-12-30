@@ -1001,7 +1001,9 @@ static void step_undo(Step *s)
 				store_op_busy(ui_db, t->op, FALSE);
 		} else {
 			gint64 in = t->dest ? t->dest : store_folder_role(ui_db, a->id, t->role);
-			if (in && t->msgids->len)
+			if (in && a->pop)               /* (its messages keep their numbers wherever they are) */
+				sync_move(a, in, t->uids, t->folder, 0);
+			else if (in && t->msgids->len)
 				sync_move_back(a, in, t->folder, t->msgids->str);
 		}
 	}
@@ -1022,7 +1024,9 @@ static void step_redo(Step *s)
 		}
 		/* (moved back by the server, they have new numbers) */
 		GArray *uids = g_array_new(FALSE, FALSE, sizeof(guint32));
-		gchar **v = g_strsplit(t->msgids->str, "\n", -1);
+		gchar **v = g_strsplit(a->pop ? "" : t->msgids->str, "\n", -1);
+		if (a->pop)
+			g_array_append_vals(uids, t->uids->data, t->uids->len);
 		for (int k = 0; v[k]; k++) {
 			GArray *u = store_uids_of(ui_db, t->folder, v[k]);
 			g_array_append_vals(uids, u->data, u->len);
@@ -1144,15 +1148,15 @@ static gboolean delete_local(GArray *ids)
 	return yes;
 }
 
-/* From the Trash, or from any mailbox with Delete Now: for good, so it asks. */
-static gboolean sure_forever(guint n)
+/* From the Trash, or from any mailbox with Delete Now: for good, so it asks. THERE: they're on a server, and go from there too. */
+static gboolean sure_forever(guint n, gboolean there)
 {
 	char *many = g4_count(n);
 	char *t = n == 1 ? g_strdup(_("Delete this message permanently?")) : g_strdup_printf(_("Delete %s messages permanently?"), many);
 	g_free(many);
 	GtkWidget *d = gtk_message_dialog_new(main_window, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", t);
 	g_free(t);
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", n == 1 ? _("It’s taken off the mail server too. You can’t undo this.")
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", !there ? _("You can’t undo this.") : n == 1 ? _("It’s taken off the mail server too. You can’t undo this.")
 								 : _("They’re taken off the mail server too. You can’t undo this."));
 	gtk_dialog_add_buttons(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL, _("Delete"), GTK_RESPONSE_OK, NULL);
 	gboolean yes = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK;
@@ -1184,14 +1188,17 @@ static void take_away(GArray *ids, gint64 dest, int role, const char *label)
 	Step *step = step_new(label);
 	Folder *df = dest ? store_folder(ui_db, dest) : NULL;
 	guint forever = 0, elsewhere = 0;
-	gboolean unsaved = FALSE;
+	gboolean unsaved = FALSE, there = FALSE;
 	for (guint i = 0; i < gs->len; i++) {
-		Folder *f = store_folder(ui_db, ((Group *)gs->pdata[i])->folder);
-		if (role == ROLE_TRASH && f && f->role == ROLE_TRASH)
+		Folder *f = NULL;
+		Account *a = account_of_folder(((Group *)gs->pdata[i])->folder, &f);
+		if (role == ROLE_TRASH && f && f->role == ROLE_TRASH) {
 			forever += ((Group *)gs->pdata[i])->uids->len;
+			there |= a && (!a->pop || (a->pop_leave && a->pop_follow));
+		}
 		folder_free(f);
 	}
-	if (forever && !sure_forever(forever))
+	if (forever && !sure_forever(forever, there))
 		goto out;
 	for (guint i = 0; i < gs->len; i++) {
 		Group *g = gs->pdata[i];
@@ -2197,7 +2204,7 @@ static void box_check(GtkWidget *w, gpointer data)
 	char with[64] = "";
 	gboolean ok = *n != 0;
 	if (delim && strchr(n, delim)) {
-		g_snprintf(with, sizeof with, _("The server doesn’t allow “%c” in a name."), delim);
+		g_snprintf(with, sizeof with, a && a->pop ? _("A name can’t have “%c” in it.") : _("The server doesn’t allow “%c” in a name."), delim);
 		why = with;
 	}
 	for (guint i = 0; i < all->len && !*why; i++) {
@@ -2314,7 +2321,7 @@ static void box_delete(Folder *f)
 	GtkWidget *d = gtk_message_dialog_new(main_window, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
 					      _("Delete the mailbox “%s”?"), f->name);
 	/* (in Gmail a mailbox is a label) */
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), store_folder_role(ui_db, a->id, ROLE_ALL)
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), a->pop ? _("Its messages are moved to the Trash.") : store_folder_role(ui_db, a->id, ROLE_ALL)
 		? _("It’s deleted from your mail server and your other devices too. Its messages are still in All Mail.")
 		: _("It’s deleted from your mail server and your other devices too. Its messages are moved to the Trash."));
 	gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Delete", GTK_RESPONSE_OK, NULL);

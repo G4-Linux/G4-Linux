@@ -7,7 +7,7 @@ submission server. Nothing is committed (the engine is in f165010; everything si
 
 ## Files
 - **apps/mail:** about 15,000 lines of C.
-  - The engine: util, mime, build, tls, imap, smtp, store, sync, account.
+  - The engine: util, mime, build, tls, imap, pop, smtp, store, popbox, sync, account.
   - The window: main, icons, window, viewer, compose, prefs, notify, contacts.
   - The tests: test.c. The program files: g4-mail.desktop and the Makefile (`WEBKIT=0|1`, `LIBSECRET=0|1`,
     `make check`).
@@ -108,6 +108,19 @@ Built and tested against stand-ins; waiting only for G4 Linux's own registration
   first and puts it back after; cut off in between, they lose the mark, not the message. `G4_MAIL_TEST_PLAIN_IMAP=1` makes
   Mail treat a server as one without MOVE and UIDPLUS, for the tests.
 - `mail-test boxes HOST PORT USER` (password in G4_MAIL_TEST_PASSWORD) runs it against a test server. Not tested: Gmail.
+
+## POP3 (2026-12-31)
+
+- pop.c talks to the server; popbox.c keeps the account's mail, and its head says how (the files, the store, what's fetched,
+  what's removed). sync.c gives such an account two threads: the worker does what's changed here (no network), the visitor looks
+  at the server every few minutes and holds no connection in between.
+- A message is a file, `~/.local/share/g4linux/mail/local/ACCOUNT/NUMBER.eml`, and keeps its number wherever it's moved. Backups
+  copies those and the store. The words to search are in `~/.cache/g4linux/mail/words.db`, made again from the files.
+- An account stays IMAP or POP3 as it was made (`IncomingType=pop3`, `LeaveOnServer`, `RemoveAfterDays`, `RemoveWhenDeleted`).
+- With a removed account its files go into the Trash as a folder of .eml files.
+- `scripts/tests/mail-pop3.sh`: a make-believe server that goes wrong, the line cut after every byte, a full disk, damage,
+  kill -9. `BROKEN=1` breaks the code's rules one at a time: each has to be noticed. Not tested: any real provider, and
+  Microsoft's sign-in for POP3.
 
 ## A damaged store, and one thread for the window's (2026-12-22)
 

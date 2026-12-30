@@ -488,12 +488,21 @@ static void on_quit_answer(GtkDialog *d, int r, gpointer u)
 	mail_quit();
 }
 
+static gboolean any_pop(void)
+{
+	for (guint i = 0; accounts && i < accounts->len; i++)
+		if (((Account *)accounts->pdata[i])->pop)
+			return TRUE;
+	return FALSE;
+}
+
 /* Found while Mail's running: a new one can only be made by the next start. */
 static void on_damaged(void)
 {
 	GtkWidget *d = gtk_message_dialog_new(main_window, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, _("Mail’s own copy of your mail may be damaged."));
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
-		_("Quit Mail, then open it again: it will check the copy, and make a new one if it needs to. Your messages are still on the mail server."));
+		any_pop() ? _("Quit Mail, then open it again: it will check the copy, and make a new one if it needs to. Your messages aren’t lost.")
+			  : _("Quit Mail, then open it again: it will check the copy, and make a new one if it needs to. Your messages are still on the mail server."));
 	gtk_dialog_add_buttons(GTK_DIALOG(d), _("Not Now"), GTK_RESPONSE_CANCEL, _("Quit Mail"), GTK_RESPONSE_OK, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 	gtk_window_set_title(GTK_WINDOW(d), APP_NAME);

@@ -284,12 +284,19 @@ and other tools for programmers, and games.
 
 In Mail, choose **Add Account** from the File menu. In Calendar and Contacts, choose **Accounts** from
 the program's own menu. Mail knows iCloud, Gmail, Yahoo, Fastmail, Xtra, One NZ and Fasthosts, and takes
-any other provider that has IMAP and SMTP. Calendar and Contacts know iCloud and Fastmail, and take any CalDAV or
+any other provider that has IMAP or POP3, and SMTP. Calendar and Contacts know iCloud and Fastmail, and take any CalDAV or
 CardDAV server. (We've tried those two with a server of our own, not yet with a real iCloud or Fastmail
 account.)
 
 - For a **mail server of your own**, type its names and ports. Mail finds out by itself whether a port wants TLS or
   STARTTLS; without either it doesn't sign in.
+- An account is **IMAP** or **POP3**. With IMAP your mail stays on the server and looks the same on all your devices.
+  Mail uses it unless your provider has only POP3, or you choose POP3 under **Account Type**. (To change it later, add
+  the account again.)
+- With **POP3**, Mail copies new messages to this computer; your mailboxes, drafts and sent messages are only here, and
+  Backups copies them with your other files. The messages stay on the server as well, unless you say otherwise in Mail's
+  Preferences, under **Accounts**: remove them there after so many days, when you delete them here, or as soon as they're
+  safely on this computer.
 - Many providers want an **app password**: a long one, made for one program. Mail says when, and shows
   how to get it.
 - **Gmail** works in Mail with an app password.
@@ -300,7 +307,7 @@ account.)
 
 To make a mailbox of your own, choose **Mailbox ▸ New Mailbox…**, or right-click in the
 list of mailboxes; a mailbox can go inside another. The same menus rename and delete one.
-They change on your mail server too, so your other devices show the same. When a mailbox is
+They change on your mail server too, so your other devices show the same (a POP3 account's are only on this computer). When a mailbox is
 deleted its messages move to the Trash (with Gmail they stay in All Mail).
 
 Drag messages from the list to a mailbox to move them there, or to the Trash to delete

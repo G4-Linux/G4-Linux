@@ -1,6 +1,6 @@
 # Mail and accounts
 
-Mail reads and sends your email. Your messages stay on your provider's server too, so you can read them on your other computers and your phone.
+Mail reads and sends your email. With most accounts your messages stay on your provider's server too, so you can read them on your other computers and your phone.
 
 ## Adding an account {#account}
 
@@ -10,7 +10,15 @@ The first time you open Mail, it asks who your mail is with. To add another acco
 - Type your name, your email address and your password.
 - Click **Sign In**. Mail looks up the provider's settings for you.
 
-If Mail can't find the settings, it asks for the incoming (IMAP) and outgoing (SMTP) servers. Your provider's help pages have them.
+If Mail can't find the settings, it asks for the incoming (IMAP or POP3) and outgoing (SMTP) servers. Your provider's help pages have them.
+
+## IMAP and POP3 {#pop3}
+
+Mail uses **IMAP** if your provider has it. Your mail stays on the server, and looks the same on all your devices.
+
+Some older accounts only have **POP3**. Mail copies new messages to this computer. Your mailboxes, drafts and sent messages are only here, so [back up](backups) this computer. You can also choose POP3 yourself, next to Account Type, when you add an account.
+
+Messages stay on the server as well. To change that, open Preferences from the Mail menu, click **Accounts** and choose when Mail removes them there. Mail never removes a message from the server before it's safely on this computer.
 
 ## App passwords {#app-passwords}
 
@@ -52,7 +60,7 @@ A mailbox is a place to keep messages together, such as Bills or Family.
 - **To put a message in it,** drag the message to the mailbox at the left of the window.
 - **To rename or delete one,** right-click it. The Mailbox menu can do it too.
 
-Mailboxes are kept on your mail server, so your other devices show the same ones.
+Mailboxes are kept on your mail server, so your other devices show the same ones. Those of a POP3 account are only on this computer.
 
 > Deleting a mailbox deletes it from your other devices too. Mail says where its messages go before you agree.
 

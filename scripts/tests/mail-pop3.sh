@@ -1,0 +1,124 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Mail and POP3: every message is fetched once, whole and as it is, and none is lost, whatever goes wrong. In the forge VM, with a
+# make-believe server on 127.0.0.1 (mail-pop3-server.py) that cuts the line after every byte, renumbers, locks the mailbox, sends
+# nonsense or lacks half of what's in the book; a full disk; a damaged store; and Mail killed in the middle, over and over.
+#   bin/forge run scripts/tests/mail-pop3.sh [SOURCE]      SOURCE: another copy of apps/mail to try
+# CASES="cut names": only those. STEP=7: the line is cut after every 7th byte only (1: every one, which is what the list runs).
+# BROKEN=1: rules of the code are broken on purpose, one after another, and the case that's for it has to fail each time.
+# MANY=20000: so many messages. KEEP=1: the folder stays.
+set -u
+here=$(cd "$(dirname "$0")/../.." && pwd); src=${1:-$here/apps/mail}; D=$(mktemp -d "${TMPDIR:-/var/tmp}/mail-pop3.XXXXXX"); n=0 bad=0
+M=$(mktemp -d /dev/shm/mail-pop3.XXXXXX 2> /dev/null) || M=$D/m     # (the homes: thousands of them, and a disk is slow to say it has written)
+ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "PASS $2"; else echo "FAIL $2"; bad=$((bad + 1)); fi; }
+end() { exec 9>&-; [ -z "${srv:-}" ] || kill "$srv" 2> /dev/null; [ -n "${KEEP:-}" ] && echo "kept: $D $M" || rm -rf --one-file-system "$D" "$M"; }
+trap end EXIT
+CORE="util mime build tls imap pop smtp store popbox account oauth sync"
+SAN=${SAN--fsanitize=address,undefined}
+build() {       # build FOLDER [FILE.c]: the program from the source in it (of FILE only, if the rest is built)
+	local f=$1 c=$CORE d='-DMAIL_OAUTH_CONF="/none"'; [ -n "${2:-}" ] && c=${2%.c}
+	# shellcheck disable=SC2046,SC2086
+	(cd "$f" && printf '%s.c\n' $c | xargs -P 2 -I{} ${CC:-gcc} -std=gnu11 -O1 -g -Wall -Wextra $SAN $d -I"$f" -c {} $(pkg-config --cflags gtk+-3.0 sqlite3 openssl libcurl)) &&
+	${CC:-gcc} -std=gnu11 -O1 -g -Wall -Wextra $SAN $d -I"$f" -o "$f/t" "$here/scripts/tests/mail-pop3.c" $(for c in $CORE; do echo "$f/$c.o"; done) $(pkg-config --cflags --libs gtk+-3.0 sqlite3 openssl libcurl) -lm
+}
+mkdir -p "$D/src" "$D/dir"; cp -a "$src/." "$D/src/"; rm -f "$D"/src/*.o
+build "$D/src" > "$D/build.log" 2>&1 || { grep -m5 -E 'error|No such' "$D/build.log"; echo "FAIL Mail has no POP3, or doesn't build"; exit 1; }
+[ -n "${BROKEN:-}" ] || ok "$(grep -c 'warning:' "$D/build.log")" "it builds without a warning"
+grep -m5 'warning:' "$D/build.log"
+cd "$D/dir" || exit 1
+ec="-pkeyopt ec_paramgen_curve:P-256 -nodes"
+# shellcheck disable=SC2086
+{ openssl req -x509 -newkey ec $ec -keyout ca.key -out ca.pem -days 3 -subj "/CN=Mail's POP3" -addext "keyUsage=critical,keyCertSign"
+openssl req -newkey ec $ec -keyout s.key -out s.csr -subj "/CN=localhost"
+openssl x509 -req -in s.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out s.pem -days 3 -extfile <(printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n')
+openssl req -x509 -newkey ec $ec -keyout b.key -out b.pem -days 3 -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost"; } 2> /dev/null
+mkfifo in; python3 "$here/scripts/tests/mail-pop3-server.py" "$D/dir" < in > ports 2> server.err & srv=$!; exec 9> in
+for i in $(seq 50); do [ "$(wc -l < ports)" = 6 ] && break; sleep .1; done
+export SSL_CERT_FILE=$D/dir/ca.pem ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 LC_ALL=C.UTF-8 GIO_USE_VFS=local
+fresh() { rm -rf --one-file-system "$M/home"; mkdir -p "$M/home/run"; chmod 700 "$M/home/run"; export HOME=$M/home XDG_CONFIG_HOME=$M/home/.config XDG_DATA_HOME=$M/home/.local/share XDG_CACHE_HOME=$M/home/.cache XDG_RUNTIME_DIR=$M/home/run; }
+one() { timeout "${T:-600}" "$1/t" "$2" "$D/dir" ${3:-} < /dev/null > "$D/out" 2> "$D/err"; r=$?; [ -z "${SHOW:-}" ] || cat "$D/err"; cat "$D/err" >> "$D/errs"; return $r; }
+
+if [ -n "${BROKEN:-}" ]; then
+	T=${T:-200} tried=
+	# (what fails here fails because of the rule: as it is, it passes, before and after)
+	whole() { fresh; one "$D/src" "$1" "${STEP:-5}" || { grep -m2 FAIL "$D/out"; ok 1 "$1 passes with nothing broken, $2"; }; }
+	# CASE, FILE, a rule as it is, and broken (tabs between them)
+	while IFS=$'\t' read -r case file from to; do
+		[ -n "$case" ] || continue; case " ${CASES:-$case} " in *" $case "*) ;; *) continue ;; esac
+		case " $tried " in *" $case "*) ;; *) whole "$case" before; tried="$tried $case" ;; esac
+		rm -rf "$D/b"; cp -a "$D/src" "$D/b"; rm -f "$D/b/t" "$D/b/${file%.c}.o"
+		F=$from T2=$to python3 - "$D/b/$file" <<'PY' || { ok 1 "the rule isn't in the code any more: $from"; continue; }
+import os, sys
+p = sys.argv[1]; s = open(p).read(); f = os.environ["F"]
+if s.count(f) != 1: sys.exit(1)
+open(p, "w").write(s.replace(f, os.environ["T2"]))
+PY
+		build "$D/b" "$file" > "$D/build.log" 2>&1 || { grep -m3 error "$D/build.log"; ok 1 "broken, it doesn't build: $from"; continue; }
+		fresh; one "$D/b" "$case" "${STEP:-5}"; r=$?
+		ok "$([ $r = 0 ]; echo $((1 - $?)))" "$case fails with «$to» for «$from»: $(grep -m1 FAIL "$D/out" | cut -c1-140)"
+	done <<'RULES'
+bytes	pop.c	if (at == DOT && *d == '.')	if (0)
+bytes	pop.c	if (proper && (!after_crlf || !cr) && !probe(p, &end, err))	if (0)
+signing	pop.c	if (!conn_starttls(p->c, err) || !ask_capa(p, err))	if (!ask_capa(p, err))
+cut	popbox.c	gboolean ok = pop_take_message(v->p, to_file, w, &e);	gboolean ok = pop_take_message(v->p, to_file, w, &e) || w->got;
+cut	popbox.c	if (w->is) {            /* (one whose file was missing) */	if (i) continue; if (w->is) {
+quit	popbox.c	!h->gone && !h->told && !h->lost &&	!h->gone && !h->lost &&
+names	popbox.c	(h->size == size || h->size < 0 || size < 0)) {	1) {
+names	popbox.c	if (!w->same || v->m->doubt)	if (1)
+names	popbox.c	if (uidl && !g_hash_table_add(twice, (gpointer)uidl))	if (0)
+names	popbox.c	if (!names && b->a->pop_leave) {	if (0) {
+trouble	popbox.c	w->got < w->size / 2) {	w->got < 0) {
+rules	popbox.c	h->at > 0 && h->at <= now - (gint64)a->pop_days * DAY;	h->at <= now;
+rules	popbox.c	w->same->sure = load_ids(v, w->same) &&	w->same->sure = load_ids(v, w->same) ||
+rules	popbox.c	if (h->uid && (h->lost || !have_file(a->id, h->uid)))	if (0)
+disk	popbox.c	return write_all(w->fd, d, n) || disk_error(err);	return write_all(w->fd, d, n) || 1;
+damage	popbox.c	if (!g_hash_table_contains(in_store, GUINT_TO_POINTER(uid)))	if (0)
+damage	popbox.c	if (kept_already(b, raw)) {	if (1) {
+mail	popbox.c	ok = delete_uid(b, f->id, uid) || disk_error(err);	move_uid(b, f->id, uid, f->id);
+many	popbox.c	if (m->settled && !must &&	if (0 &&
+setup	account.c	CfgServer *in = c.in.ok && a->want != IN_POP ?	CfgServer *in = c.in.ok && !c.pop.ok ?
+setup	account.c	there = e && e->code == MAIL_ERR_POP3;	there = 0;
+RULES
+	for case in $tried; do whole "$case" after; done
+	echo "== $((n - bad)) passed, $bad failed"; [ "$bad" = 0 ]; exit
+fi
+
+words() { case $1 in
+	signing) echo "signing in: TLS or STLS and never without, by whatever the server offers; a mailbox in use isn't a wrong password" ;;
+	bytes) echo "a message is as it was, byte for byte: dots, NULs, a line of 1.5 MB, wrong line ends" ;;
+	cut) echo "the line cut after every byte: nothing half, nothing twice, nothing lost" ;;
+	quit) echo "QUIT's answer lost, or a no: looked at again, and nothing else removed" ;;
+	names) echo "UIDLs used again, all new, all the same, or none" ;;
+	trouble) echo "a message that can't be read doesn't keep the others" ;;
+	rules) echo "messages go from the server when that was chosen, and only what's safely here" ;;
+	disk) echo "a full disk: the server isn't told anything" ;;
+	damage) echo "a damaged store, none, or an old one: all the mail is there, once" ;;
+	mail) echo "moves, marks, drafts, Sent, mailboxes and searching, without the network" ;;
+	many) echo "a long list: compared in a time that grows with its length" ;;
+	setup) echo "setting up: IMAP first, POP3 where only that answers" ;;
+	esac; }
+for c in ${CASES:-signing bytes cut quit names trouble rules disk damage mail many setup killed}; do
+	[ "$c" = killed ] && continue
+	fresh
+	a=; [ "$c" = cut ] && a=${STEP:-1}; [ "$c" = many ] && a=${MANY:-4000}
+	one "$D/src" "$c" $a; r=$?
+	grep -E '^FAIL|^     ' "$D/out"; [ $r -lt 2 ] || tail -3 "$D/err"
+	ok $r "$(words "$c") ($(tail -1 "$D/out" | sed 's/^[a-z]*: //'))"
+done
+case " ${CASES:-killed} " in *" killed "*)
+	fresh; rm -rf box first; mkdir box; for i in $(seq 300); do printf 'Subject: %s\r\n\r\nletter %s %s\r\n' "$i" "$i" "$(head -c $((i * 17)) /dev/zero | tr '\0' x)" > "box/$(printf '%05d,K%s' "$i" "$i")"; done; cp -a box first
+	echo "slow 2" > conf; k=0
+	for i in $(seq 150); do
+		"$D/src/t" run "$D/dir" > "$D/out" 2>> "$D/errs" & p=$!
+		( sleep "0.$(printf '%03d' $((RANDOM % 700 + 60)))"; kill -9 $p 2> /dev/null ) & q=$!
+		wait $p 2> /dev/null; r=$?; kill $q 2> /dev/null; wait $q 2> /dev/null
+		grep -q finished "$D/out" && [ $r = 0 ] && break; k=$((k + 1))
+	done
+	: > conf; one "$D/src" run; one "$D/src" ran; r=$?; grep -E '^FAIL|^     ' "$D/out"
+	ok $r "Mail killed $k times while it fetched" ;;
+esac
+ok "$(grep -cE 'ERROR: AddressSanitizer|runtime error|CRITICAL' "$D/errs")" "no memory error"
+grep -m3 -A8 -E 'ERROR: AddressSanitizer|runtime error|CRITICAL' "$D/errs"
+ok "$(grep -c 'IN THE CLEAR' log)" "nothing was said in the clear"
+[ -s server.err ] && tail -3 server.err
+echo "== $((n - bad)) passed, $bad failed"; [ "$bad" = 0 ]

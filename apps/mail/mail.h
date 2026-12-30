@@ -11,6 +11,9 @@
  *   build.c     writing messages: headers, quoted-printable, attachments
  *   tls.c       connections: TCP with a time limit, TLS with OpenSSL, certificates
  *   imap.c      the IMAP protocol: responses, LIST, SELECT, FETCH, IDLE...
+ *   pop.c       the POP3 protocol: signing in, UIDL, RETR, DELE...
+ *   popbox.c    a POP3 account's mail, which lives on this Mac: a file for each message, what has been fetched from the
+ *               server and what may be removed there, its mailboxes, the words to search
  *   smtp.c      the SMTP protocol: sending
  *   store.c     the local cache (SQLite): folders, headers, recently read messages
  *   sync.c      each account's worker threads: keeping the cache up to date, IDLE
@@ -158,6 +161,9 @@ enum {
 	MAIL_ERR_LATER,        /* sending: this message, not now (the server's 4xx, or the connection broke on it) */
 	MAIL_ERR_UNKNOWN,      /* sending: the server had all of it, and never said whether it took it */
 	MAIL_ERR_DISK,         /* it couldn't be written down here, so it wasn't done */
+	MAIL_ERR_BUSY,         /* POP3: the mailbox is in use, or the server wants a pause: again in a while */
+	MAIL_ERR_POP3,         /* IMAP was wanted, and a POP3 server answers */
+	MAIL_ERR_NO_UIDL,      /* POP3: the server can't tell which messages are new, so none can be left there */
 };
 
 typedef struct {
@@ -181,6 +187,8 @@ gboolean conn_printf(Conn *c, GError **err, const char *fmt, ...) G_GNUC_PRINTF(
 /* A line, without its CRLF. timeout_ms < 0: the connection's own. FALSE on error. */
 gboolean conn_read_line(Conn *c, GString *out, int timeout_ms, GError **err);
 gboolean conn_read_bytes(Conn *c, GString *out, gsize n, GError **err);
+const char *conn_peek(Conn *c, gsize want, gsize *n, GError **err);   /* what has come, not taken yet */
+void conn_skip(Conn *c, gsize n);
 void conn_wake(Conn *c);                 /* from another thread: a waiting read returns */
 gboolean conn_woken(Conn *c);
 const char *conn_tls_summary(Conn *c);   /* "TLS 1.3, X25519MLKEM768 (post-quantum)" */
@@ -265,6 +273,29 @@ Node *imap_parse_string(const char *s, gsize len);
 gboolean imap_refusal_is_auth(const char *text);   /* "[ALERT] Application-specific password required..." */
 void node_free(Node *n);
 
+/* ---- pop.c ---- */
+typedef struct Pop Pop;
+typedef enum { POP_RETR, POP_TOP, POP_DELE } PopVerb;
+typedef gboolean (*PopSink)(const char *d, gsize n, gpointer u, GError **err);   /* a piece of a message (FALSE: stop) */
+Pop *pop_connect(const char *host, int port, gboolean tls, const char *user, const char *secret, gboolean bearer, GError **err);
+void pop_close(Pop *p);                  /* hung up: nothing is removed there */
+gboolean pop_quit(Pop *p);               /* and closed. TRUE: the server has answered (whether it removed what it was told to, its next list says) */
+void pop_wake(Pop *p);
+const char *pop_tls_summary(Pop *p);
+gboolean pop_usable(Pop *p);             /* (after an error) it was the server's no; the connection is good */
+gboolean pop_doubtful(Pop *p);           /* a message's end wasn't plain: nothing more is to be asked on this connection */
+gboolean pop_has_top(Pop *p);
+gboolean pop_has_uidl(Pop *p);           /* (it's asked) */
+int pop_login_delay(Pop *p);             /* seconds the server wants between two visits, or 0 */
+guint pop_window(Pop *p);                /* how many commands may be on their way */
+gboolean pop_stat(Pop *p, guint *n, guint64 *size, GError **err);
+GPtrArray *pop_uidl(Pop *p, GError **err);
+GArray *pop_list(Pop *p, GError **err);
+gboolean pop_ask(Pop *p, PopVerb v, guint num, GError **err);   /* answers come in the order they were asked for */
+gboolean pop_take_ok(Pop *p, GError **err);
+gboolean pop_take_message(Pop *p, PopSink sink, gpointer u, GError **err);
+int pop_refusal(const char *text, gboolean signing_in);         /* a MAIL_ERR_... */
+
 /* ---- smtp.c ---- */
 /* HANDING is called when all of the message has gone but the line that ends it: FALSE stops it there, and the
  * server has nothing. After it, no answer is MAIL_ERR_UNKNOWN. */
@@ -281,7 +312,12 @@ typedef enum { SEC_TLS, SEC_STARTTLS } Security;   /* never in the clear */
 typedef struct Account {
 	char *id;                      /* "a1": its group in accounts.conf */
 	char *desc, *name, *email;
-	char *imap_host, *imap_user;
+	gboolean pop;                  /* POP3, not IMAP: its mail lives here (popbox.c). It stays what it was made */
+	gboolean pop_leave;            /* messages stay on the server: */
+	int pop_days;                  /* for so many days (0: always), */
+	gboolean pop_follow;           /* or until they're deleted here */
+	enum { IN_ANY, IN_IMAP, IN_POP } want;   /* while it's set up: which kind is looked for (any: IMAP first) */
+	char *imap_host, *imap_user;   /* the incoming server, IMAP or POP3 */
 	int imap_port;
 	Security imap_sec;
 	char *smtp_host, *smtp_user;
@@ -329,6 +365,7 @@ typedef struct {
 	const char *note;              /* how to get a password it will take */
 	gboolean needs_oauth;
 	const AppPassword *app_password;   /* only app passwords work there, or NULL */
+	const char *pop_host;          /* POP3, at port 995; NULL: it has none */
 } Provider;
 extern const Provider providers[];
 const Provider *provider_by_id(const char *id);
@@ -349,9 +386,12 @@ gboolean autoconfig_find(Account *a, GString *log, GError **err);
  * an access token, refreshed and tried once more if the server refuses one Mail had
  * kept. Blocking: from a thread. */
 Imap *account_imap_connect(Account *a, GError **err);
+Pop *account_pop_connect(Account *a, GError **err);
 /* While an account is set up: as its settings say; but where TLS from the start doesn't come about, the same port is
  * asked for STARTTLS, and *_sec of A says so if that's what it speaks. */
 Imap *account_try_imap(Account *a, const char *secret, gboolean bearer, GError **err);
+/* The same for the account's incoming server, whichever kind it is. NO_UIDL (POP3): messages can't be left there. */
+gboolean account_try_in(Account *a, const char *secret, gboolean bearer, gboolean *no_uidl, GError **err);
 gboolean account_try_smtp(Account *a, const char *secret, gboolean bearer, GError **err);
 gboolean account_smtp(Account *a, GPtrArray *rcpts, GBytes *msg, SmtpHanding handing, gpointer u, GError **err);   /* msg NULL: only log in */
 
@@ -380,7 +420,7 @@ gboolean oauth_configured(const char *service);
 typedef struct OAuthFlow OAuthFlow;
 typedef void (*OAuthDone)(const char *refresh_token, const char *access_token, int expires_in, const GError *err,
 			  gpointer user);
-OAuthFlow *oauth_signin(const char *service, const char *login_hint, OAuthDone done, gpointer user, GError **err);
+OAuthFlow *oauth_signin(const char *service, const char *login_hint, gboolean pop, OAuthDone done, gpointer user, GError **err);
 const char *oauth_flow_url(OAuthFlow *f);
 gboolean oauth_flow_reopen(OAuthFlow *f, GError **err);   /* the page again, in the browser */
 void oauth_flow_cancel(OAuthFlow *f);                      /* no done(); the port closes */
@@ -432,6 +472,7 @@ void store_folder_set_state(sqlite3 *db, gint64 id, gint64 uidvalidity, gint64 u
 void store_folder_set_counts(sqlite3 *db, gint64 id, int unseen, int total);
 void store_folder_clear(sqlite3 *db, gint64 id);
 void store_folder_recount(sqlite3 *db, gint64 id);
+void store_folder_grew(sqlite3 *db, gint64 id, guint n);
 void store_forget_account(sqlite3 *db, const char *acct);
 gboolean store_knows_account(sqlite3 *db, const char *acct);    /* mail of its, or something waiting, is here */
 GArray *store_uids(sqlite3 *db, gint64 folder);               /* guint32, ascending */
@@ -450,6 +491,12 @@ GArray *store_thread(sqlite3 *db, gint64 thread, const gint64 *folders, int nfol
 int store_unseen(sqlite3 *db, const gint64 *folders, int n);
 gboolean store_begin(sqlite3 *db);
 gboolean store_commit(sqlite3 *db);                /* FALSE: none of it was kept */
+void store_rollback(sqlite3 *db);                  /* (nothing, if nothing's begun) */
+sqlite3_stmt *store_prep(sqlite3 *db, const char *sql);
+gboolean store_run(sqlite3_stmt *s);               /* a statement that writes: if it fails, store_commit does */
+void store_durable(sqlite3 *db, gboolean on);      /* what's kept from now on is on the disk by then, power cut or not */
+void store_other_file(gboolean on);                /* this thread is at another file than the store: damage in it isn't the store's */
+gint64 store_add_here(sqlite3 *db, gint64 folder, guint32 uid, int flags, GBytes *raw, gint64 date, char **text);
 GPtrArray *store_recent_addresses(sqlite3 *db, int max);      /* char* "Name <addr>" */
 
 /* What Mail has still to do on the server (store.c): kept until it's done, in order. */
@@ -510,6 +557,40 @@ gboolean store_op_sent(sqlite3 *db, Op *o, gboolean keep_copy);
 void store_local_arrived(sqlite3 *db, gint64 msg, gint64 folder, guint32 uid);
 void store_set_gone(sqlite3 *db, gint64 folder, const guint32 *uids, guint n, gboolean gone);
 
+/* ---- popbox.c: a POP3 account's mail ---- */
+typedef struct PopBox PopBox;                 /* one for each thread, with its own store */
+PopBox *popbox_open(Account *a, sqlite3 *db);
+void popbox_close(PopBox *b);
+gboolean popbox_has(const char *acct);        /* there's mail of this account in files here */
+GHashTable *popbox_accounts(void);            /* char*: the ids of all that have */
+GBytes *popbox_read(const char *acct, guint32 uid);
+gboolean popbox_prepare(PopBox *b, gboolean (*go_on)(gpointer u), gpointer u);
+gboolean popbox_op(PopBox *b, const Op *o, GArray *folders, GError **err);       /* folders: gint64, those that changed */
+typedef enum { MB_NEW, MB_RENAME, MB_DELETE } MailboxDo;
+gboolean popbox_mailbox(PopBox *b, MailboxDo what, gint64 folder, const char *name, gint64 *made, GArray *folders, GError **err);
+void popbox_search(PopBox *b, gint64 folder, const char *text, GArray *ids, gboolean (*go_on)(gpointer u), gpointer u);
+gboolean popbox_words(PopBox *b, guint most); /* a few more messages' words, to search. FALSE: that was all */
+typedef struct {                              /* what a visit to the server leaves for the next */
+	gboolean settled;                     /* all was seen to, with so many messages of so many bytes there */
+	guint count;
+	guint64 size;
+	gint64 looked;                        /* when the whole list was last gone through */
+	int delay;                            /* seconds the server wants between two visits */
+	GHashTable *trouble;                  /* messages that couldn't be fetched -> how often */
+	gboolean doubt;                       /* its names for messages (UIDL) go from one to another */
+} PopMemory;
+void popbox_memory_clear(PopMemory *m);
+typedef struct {
+	gboolean (*go_on)(gpointer u);                          /* FALSE: stop now */
+	void (*using)(Pop *p, gpointer u);                      /* the connection, for pop_wake; NULL: none any more */
+	void (*online)(const char *tls, gpointer u);            /* signed in, and all's well */
+	void (*arrived)(gint64 folder, GArray *ids, gpointer u);/* new messages (gint64), kept */
+	gpointer u;
+} PopWatch;
+gboolean popbox_check(PopBox *b, PopMemory *m, const PopWatch *w, char **note, GError **err);
+int popbox_only_here(sqlite3 *db, const char *acct);        /* messages that aren't on the server as well */
+gboolean popbox_put_away(const char *acct, const char *name);   /* its messages into the Trash of this Mac */
+
 /* ---- sync.c ---- */
 typedef enum {
 	EV_STATUS, EV_FOLDERS, EV_FOLDER_CHANGED, EV_BODY, EV_ERROR, EV_CERT, EV_NEW_MAIL,
@@ -546,7 +627,6 @@ void sync_discard_draft(Account *a, const char *key, gint64 folder, guint32 uid)
 void sync_search(Account *a, gint64 folder, const char *text, guint serial);
 /* A mailbox made (NAME, in FOLDER or, 0, beside the others), renamed or deleted, on the server first: EV_MAILBOX says how
  * it went. Nobody's messages are deleted with it: they go into the Trash (a Gmail label's are still in All Mail). */
-typedef enum { MB_NEW, MB_RENAME, MB_DELETE } MailboxDo;
 void sync_mailbox(Account *a, MailboxDo what, gint64 folder, const char *name);
 gboolean sync_send(Account *a, GPtrArray *rcpts, GBytes *msg, gint64 orig, int orig_flag);
 void sync_send_waiting(Account *a);

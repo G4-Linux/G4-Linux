@@ -9,6 +9,9 @@
  *   the idler    a second connection that waits in IDLE on the Inbox, and asks the
  *                worker to look when something arrives (or, on a server without
  *                IDLE, asks every few minutes).
+ *                For a POP3 account it's the visitor: it looks at the server every few minutes,
+ *                fetches what's new and hangs up; and the worker does what's done here (moves,
+ *                drafts, mailboxes, searching), which never waits for the network.
  *   sending      the Outbox's messages, one after another, in a thread of its own, so a
  *                big attachment going out doesn't hold up reading.
  *
@@ -64,6 +67,11 @@ typedef struct Worker {
 	gboolean troubled;       /* the last thing done had a problem to show */
 	gint bodies;             /* messages asked for and not yet fetched */
 	gboolean idle_works;
+	/* POP3 */
+	Pop *pop;                /* the visitor's connection (guarded by lock, for waking) */
+	GCond wake;              /* it's time to look again: stop, nudge or ready has changed */
+	gboolean ready;          /* the worker has seen to what was here: the visitor may begin (under lock) */
+	gint searches;           /* asked for and not yet done */
 } Worker;
 
 static void job_free(Job *j)
@@ -151,7 +159,7 @@ static void push(Worker *w, Job *j, gboolean front)
 
 static void push_sync(Worker *w, gint64 folder, gboolean full)
 {
-	if (!folder)
+	if (!folder || w->a->pop)       /* (POP3: what's in a mailbox is here) */
 		return;
 	g_mutex_lock(&w->lock);
 	gboolean already = g_hash_table_contains(w->queued, &folder);
@@ -1362,6 +1370,239 @@ static gpointer idler_main(gpointer p)
 	return NULL;
 }
 
+/* ---- POP3 ---- */
+
+/* It's worth looking at the server again now. */
+static void nudge(Worker *w)
+{
+	g_mutex_lock(&w->lock);
+	g_atomic_int_inc(&w->nudge);
+	g_cond_broadcast(&w->wake);
+	g_mutex_unlock(&w->lock);
+}
+
+static gboolean goes_on(gpointer u) { return !stopping(u); }
+
+/* (nobody has typed any further) */
+static gboolean search_wanted(gpointer u)
+{
+	Worker *w = u;
+	return !stopping(w) && g_atomic_int_get(&w->searches) <= 1;
+}
+
+/* The next thing waiting to be done, done here. FALSE: nothing is, or it can't be done just now. */
+static gboolean here_op(Worker *w, sqlite3 *db, PopBox *b)
+{
+	Op *o = store_op_next(db, w->a->id, FALSE, 0);
+	if (!o)
+		return FALSE;
+	if (!store_op_busy(db, o->id, TRUE) && w->my_op != o->id) {     /* (as do_op) */
+		op_free(o);
+		g_usleep(20000);
+		return ++w->not_mine < 25;
+	}
+	w->not_mine = 0;
+	w->my_op = o->id;
+	GError *e = NULL;
+	GArray *folders = g_array_new(FALSE, FALSE, sizeof(gint64));
+	gboolean ok = popbox_op(b, o, folders, &e), more = TRUE;
+	if (!ok && e->code == MAIL_ERR_DISK) {
+		more = FALSE;           /* (it stays written down, and is tried again) */
+		status(w, MAIL_ERR_DISK, "%s", e->message);
+	} else {
+		w->my_op = 0;
+		if (!ok) {
+			store_op_done(db, o->id);
+			if (o->kind == OP_MOVE || o->kind == OP_DELETE)
+				store_set_gone(db, o->folder, (guint32 *)o->uids->data, o->uids->len, FALSE);
+			status(w, MAIL_ERR_PROTO, _("Mail couldn’t change the messages: %s"), e->message);
+		}
+		for (guint i = 0; i < folders->len; i++)
+			changed(w, g_array_index(folders, gint64, i), NULL);
+	}
+	g_clear_error(&e);
+	g_array_unref(folders);
+	op_free(o);
+	return more;
+}
+
+static void here_mailbox(Worker *w, sqlite3 *db, PopBox *b, Job *j)
+{
+	GError *e = NULL;
+	GArray *folders = g_array_new(FALSE, FALSE, sizeof(gint64));
+	Event *x = ev(w, EV_MAILBOX);
+	x->folder = j->folder;
+	x->code = (int)j->serial;
+	(void)db;
+	if (popbox_mailbox(b, j->serial, j->folder, j->text, &x->folder, folders, &e)) {
+		post(ev(w, EV_FOLDERS));
+		for (guint i = 0; i < folders->len; i++)
+			changed(w, g_array_index(folders, gint64, i), NULL);
+	} else {
+		x->text = g_strdup(e->message);
+	}
+	g_clear_error(&e);
+	g_array_unref(folders);
+	post(x);
+}
+
+/* The worker of a POP3 account. */
+static gpointer here_main(gpointer p)
+{
+	Worker *w = p;
+	sqlite3 *db = store_open();
+	PopBox *b = popbox_open(w->a, db);
+	/* what was left to do first: then the files and the store are held against each other */
+	while (!stopping(w) && here_op(w, db, b))
+		;
+	popbox_prepare(b, goes_on, w);
+	post(ev(w, EV_FOLDERS));
+	g_mutex_lock(&w->lock);
+	w->ready = TRUE;
+	g_cond_broadcast(&w->wake);
+	g_mutex_unlock(&w->lock);
+	gboolean words = TRUE;                  /* (some messages' words aren't in yet: a few at a time, with pauses) */
+	while (!stopping(w)) {
+		Job *j = g_async_queue_timeout_pop(w->q, words ? 30000 : 120 * G_USEC_PER_SEC);
+		if (!j && words) {
+			words = popbox_words(b, 3);
+			continue;
+		}
+		if (stopping(w) || (j && j->kind == J_STOP)) {
+			job_free(j);
+			break;
+		}
+		while (!stopping(w) && here_op(w, db, b))
+			;
+		if (j && j->kind == J_BODY) {
+			g_atomic_int_add(&w->bodies, -1);
+			Event *x = ev(w, EV_BODY);
+			x->msg = j->msg;
+			x->bytes = store_body(db, j->msg);
+			if (!x->bytes)
+				x->text = g_strdup(_("The message is no longer here."));
+			post(x);
+		} else if (j && j->kind == J_SEARCH) {
+			Event *x = ev(w, EV_SEARCH);
+			x->folder = j->folder;
+			x->code = (int)j->serial;
+			x->ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+			popbox_search(b, j->folder, j->text, x->ids, search_wanted, w);
+			g_atomic_int_add(&w->searches, -1);
+			post(x);
+		} else if (j && j->kind == J_MAILBOX) {
+			here_mailbox(w, db, b, j);
+		}
+		job_free(j);
+	}
+	popbox_close(b);
+	store_close(db);
+	return NULL;
+}
+
+static void visit_using(Pop *p, gpointer u)
+{
+	Worker *w = u;
+	g_mutex_lock(&w->lock);
+	w->pop = p;
+	if (stopping(w))
+		pop_wake(p);
+	g_mutex_unlock(&w->lock);
+}
+
+static void visit_online(const char *tls, gpointer u)
+{
+	Event *x = ev(u, EV_ONLINE);
+	x->text = g_strdup(tls);
+	post(x);
+}
+
+static void visit_arrived(gint64 folder, GArray *ids, gpointer u)
+{
+	Worker *w = u;
+	changed(w, folder, w->inbox_ready ? ids : NULL);
+}
+
+/* How a visit that failed is told, and whether there's any point in another before somebody has seen to it. */
+static void visit_failed(Worker *w, GError *e, int times, gboolean asked)
+{
+	switch (e->domain == MAIL_ERROR ? e->code : MAIL_ERR_NET) {
+	case MAIL_ERR_CERT: {
+		Event *x = ev(w, EV_CERT);
+		x->cert = conn_take_cert_problem();
+		x->text = g_strdup(e->message);
+		post(x);
+		w->blocked = TRUE;
+		break;
+	}
+	case MAIL_ERR_AUTH: case MAIL_ERR_NO_PASSWORD: case MAIL_ERR_SIGNIN:
+		status(w, e->code, "%s", e->message);
+		w->blocked = TRUE;
+		break;
+	case MAIL_ERR_CANCELLED:
+		break;
+	case MAIL_ERR_BUSY:             /* (the phone is fetching mail just now, say: only if it lasts) */
+		if (times < 3 && !asked)
+			break;
+		/* fall through */
+	default:
+		status(w, e->code, "%s", e->message);
+	}
+}
+
+/* The visitor of a POP3 account: a look every few minutes, and no connection in between. */
+static gpointer visitor_main(gpointer p)
+{
+	Worker *w = p;
+	g_mutex_lock(&w->lock);
+	while (!w->ready && !stopping(w))
+		g_cond_wait(&w->wake, &w->lock);
+	g_mutex_unlock(&w->lock);
+	sqlite3 *db = store_open();
+	PopBox *b = popbox_open(w->a, db);
+	PopMemory m = {0};
+	PopWatch watch = {goes_on, visit_using, visit_online, visit_arrived, w};
+	int failed = 0, seen = g_atomic_int_get(&w->nudge);
+	gboolean asked = FALSE;
+	while (!stopping(w)) {
+		GError *e = NULL;
+		char *note = NULL;
+		gboolean unreachable = FALSE, busy = FALSE;
+		if (!w->blocked) {
+			status(w, ALL_WELL, _("Connecting to %s…"), w->a->imap_host);
+			if (popbox_check(b, &m, &watch, &note, &e)) {
+				w->inbox_ready = TRUE;
+				failed = 0;
+				if (note)
+					status(w, MAIL_ERR_PROTO, "%s", note);
+			} else {
+				unreachable = is_net(e) || e->code == MAIL_ERR_CANCELLED;
+				busy = e->code == MAIL_ERR_BUSY;
+				failed++;
+				visit_failed(w, e, failed, asked);
+			}
+			g_clear_error(&e);
+			g_free(note);
+		}
+		/* (not reached: soon again, then less and less often. Somebody else is in the mailbox: in a minute, a few times) */
+		gint64 wait = unreachable ? MIN(10 << MIN(failed - 1, 5), 300) : MAX(MAX(setting_int("check-minutes", 5), 1) * 60, m.delay);
+		if (busy && failed < 4)
+			wait = MAX(60, m.delay);
+		gint64 until = g_get_monotonic_time() + wait * G_USEC_PER_SEC;
+		g_mutex_lock(&w->lock);
+		while (!stopping(w) && seen == g_atomic_int_get(&w->nudge) &&
+		       (w->blocked ? (g_cond_wait(&w->wake, &w->lock), TRUE) : g_cond_wait_until(&w->wake, &w->lock, until)))
+			;
+		asked = seen != g_atomic_int_get(&w->nudge);
+		seen = g_atomic_int_get(&w->nudge);
+		g_mutex_unlock(&w->lock);
+	}
+	popbox_memory_clear(&m);
+	popbox_close(b);
+	store_close(db);
+	return NULL;
+}
+
 /* ---- The window's side ---- */
 
 void sync_start(Account *a)
@@ -1372,11 +1613,12 @@ void sync_start(Account *a)
 	w->a = account_copy(a);
 	w->q = g_async_queue_new_full((GDestroyNotify)job_free);
 	g_mutex_init(&w->lock);
+	g_cond_init(&w->wake);
 	w->queued = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
 	w->more = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, (GDestroyNotify)g_array_unref);
 	a->worker = w;
-	w->thread = g_thread_new("mail-worker", worker_main, w);
-	w->idler = g_thread_new("mail-idle", idler_main, w);
+	w->thread = g_thread_new("mail-worker", w->a->pop ? here_main : worker_main, w);
+	w->idler = g_thread_new(w->a->pop ? "mail-visit" : "mail-idle", w->a->pop ? visitor_main : idler_main, w);
 }
 
 static gpointer reap(gpointer p)
@@ -1388,6 +1630,7 @@ static gpointer reap(gpointer p)
 	g_hash_table_unref(w->queued);
 	g_hash_table_unref(w->more);
 	g_mutex_clear(&w->lock);
+	g_cond_clear(&w->wake);
 	account_free(w->a);
 	g_free(w);
 	return NULL;
@@ -1403,6 +1646,8 @@ void sync_stop(Account *a)
 	g_mutex_lock(&w->lock);
 	imap_wake(w->im);
 	imap_wake(w->idle_im);
+	pop_wake(w->pop);
+	g_cond_broadcast(&w->wake);
 	g_mutex_unlock(&w->lock);
 	Job *j = g_new0(Job, 1);
 	j->kind = J_STOP;
@@ -1428,7 +1673,7 @@ void sync_get_mail(Account *a)
 	if (!w)
 		return;
 	w->blocked = FALSE;
-	g_atomic_int_inc(&w->nudge);
+	nudge(w);
 	Job *j = g_new0(Job, 1);
 	j->kind = J_FOLDERS;
 	push(w, j, FALSE);
@@ -1474,13 +1719,16 @@ void sync_network_changed(Account *a)
 	Worker *w = W(a);
 	if (!w)
 		return;
+	/* (in one step: a visit that begins because of it isn't the one that's cut off) */
+	g_mutex_lock(&w->lock);
 	g_atomic_int_inc(&w->nudge);
+	g_cond_broadcast(&w->wake);
+	imap_wake(w->idle_im);
+	pop_wake(w->pop);
+	g_mutex_unlock(&w->lock);
 	Job *j = g_new0(Job, 1);
 	j->kind = J_RECONNECT;
 	push(w, j, TRUE);
-	g_mutex_lock(&w->lock);
-	imap_wake(w->idle_im);
-	g_mutex_unlock(&w->lock);
 }
 
 /* ---- Changes: written down, then done ---- */
@@ -1501,7 +1749,7 @@ gboolean sync_busy(void)
 		if (!w)
 			continue;
 		g_mutex_lock(&w->lock);
-		gboolean on = w->im != NULL;
+		gboolean on = w->im != NULL || w->a->pop;       /* (POP3: it's done here) */
 		g_mutex_unlock(&w->lock);
 		if (on && store_ops_waiting(ui_db, a->id, FALSE))
 			return TRUE;
@@ -1606,6 +1854,7 @@ void sync_search(Account *a, gint64 folder, const char *text, guint serial)
 	j->folder = folder;
 	j->text = g_strdup(text);
 	j->serial = serial;
+	g_atomic_int_inc(&w->searches);
 	push(w, j, TRUE);
 }
 
@@ -1619,7 +1868,8 @@ void sync_mailbox(Account *a, MailboxDo what, gint64 folder, const char *name)
 	j->folder = folder;
 	j->text = g_strdup(name);
 	j->serial = what;
-	g_atomic_int_inc(&w->nudge);    /* (somebody's waiting: connect now) */
+	if (!w->a->pop)
+		g_atomic_int_inc(&w->nudge);    /* (somebody's waiting: connect now) */
 	push(w, j, TRUE);
 }
 

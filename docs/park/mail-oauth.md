@@ -153,7 +153,8 @@ asks for:
    - Check that `http://localhost` is listed under "Mobile and desktop applications".
    - Under Advanced settings, set **Allow public client flows** to **Yes**, then Save.
 5. **API permissions** → Add a permission → **Microsoft Graph** → **Delegated permissions**:
-   - Tick **IMAP.AccessAsUser.All**, **SMTP.Send** and **offline_access**, then click Add permissions.
+   - Tick **IMAP.AccessAsUser.All**, **POP.AccessAsUser.All** (asked for only by an account that's POP3), **SMTP.Send**
+     and **offline_access**, then click Add permissions.
    - Mail asks for them as `https://outlook.office.com/IMAP.AccessAsUser.All`,
      `https://outlook.office.com/SMTP.Send` and `offline_access`, as Microsoft's IMAP guide says.
    - Personal accounts consent themselves. At work or school, an admin may have to approve.

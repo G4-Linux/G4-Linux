@@ -421,6 +421,8 @@ mail-faults.sh                 hand   -    apps/mail                  # MAIL_TES
 mail-gen.py                    part   -    mail-server.sh
 mail-invite.sh                 hand   -    apps/mail,apps/calendar    # BAR-TEST FOLDER: a built bar-test and g4-calendar, and a screen
 mail-own-domain.sh             quick  60   apps/mail/account.c
+mail-pop3-server.py            part   -    mail-pop3.sh
+mail-pop3.sh                   test   1200 apps/mail                  # BROKEN=1: its rules broken one by one, half an hour
 mail-search-at-once.sh         test   600  apps/mail
 mail-server.sh                 part   -    mail-app.sh,mail-faults.sh,modern-productivity-screens.sh
 mail-submit.py                 part   -    mail-server.sh
