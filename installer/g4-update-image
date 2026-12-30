@@ -6,13 +6,18 @@
   g4-update-image apply LIST DATA PACKAGES  puts it in place, if it is
   g4-update-image finish                    after a power cut: finishes what had begun, or takes it back
 
+For a Mac with more packages Portage itself is asked, which takes a minute or two: G4_EMERGE has g4-update's options for it. "fits" says then what the
+answer was for, and "apply" takes that as G4_ASKED: Portage isn't asked twice, and if something changed in between it's its work.
+
 LIST and DATA are a release's (forge/update-image.py makes them). g4-update has checked LIST's signature;
 DATA is checked here, by LIST. PACKAGES is the release's own list of packages (g4-index has checked it).
 
 What it does, in this order:
-  1. Looks whether this Mac is one the image is for: the packages it replaces, by version and build, every file
-     it changes, by its contents, and that Portage would install exactly these packages (g4-update-needs). If anything
-     is another way, it ends with 3 and has changed nothing: then it's Portage's work, as ever.
+  1. Looks whether this Mac is in exactly the state the image was made for: the same packages, those it replaces also by their
+     build, every file it changes, by its contents (settings too), what Portage's own settings say of packages, and
+     that Portage would install exactly these (g4-update-needs). If anything is another way, or isn't sure, it ends
+     with 3 and has changed nothing: then it's Portage's work, as ever.
+     More packages, as from the App Store, are all right only if it's sure that the update is the same with them (Plan.more).
   2. Writes all the new files under new names, on the same file system, and has them written to the disk. Until
      then a power cut leaves the old system, and "finish" clears up.
   3. Writes down every step that's left (the journal: renames, removals, the database's entries), and takes them. After
@@ -42,6 +47,7 @@ HOME = "/var/lib/g4linux/image"                     # the new files, the journal
 COUNTER = "/var/cache/edb/counter"
 REMEMBERED = "/var/lib/portage/config"              # which new settings files Portage has shown already
 KERNELS = ("sys-kernel/g4linux-kernel", "sys-kernel/g4linux-kernel-smp")
+CHOICES = ("make.conf", "profile", "sets", "package.use", "package.mask", "package.unmask", "package.accept_keywords")     # of /etc/portage: what decides which packages
 VERSION = re.compile(r"^([^-].*?)-(\d[^-]*(?:-r\d+)?)$")
 SPARE = 8 << 20
 ROOM = 64 << 20                                     # to be left free
@@ -111,7 +117,20 @@ def read_list(path):
         d = json.load(f)
     if d.get("format") != FORMAT:
         raise Not("another kind of image")
+    if os.path.basename(path) != f"image-{d['release']}-u{d['revision']}-from-u{d['from']}-{d['flavour']}.list":
+        raise Not("the image is for another update than its name says")
     return d
+
+
+def choices(root=""):
+    """What /etc/portage says of packages: {file: MD5}"""
+    out, at = {}, f"{root}/etc/portage"
+    for c in CHOICES:
+        for d, _, files in os.walk(f"{at}/{c}"):
+            out |= {os.path.relpath(f"{d}/{f}", at): md5(f"{d}/{f}") for f in files if os.path.isfile(f"{d}/{f}")}
+        if os.path.isfile(f"{at}/{c}"):
+            out[c] = md5(f"{at}/{c}")
+    return out
 
 
 def contents(cpv):
@@ -163,6 +182,7 @@ class Plan:
         self.files()
         self.gone()
         self.kernels()
+        self.asked = self.more(index) if self.extra else ""
 
     def packages(self, index):
         d = self.image
@@ -189,21 +209,14 @@ class Plan:
             paths = "\n".join(sorted(f"{k} {f}" for k, f in contents(old))).encode(errors="surrogateescape")
             if hashlib.sha256(paths).hexdigest() != p["old_paths"]:
                 raise Not(f"{old} has other files here")
-        names = set(d["names"])
-        asks = lambda c: " ".join(word(f"{VDB}/{c}/{k}") for k in ("RDEPEND", "PDEPEND", "IDEPEND"))
-        asked = lambda cps, text: next((n for n in cps if re.search(re.escape(n) + r"(?![\w+])(?!-[a-zA-Z])", text)), None)
-        for c, (cp, slot) in sorted(self.installed.items()):
-            if f"{cp}:{slot}" in names or cp in KERNELS or not (d["needed"] or d["libraries_go"]):
-                continue
-            # A package that wasn't there when the image was made, as from the App Store: what goes, or gets another ABI, mustn't be what it needs.
-            uses = {n for l in word(f"{VDB}/{c}/NEEDED.ELF.2").splitlines() for n in l.split(";")[4].split(",")}
-            if asked(d["needed"], asks(c)) or uses & set(d["libraries_go"]):
-                raise Not(f"{c} may need what goes")
-        # One that isn't here, but was where the image was made: Portage would bring it back if something here asks for it.
-        has = {cp for cp, _ in self.installed.values()}
-        lacks = sorted({n.rsplit(":", 1)[0] for n in names} - has - set(KERNELS) - {VERSION.match(n)[1] for n in news})
-        if lacks and (n := asked(lacks, word("/var/lib/portage/world") + " " + " ".join(map(asks, self.installed)))):
-            raise Not(f"{n} isn't here, and something asks for it")
+        # None that's missing. (Kernels: each Mac keeps the one it runs, too.) For those there are more of, see more().
+        has, had = {f"{cp}:{slot}": c for c, (cp, slot) in self.installed.items() if cp not in KERNELS}, set(d["names"])
+        if fewer := sorted(had - has.keys()):
+            raise Not(f"{fewer[0]} isn't here")
+        self.extra = sorted(c for n, c in has.items() if n not in had)
+        said, says = d["choices"], choices()
+        if n := sorted(k for k in said.keys() | says.keys() if said.get(k) != says.get(k)):
+            raise Not(f"/etc/portage/{n[0]} is another one here")
         if d["again"]:
             return
         # What Portage would install, by the rules it goes by: these packages, no others.
@@ -242,11 +255,12 @@ class Plan:
             path = e["path"]
             self.same_disk(path)
             s = look(path)
+            # (Manuals and the like aren't on every Mac, as the discs leave some out: that says nothing. Settings that are gone do.)
+            if not s and e["there"] and self.settings.protected(path):
+                raise Not(f"{path} was taken away here")
             if e["kind"] == "l":
-                if s and not (stat.S_ISLNK(s.st_mode) and os.readlink(path) in e["was"] + [e["to"]]):
+                if s and not (stat.S_ISLNK(s.st_mode) and os.readlink(path) in e["was"]):
                     raise Not(f"{path} is another one here")
-                if not s and e["had"] and self.settings.protected(path):
-                    raise Not(f"{path} was taken away here")
                 self.write[f"l{i}"] = e
                 renames.append(["ren", f"l{i}", path])
                 continue
@@ -255,27 +269,30 @@ class Plan:
                 if not stat.S_ISREG(s.st_mode):
                     raise Not(f"{path} is no file here")
                 now = md5(path)
+                if now not in e["was"]:                             # (as the package brought it, or as G4 Linux sets it itself)
+                    raise Not(f"{path} was changed here")
             as_it_was = now is not None and (now == e["old"] or now in e["was"] and now != e["md5"] and not self.settings.protected(path))
             to = path
             if e.get("keep"):
                 if now != e["md5"]:
-                    raise Not(f"{path} was changed here")
-                if s.st_mtime_ns != e["time"]:
+                    raise Not(f"{path} isn't here, or was changed")
+                if s.st_mtime_ns != e["time"] and s.st_nlink > 1:   # (it has another name here, which keeps its time: a copy takes this one's place)
+                    self.write[f"k{i}"] = e
+                    renames.append(["ren", f"k{i}", path])
+                elif s.st_mtime_ns != e["time"]:
                     times.append(["time", path, e["time"]])
                 continue
             if now is None:
                 if e["had"] and self.settings.protected(path):
-                    to = self.settings.beside(path, e["md5"])       # (its owner took it away: the new one is only offered)
+                    to = self.settings.beside(path, e["md5"])       # (G4 Linux took it away itself: the new one is only offered)
             elif not as_it_was:
-                if now != e["md5"] and not self.settings.protected(path):
-                    raise Not(f"{path} was changed here")
                 if self.settings.protected(path) if now == e["md5"] else True:
                     if now != e["md5"] and self.settings.remembered.get(path, [None])[0] == e["md5"]:
-                        continue                                    # (shown before, and its owner kept their own)
+                        continue                                    # (offered before)
                     self.settings.remembered[path] = [e["md5"]]
                     if now != e["md5"]:
                         to = self.settings.beside(path, e["md5"])
-            if to == path and now == e["md5"] and not d["again"] and "same" not in e and "linked" not in e and (stat.S_IMODE(s.st_mode), s.st_uid, s.st_gid) == (e["mode"], e["uid"], e["gid"]) and "x" not in e:
+            if to == path and now == e["md5"] and s.st_nlink == 1 and not d["again"] and "same" not in e and "linked" not in e and (stat.S_IMODE(s.st_mode), s.st_uid, s.st_gid) == (e["mode"], e["uid"], e["gid"]) and "x" not in e:
                 times.append(["time", path, e["time"]])
                 continue
             if "same" in e:
@@ -299,12 +316,11 @@ class Plan:
             self.settings.remembered.pop(path, None)
             if not s:
                 continue
-            fits = stat.S_ISLNK(s.st_mode) and os.readlink(path) in g["was"] if g["kind"] == "l" else stat.S_ISREG(s.st_mode) and md5(path) in g["was"]
-            if not fits or int(s.st_mtime) != g["time"]:
-                if self.settings.protected(path):
-                    continue                                        # (settings its owner changed stay)
-                if not fits:
-                    raise Not(f"{path} was changed here")
+            now = os.readlink(path) if stat.S_ISLNK(s.st_mode) else md5(path) if stat.S_ISREG(s.st_mode) else None
+            if stat.S_ISLNK(s.st_mode) != (g["kind"] == "l") or now not in g["was"]:
+                raise Not(f"{path} was changed here")
+            if (now != g["was"][0] or int(s.st_mtime) != g["time"]) and self.settings.protected(path):
+                continue                                            # (settings that G4 Linux sets itself stay, as Portage has it)
             self.steps.append(["del", path])
         self.steps += [["rmdir", p] for p in self.image["folders"]]
 
@@ -331,10 +347,84 @@ class Plan:
             self.steps += [["rmdir", p] for p in sorted((p for k, p in files if k == "dir"), reverse=True)]
 
 
+    def more(self, index):
+        """For a Mac with packages the image doesn't know, as from the App Store: what makes sure that it ends as by Portage.
+        (The lists that they share with others, of icons, programs, kinds of files and libraries, are never in an image: each Mac makes its own.)"""
+        d, folders = self.image, {}
+        def real(path):
+            at, name = os.path.split(path)
+            if at not in folders:
+                folders[at] = os.path.realpath(at)
+            return os.path.join(folders[at], name)
+        ours = {e["path"] for e in d["files"] + d["going"]}
+        for c in self.extra:
+            files = [(k, real(p)) for k, p in contents(c)]
+            # Each file is one package's.
+            if both := next((p for k, p in files if k != "dir" and p in ours), None):
+                raise Not(f"{both} is {c}'s here")
+            # No library goes that it uses, by its name (Portage would keep that one), and no package that it asks for.
+            uses = {n for l in word(f"{VDB}/{c}/NEEDED.ELF.2").splitlines() for n in l.split(";")[4].split(",")}
+            uses |= set(word(f"{VDB}/{c}/REQUIRES").split())
+            if n := sorted(uses & set(d["libraries_go"])):
+                raise Not(f"{c} uses {n[0]}, which goes")
+            if not look(f"{VDB}/{c}/NEEDED.ELF.2") and any(k == "obj" and is_program(p) for k, p in files):
+                raise Not(f"it isn't said which libraries {c} uses")
+            asks = " ".join(word(f"{VDB}/{c}/{k}") for k in ("RDEPEND", "PDEPEND", "IDEPEND"))
+            if n := next((n for n in d["needed"] if re.search(re.escape(n) + r"(?![\w+])(?!-[a-zA-Z])", asks)), None):
+                raise Not(f"{c} asks for {n}, which goes or changes")
+        # What Portage would do here, by its own word: install exactly these packages, of these builds, and take away none but those that go.
+        now = self.state()
+        if asked := os.environ.get("G4_ASKED"):
+            if asked != now:
+                raise Not("the packages here have changed since Portage was asked")
+            return now
+        if "G4_EMERGE" not in os.environ:
+            raise Not(f"{len(self.extra)} packages more than the image is for ({self.extra[0]}), and Portage isn't asked")
+        said = portage("--update", "--deep", "--newuse", "--with-bdeps=n", *os.environ["G4_EMERGE"].split(), "@world")
+        would, odd = set(), None
+        for l in said.splitlines():
+            if m := re.match(r"\[(\w+)[^\]]*\] +([^\s:]+)", l):
+                would.add(m[2])
+                odd = odd or (l if m[1] != "binary" else None)
+        # (It names a build by its number, the release's list has when each was built, and the image which those are.)
+        built, news = {e["package"]: e["built"] for e in d["entries"]}, set()
+        for b in word(index).split("\n\n"):
+            e = dict(l.split(": ", 1) for l in b.splitlines() if ": " in l)
+            if e.get("CPV") in built and e.get("BUILD_TIME") == built[e["CPV"]]:
+                news.add(e["CPV"] + (f"-{e['BUILD_ID']}" if e.get("BUILD_ID") else ""))
+        if odd or would != news or len(news) != len(built):
+            raise Not(f"with what's here Portage would do something else: {odd or ' '.join(sorted(would ^ news)[:5])}")
+        said = portage("--depclean", "--with-bdeps=n")
+        going = {w.lstrip("=") for l in said.splitlines() if l.startswith("All selected packages:") for w in l.split()[3:]}
+        if not re.search(r"^(All selected packages:|>>> No packages selected for removal)", said, re.M) or going - {p["old"] for p in d["gone"]} - set(self.old_kernels):
+            raise Not(f"Portage would take away {' '.join(sorted(going)[:5]) or 'something else'}")
+        return now
+
+    def state(self):
+        """Which packages are here, by their count too, which of them were asked for, and for which image that is."""
+        have = sorted(f"{c} {word(f'{VDB}/{c}/COUNTER')}" for c in self.installed)
+        return hashlib.sha256("\n".join([*have, word("/var/lib/portage/world"), self.image["data"]["sha256"]]).encode()).hexdigest()
+
+
+def is_program(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def portage(*args):
+    r = subprocess.run(["emerge", "--pretend", "--ask=n", "--color=n", "--nospinner", *args], capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
+    if r.returncode:
+        raise Not(f"Portage ended with {r.returncode} when it was asked")
+    return r.stdout
+
+
 # ---- 2. The new files, under new names ----
 def room(plan, more=0):
     disk = os.statvfs("/var/lib/g4linux")
-    sizes = [e["size"] for e in plan.write.values() if "n" in e] + [f["size"] for e in plan.image["entries"] for f in e["files"]]
+    sizes = [e["size"] for name, e in plan.write.items() if name[0] in "nk"] + [f["size"] for e in plan.image["entries"] for f in e["files"]]
     need = sum((n + disk.f_frsize - 1) // disk.f_frsize * disk.f_frsize for n in sizes)
     if disk.f_bavail * disk.f_frsize < need + more + SPARE + ROOM or disk.f_files and disk.f_favail < len(sizes) + 1000:
         raise Cannot("there isn't enough room on the disk")
@@ -423,6 +513,9 @@ def stage(plan, data):
             os.symlink(e["to"], f"{HOME}/new/{name}")
             os.chown(f"{HOME}/new/{name}", e["uid"], e["gid"], follow_symlinks=False)
             os.utime(f"{HOME}/new/{name}", ns=(e["time"], e["time"]), follow_symlinks=False)
+        elif name[0] == "k":
+            with open(e["path"], "rb") as f:
+                put(f"new/{name}", e["size"], e["mode"], e["uid"], e["gid"], e["time"], e.get("x"), f)
         elif name[0] == "s":
             os.link(f"{HOME}/new/{e['of']}", f"{HOME}/new/{name}")
 
@@ -678,7 +771,10 @@ def main(args):
         return 0
     if len(args) == 3 and args[0] == "fits":
         image = read_list(args[1])
-        room(Plan(image, args[2]), image["data"]["size"])   # (the packed files are still to be downloaded)
+        plan = Plan(image, args[2])
+        room(plan, image["data"]["size"])               # (the packed files are still to be downloaded)
+        if plan.asked:
+            print(plan.asked)
         return 0
     if len(args) == 4 and args[0] == "apply":
         apply(*args[1:])

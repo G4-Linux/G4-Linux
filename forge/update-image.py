@@ -30,6 +30,8 @@ import bz2
 import functools
 import glob
 import hashlib
+import importlib.machinery
+import importlib.util
 import io
 import json
 import os
@@ -48,7 +50,8 @@ CORE = {"dev-lang/python", "dev-lang/python-exec", "sys-libs/glibc", "app-shells
         "sys-apps/util-linux", "sys-apps/sysvinit", "sys-apps/baselayout", "sys-apps/portage"}
 # Written by tools on each Mac, whichever package lists them.
 MADE = re.compile(r"^/usr/lib/gtk-[0-9.]+/[0-9.]+/immodules\.cache$|^/usr/lib/gdk-pixbuf-2\.0/[0-9.]+/loaders\.cache$"
-                  r"|^/usr/lib/gio/modules/giomodule\.cache$|^/usr/share/glib-2\.0/schemas/gschemas\.compiled$|/icon-theme\.cache$")
+                  r"|^/usr/lib/gio/modules/giomodule\.cache$|^/usr/share/glib-2\.0/schemas/gschemas\.compiled$|/icon-theme\.cache$"
+                  r"|^/usr/share/applications/mimeinfo\.cache$|^/usr/share/mime/(?!packages/)|^/etc/ld\.so\.cache$|^/usr/share/fonts/.*/fonts\.(dir|scale)$|^/usr/share/info/dir$")
 
 # ---- What packages do beside bringing files ----
 # A package's own steps (pkg_preinst, pkg_postinst, pkg_prerm, pkg_postrm) come from its database entry. These functions of
@@ -216,6 +219,16 @@ def real_dir(root, d):
     return p
 
 
+def tool():
+    """installer/g4-update-image: both look at a Mac's settings for Portage the same way."""
+    at = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "installer", "g4-update-image")
+    spec = importlib.util.spec_from_loader("g4_update_image", importlib.machinery.SourceFileLoader("g4_update_image", at))
+    m = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    spec.loader.exec_module(m)
+    return m
+
+
 def md5(path):
     with open(path, "rb") as f:
         return hashlib.file_digest(f, "md5").hexdigest()
@@ -333,7 +346,7 @@ def main():
                     may.add(os.readlink(B + r))
                 elif os.path.lexists(B + r):
                     wrong.append(f"{path} was no link")
-                files.append({"path": r, "kind": "l", "to": what, "uid": s.st_uid, "gid": s.st_gid, "time": s.st_mtime_ns, "was": sorted(may), "had": bool(prior)})
+                files.append({"path": r, "kind": "l", "to": what, "uid": s.st_uid, "gid": s.st_gid, "time": s.st_mtime_ns, "was": sorted(may), "had": bool(prior), "there": os.path.lexists(B + r)})
                 continue
             if kind != "obj":
                 wrong.append(f"{path} is a {kind}")
@@ -370,7 +383,7 @@ def main():
                 keep = not a.again and m == what and not r.startswith("/etc/") and (stat.S_IMODE(s.st_mode), s.st_uid, s.st_gid) == (e["mode"], e["uid"], e["gid"]) and extra(B + r) == x and s.st_nlink == 1 and "same" not in e
             elif os.path.lexists(B + r):
                 wrong.append(f"{path} was no file")
-            e = {"path": r, "kind": "f", "md5": what, "old": prior[1] if prior and prior[0] == "obj" else None, "was": sorted(may), "had": bool(prior)} | e
+            e = {"path": r, "kind": "f", "md5": what, "old": prior[1] if prior and prior[0] == "obj" else None, "was": sorted(may), "had": bool(prior), "there": os.path.lexists(B + r)} | e
             if keep:
                 e["keep"] = True
             elif "same" not in e:
@@ -394,12 +407,14 @@ def main():
             if kind == "dir":
                 folders.add(r)
             elif kind in ("obj", "sym") and not MADE.search(r):
-                going.append({"path": r, "kind": "f" if kind == "obj" else "l", "was": [what], "time": when})
+                here = os.readlink(B + r) if os.path.islink(B + r) else md5(B + r) if os.path.isfile(B + r) else None
+                going.append({"path": r, "kind": "f" if kind == "obj" else "l", "was": [what] + [here] * (here not in (None, what)), "time": when})
             elif kind not in ("obj", "sym"):
                 wrong.append(f"{path} is a {kind}")
     if wrong:
         print(*wrong[:40], sep="\n", file=sys.stderr)
         stop(f"{len(wrong)} files can't be described")
+    # For a Mac with more packages than this one: libraries, by the names programs ask for, and packages that aren't there any more after it.
     provided = lambda ps: {n for p in ps for l in read(p.dir + "/NEEDED.ELF.2").splitlines() if (n := l.split(";")[2])}
     libraries = provided([o for o, _ in moves if o] + gone) - provided(after.values())
     needed = sorted({p.cp for p in gone} | {n.cp for o, n in moves if o and o.slot != n.slot})
@@ -454,7 +469,7 @@ def main():
         "data": {"name": f"{name}.data", "size": os.path.getsize(packed), "sha256": sha, "unpacked": size},
         "packages": [{"old": o.cpv if o else None, "old_built": o.built if o else None, "old_paths": paths_of(o) if o else None, "new": n.cpv} for o, n in moves],
         "gone": [{"old": p.cpv, "old_built": p.built, "old_paths": paths_of(p)} for p in gone],
-        "again": bool(a.again), "kernel": kernel, "names": sorted({p.name for p in before.values()} | names_after),
+        "again": bool(a.again), "kernel": kernel, "names": sorted({p.name for p in before.values() if p.cp not in KERNELS}), "choices": tool().choices(B),
         "libraries_go": sorted(libraries), "needed": needed,
         "dirs": sorted(dirs), "files": files, "going": going, "folders": sorted(folders, reverse=True), "entries": entries, "hooks": want,
     }
