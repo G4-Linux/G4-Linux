@@ -127,6 +127,10 @@ PATCHES=(
 
 	# G4 Linux: little-endian projects from a big-endian computer
 	"${FILESDIR}/audacity-3.7.8-big-endian-projects.patch"
+	"${FILESDIR}/audacity-3.7.8-big-endian-wav.patch"
+
+	# G4 Linux: it crashed as it started on 32-bit PowerPC
+	"${FILESDIR}/audacity-3.7.8-semctl-union.patch"
 )
 
 src_prepare() {

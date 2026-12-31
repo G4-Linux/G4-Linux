@@ -1,0 +1,27 @@
+Audacity crashed as it started on 32-bit PowerPC
+
+semctl's fourth argument is a union, and was given as a bare number. Most processors take
+both the same way; there, a union is passed by its address, and 1 is not one.
+
+--- a/src/AudacityApp.cpp
++++ b/src/AudacityApp.cpp
+@@ -2169,8 +2169,17 @@
+       //
+       // Note that this action is NOT recorded in the semaphore's
+       // UNDO buffer.
+-      semctl(servid, 0, SETVAL, 1);
+-      semctl(lockid, 0, SETVAL, 1);
++      // The value has to come in a union, which the caller defines: where unions
++      // go to a function by address (32-bit PowerPC), a bare 1 is a bad address.
++      union
++      {
++         int val;
++         struct semid_ds *buf;
++         unsigned short *array;
++      } one;
++      one.val = 1;
++      semctl(servid, 0, SETVAL, one);
++      semctl(lockid, 0, SETVAL, one);
+ 
+       // Now acquire them so the semaphores will be set to the
+       // released state when the process terminates.

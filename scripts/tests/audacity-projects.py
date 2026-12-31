@@ -19,6 +19,7 @@ TRACKS = [
     {"name": "Klöße 音 𝄞", "file": "whole.wav", "width": 2, "n": 150000, "volume": -6.0, "pan": 50.0},
     {"name": "Broken numbers", "file": "float.wav", "width": 4, "n": 70001, "volume": 3.0, "pan": -25.0},
 ]
+TITLE = "A title from elsewhere"
 INT16, FLOAT = 0x00020001, 0x0004000F
 passed = failed = 0
 
@@ -49,10 +50,15 @@ def write_wav(path, track):
         data = struct.pack("<%dh" % n, *(round(s * 32768) for s in sound(track)))
     else:
         data = struct.pack("<%df" % n, *sound(track))
+    # with a title, as an ID3 tag in a chunk of its own after the sound
+    text = b"\0" + TITLE.encode()
+    frame = b"TIT2" + struct.pack(">IH", len(text), 0) + text
+    tag = b"ID3\3\0\0" + bytes((0, 0, len(frame) >> 7, len(frame) & 127)) + frame
+    tag += b"\0" * (len(tag) % 2)
+    body = (b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1 if w == 2 else 3, 1, RATE, RATE * w, w, w * 8)
+            + b"data" + struct.pack("<I", len(data)) + data + b"id3 " + struct.pack("<I", len(tag)) + tag)
     with open(path, "wb") as f:
-        f.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt "
-                + struct.pack("<IHHIIHH", 16, 1 if w == 2 else 3, 1, RATE, RATE * w, w, w * 8)
-                + b"data" + struct.pack("<I", len(data)) + data)
+        f.write(b"RIFF" + struct.pack("<I", len(body)) + body)
 
 
 def read_wav(path):
@@ -69,6 +75,19 @@ def read_wav(path):
             return [s / 32768 for s in struct.unpack("<%dh" % (len(body) // 2), body)]
         at += 8 + size + size % 2
     raise ValueError("no sound in " + path)
+
+
+def wav_wrong(path):
+    """An exported file's lengths, as a little-endian computer reads them, and the title it should have kept"""
+    d, at, title = open(path, "rb").read(), 12, False
+    if struct.unpack("<I", d[4:8])[0] != len(d) - 8:
+        return "says it has %d bytes, and has %d" % (struct.unpack("<I", d[4:8])[0] + 8, len(d))
+    while at + 8 <= len(d):
+        kind, size = d[at:at + 4], struct.unpack("<I", d[at + 4:at + 8])[0]
+        if kind.lower() == b"id3 ":
+            title = TITLE.encode() in d[at + 8:at + 8 + size].replace(b"\0", b"")
+        at += 8 + size + size % 2
+    return "" if at in (len(d), len(d) + 1) and title else "its parts end at %d of %d; title: %s" % (at, len(d), title)
 
 
 class Audacity:
@@ -110,6 +129,34 @@ class Audacity:
             sys.exit("FAIL Audacity didn't start: see " + self.log.name)
         self.to = open(ends[0], "w", encoding="utf-8")
         self.answers = os.open(ends[1], os.O_RDONLY)
+        # Told something while it's still starting, it can crash (its scripts run on a thread of their own).
+        # Even then the first command may get only an empty line.
+        self.settle()
+        for _ in range(60):
+            self.to.write("Help: Command=Help\n")
+            self.to.flush()
+            said, wait = b"", 600
+            while select.select([self.answers], [], [], wait)[0]:
+                some = os.read(self.answers, 65536)
+                if not some:
+                    break
+                said, wait = said + some, 3
+            if b"finished: OK" in said:
+                return
+            time.sleep(1)
+        self.kill()
+        sys.exit("FAIL Audacity doesn't do as it's told: see " + self.log.name)
+
+    def settle(self):
+        """Until it has had little to do for five seconds (idle, an emulated one takes a fifth of a processor)"""
+        def ticks():
+            with open("/proc/%d/stat" % self.run.pid) as f:
+                return sum(map(int, f.read().rsplit(")", 1)[1].split()[11:13]))
+        still, last, end = 0, ticks(), time.time() + 900
+        while still < 5 and time.time() < end:
+            time.sleep(1)
+            now = ticks()
+            still, last = still + 1 if now - last < 40 else 0, now
 
     def kill(self):
         self.run.kill()
@@ -138,14 +185,17 @@ class Audacity:
         return [t for t in json.loads(said[said.index("["):said.rindex("]") + 1]) if t.get("kind") == "wave"]
 
     def quit(self):
+        """Told to by a script, Audacity 3.7 can crash as its last window goes (its menus are told of a change
+        once more; so on a PC, too), with a report in a window of its own: said, but no failure of a project"""
+        self.settle()
         self.to.write("Exit:\n")
         self.to.flush()
         try:
-            self.run.wait(300)
+            self.run.wait(180)
         except subprocess.TimeoutExpired:
             self.kill()
-            return False
-        return self.run.returncode == 0
+        if self.run.returncode != 0:
+            print("     | Audacity didn't end by itself once told to")
 
 
 def make(program, folder, project):
@@ -158,7 +208,7 @@ def make(program, folder, project):
         a.do('SetTrackStatus: Name="%s"' % t["name"])
         a.do("SetTrackAudio: Volume=%g Pan=%g" % (t["volume"], t["pan"]))
     a.do('SaveProject2: Filename="%s"' % project)
-    return a.quit()
+    a.quit()
 
 
 def document(dictionary, doc):
@@ -278,10 +328,10 @@ def open_again(what, program, folder, project):
               and abs(s["volume"] - 10 ** (t["volume"] / 20)) < 1e-3 and abs(s["end"] - t["n"] / RATE) < 1e-3, str(s))
     # (each by itself, at its own loudness, in the middle)
     for i, t in enumerate(TRACKS):
-        a.do("SelectTracks: Track=%d TrackCount=1 Mode=Set" % i)
-        a.do("SetTrackAudio: Volume=0 Pan=0 Mute=0")
         a.do("SelectTracks: Track=%d TrackCount=1 Mode=Set" % (1 - i))
         a.do("SetTrackAudio: Mute=1")
+        a.do("SelectTracks: Track=%d TrackCount=1 Mode=Set" % i)
+        a.do("SetTrackAudio: Volume=0 Pan=0 Mute=0")
         a.do("SelectTime: Start=0 End=%.9f RelativeTo=ProjectStart" % (t["n"] / RATE))
         out = os.path.join(folder, "out-%d.wav" % i)
         if os.path.exists(out):
@@ -292,6 +342,9 @@ def open_again(what, program, folder, project):
         except (OSError, ValueError, AssertionError, struct.error) as e:
             wrong = repr(e)
         check("%s: %s, exported as it was" % (what, t["name"]), not wrong, wrong)
+        if what == "Saved" and os.path.exists(out):       # (that project is from sounds with a title)
+            wrong = wav_wrong(out)
+            check("%s: %s, a sound file as others expect it" % (what, t["name"]), not wrong, wrong)
     shot = os.environ.get("G4_SHOTS")
     if shot and shutil.which("import"):
         subprocess.run(["import", "-window", "root", os.path.join(shot, what.split()[0].lower() + ".png")])
@@ -311,7 +364,8 @@ def main():
         look_inside("Made", os.path.abspath(sys.argv[3]))
     else:
         mine = os.path.join(folder, "saved.aup3")
-        check("Saved, and Audacity quit by itself", make(program, folder, mine))
+        make(program, folder, mine)
+        check("Saved: a file, with nothing left beside it", os.path.exists(mine) and not os.path.exists(mine + "-wal"))
         look_inside("Saved", mine)
         open_again("Saved", program, folder, mine)
         if len(sys.argv) > 2:

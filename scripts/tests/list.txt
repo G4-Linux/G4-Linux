@@ -532,6 +532,8 @@ voicememos-search-at-once.sh   test   300  apps/voicememos
 voicememos-trim.sh             quick  60   apps/voicememos
 
 # --- The App Store and its apps
+audacity-projects.py           part   -    audacity-projects.sh
+audacity-projects.sh           hand   -    overlay/media-sound/audacity       # some 20 minutes; Audacity in the build root
 store-apps.sh                  hand   -    shell/store.conf           # --shown or --untested, --jobs: a night, with a Mac with the last update (~/work/update-from-disc)
 store-addons-g4.sh             part   -    store-addons/xfburn-mounted.sh,store-addons/grsync.sh
 store-addons-user.sh           look   -    shell/store.conf

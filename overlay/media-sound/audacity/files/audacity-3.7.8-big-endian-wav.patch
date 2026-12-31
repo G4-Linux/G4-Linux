@@ -1,0 +1,97 @@
+WAV files' lengths, and an outside program's sound, on big-endian machines
+
+The export through an outside program wrote into the mixer's buffer, which may only be read:
+it doesn't compile on a big-endian machine. It now swaps a copy. Two fields of that file's
+header, and its length with tags, were worked out from numbers that were already swapped.
+
+With tags, a WAV file's chunk of them, and the file's own length, were written as the machine
+has them, and so read: on a big-endian one the file's length came out wrong for every other
+program. AIFF files, which are big-endian, were right.
+
+--- a/modules/import-export/mod-cl/ExportCL.cpp
++++ b/modules/import-export/mod-cl/ExportCL.cpp
+@@ -31,6 +31,7 @@
+ #include "FileNames.h"
+ #include "Export.h"
+ 
++#include "MemoryX.h"
+ #include "Mix.h"
+ #include "Prefs.h"
+ #include "SelectFile.h"
+@@ -594,8 +595,8 @@
+    fmt.channels        = wxUINT16_SWAP_ON_BE(channels);
+    fmt.sampleRate      = wxUINT32_SWAP_ON_BE(rate);
+    fmt.bitsPerSample   = wxUINT16_SWAP_ON_BE(SAMPLE_SIZE(floatSample) * 8);
+-   fmt.blockAlign      = wxUINT16_SWAP_ON_BE(fmt.bitsPerSample * fmt.channels / 8);
+-   fmt.avgBytesPerSec  = wxUINT32_SWAP_ON_BE(fmt.sampleRate * fmt.blockAlign);
++   fmt.blockAlign      = wxUINT16_SWAP_ON_BE(SAMPLE_SIZE(floatSample) * channels);
++   fmt.avgBytesPerSec  = wxUINT32_SWAP_ON_BE(rate * SAMPLE_SIZE(floatSample) * channels);
+ 
+    // Retrieve tags if not given a set
+    if (metadata == nullptr) {
+@@ -610,7 +611,8 @@
+       id3.id3ID[2] = '3';
+       id3.id3ID[3] = ' ';
+       id3.id3Len   = wxUINT32_SWAP_ON_BE(metachunk.size());
+-      riff.riffLen += sizeof(id3) + metachunk.size();
++      riff.riffLen = wxUINT32_SWAP_ON_BE(
++         wxUINT32_SWAP_ON_BE(riff.riffLen) + sizeof(id3) + metachunk.size());
+    }
+ 
+    data.dataID[0] = 'd';
+@@ -648,6 +650,9 @@
+    {
+       size_t numBytes = 0;
+       constSamplePtr mixed = nullptr;
++#if wxBYTE_ORDER == wxBIG_ENDIAN
++      std::vector<char> swapped;
++#endif
+ 
+       wxOutputStream *os = process.GetOutputStream();
+       auto closeIt = finally ( [&] {
+@@ -673,10 +678,11 @@
+             // Byte-swapping is necessary on big-endian machines, since
+             // WAV files are little-endian
+ #if wxBYTE_ORDER == wxBIG_ENDIAN
+-            auto buffer = (const float *) mixed;
+-            for (int i = 0; i < numBytes; i++) {
+-               buffer[i] = wxUINT32_SWAP_ON_BE(buffer[i]);
+-            }
++            // (the mixer's own buffer is only for reading)
++            swapped.resize(numBytes * SAMPLE_SIZE(floatSample));
++            CopyLittleEndian(
++               swapped.data(), mixed, swapped.size(), SAMPLE_SIZE(floatSample));
++            mixed = swapped.data();
+ #endif
+             numBytes *= SAMPLE_SIZE(floatSample);
+          }
+--- a/modules/import-export/mod-pcm/ExportPCM.cpp
++++ b/modules/import-export/mod-pcm/ExportPCM.cpp
+@@ -1056,6 +1056,7 @@
+          {
+             if (4 != f.Write("id3 ", 4))// Must be lower case for foobar2000.
+                return false ;
++            sz = wxUINT32_SWAP_ON_BE(sz);
+          }
+       else {
+          if (4 != f.Write("ID3 ", 4))
+@@ -1071,6 +1072,8 @@
+       sz = (wxUint32) f.Tell() - 8;
+       if ((sf_format & SF_FORMAT_TYPEMASK) == SF_FORMAT_AIFF)
+          sz = wxUINT32_SWAP_ON_LE(sz);
++      else
++         sz = wxUINT32_SWAP_ON_BE(sz);
+ 
+       if (!f.Seek(4))
+          return false;
+--- a/modules/import-export/mod-pcm/ImportPCM.cpp
++++ b/modules/import-export/mod-pcm/ImportPCM.cpp
+@@ -458,6 +458,8 @@
+             f.Read(&len, 4);
+             if((mInfo.format & SF_FORMAT_TYPEMASK) == SF_FORMAT_AIFF)
+                len = wxUINT32_SWAP_ON_LE(len);
++            else
++               len = wxUINT32_SWAP_ON_BE(len);
+ 
+             if (wxStricmp(id, "ID3 ") != 0) {  // must be case insensitive
+                f.Seek(len + (len & 0x01), wxFromCurrent);

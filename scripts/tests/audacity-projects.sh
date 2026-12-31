@@ -24,7 +24,7 @@ fi
 exec 3< <(exec Xvfb -displayfd 1 -screen 0 1024x768x24 -nolisten tcp 2> /dev/null)
 screen=$!
 read -r -t 20 -u 3 number || { echo "FAIL: no screen"; kill "$screen"; sudo rm -rf "$OURS"; exit 1; }
-in_chroot "$BR" "cd $IN && DISPLAY=:$number TMPDIR=$IN G4_SHOTS=$IN python3 -I audacity-projects.py /usr/bin/audacity $theirs" < /dev/null
+in_chroot "$BR" "cd $IN && DISPLAY=:$number TMPDIR=$IN G4_SHOTS=$IN GTK_USE_PORTAL=0 GIO_USE_VFS=local dbus-run-session -- python3 -I audacity-projects.py /usr/bin/audacity $theirs" < /dev/null
 ended=$?
 mkdir -p "$ROOT/out/screens/audacity"; cp "$OURS"/*.png "$ROOT/out/screens/audacity/" 2> /dev/null
 kill "$screen"

@@ -111,3 +111,4 @@ Windows Sharing | run gio info smb:// && ls /usr/share/gvfs/mounts/smb.mount ; s
 Inkscape | look the welcome, or an empty page with rulers and tools round it ; window 500 ; key Escape ; key r
 Basilisk II | look its settings, then a line above them that asks for a ROM file ; window 180 ; click 49 336
 SheepShaver | look its settings, then a line above them that asks for a ROM file ; window 180 ; click 49 362
+Audacity | look its window with the buttons for playing and recording above an empty grey-blue space ; window 400 ; key Escape ; key ctrl+shift+n
