@@ -42,7 +42,7 @@ int main(int argc, char **argv) { if (g_getenv("LARGE")) g_timeout_add(2500, lar
 """
 PAGE = """<!DOCTYPE html><title>%s</title><body style="margin: 0; background: #fff"><button style="position: fixed; inset: 0; width: 100%%; height: 100%%">to the whole screen</button><input style="position: fixed; left: 9px; top: 9px"><script>
 const name = "%s", film = document.documentElement; let sizes = 0; const say = () => { document.title = name + " " + innerWidth + " x " + innerHeight + (document.fullscreenElement ? " whole" : "") + " typed " + document.querySelector("input").value; }; onresize = () => { sizes++; fetch("/size?" + name + "-" + innerWidth + "x" + innerHeight); say(); }; document.onfullscreenchange = say; oninput = say;
-document.querySelector("button").onclick = () => { if (!document.fullscreenElement) film.requestFullscreen(); else if (name === "leaves") document.exitFullscreen(); else if (name === "hangs") for (;;); else if (name === "goes") location.href = "/after"; else if (name === "arrows") setTimeout(() => { document.querySelector("button").style.cursor = "crosshair"; document.querySelector("button").style.top = "1px"; }, 4500); };
+document.querySelector("button").onclick = () => { if (!document.fullscreenElement) film.requestFullscreen(); else if (name === "leaves") document.exitFullscreen(); else if (name === "hangs") for (;;); else if (name === "goes") location.href = "/after"; else if (name === "far") location.href = "http://localhost:" + location.port + "/after"; else if (name === "arrows") setTimeout(() => { document.querySelector("button").style.cursor = "crosshair"; document.querySelector("button").style.top = "1px"; }, 4500); };
 </script>"""
 
 
@@ -117,6 +117,7 @@ def checks():
     key("ctrl+Tab"); time.sleep(.5); b = shown(); out("the page leaves by itself", click, b); go(); os.kill(browser.pid, signal.SIGHUP); time.sleep(.5); os.kill(browser.pid, signal.SIGHUP); time.sleep(.5); ok(page_only(), "the bookmarks bar put away and out again meanwhile: not seen"); key("Escape"); ok(back_as(b), "and there afterwards")
     ok(go(), "again"); key("ctrl+w"); ok(until(lambda: title().startswith("one") and not now()["whole"]) and any(w[0] == "GtkEntry" for w in shown()), "its tab is closed: the other one is there, with the bars"); end()
     print("-- a page that goes elsewhere", flush=True); start("goes"); b = shown(); go(); click(); ok(until(lambda: title().startswith("after")) and back_as(b), "the next page has the window as it was"); end()
+    start("far"); b = shown(); old = pages(); go(); click(); ok(until(lambda: title().startswith("after")) and back_as(b), f"the next page is another site's: the same (in {'another' if pages() != old else 'the same'} process)"); end()
     print("-- a page that doesn't answer", flush=True); start("hangs"); b = shown(); go(); click(); time.sleep(.5); t = time.time(); key("Escape"); ok(until(lambda: not now()["whole"] and shown() == b, 6), f"Escape: out of it after {time.time() - t:.1f} s"); end()
     print("-- a page that ends", flush=True); start("one"); b = shown(); go(); os.kill(pages()[0], signal.SIGKILL); ok(until(lambda: not now()["whole"] and shown() == b, 6), "the window is as it was"); end()
     print("-- the Browser is left meanwhile", flush=True)
@@ -125,6 +126,8 @@ def checks():
     click(); time.sleep(6); ok(not now()["pointer"], "the page wants another one meanwhile: it stays away"); x("mousemove", 620, 620); time.sleep(.4); ok(now()["pointer"], "until it's moved"); key("Escape"); back_as(b); time.sleep(4); ok(now()["pointer"], "in the window it's always there"); end()
     print("-- another window", flush=True); start("one"); os.kill(browser.pid, signal.SIGWINCH); ok(until(lambda: now(1) and now()["title"].startswith("second")), "(it's there)"); time.sleep(1); b = shown(); c = shown(1); ok(go() and page_only(), "one has the whole screen"); ok(shown(1) == c, "the other is as it was"); key("Escape"); ok(back_as(b) and shown(1) == c, "both as they were"); end()
     print("-- a window that was as large before", flush=True); env["LARGE"] = "1"; start("one"); ok(until(lambda: now()["whole"], 8), "(it is)"); time.sleep(.6); b = shown(); ok(any(v[0] == "GtkEntry" for v in b), "with its bars"); go(); ok(page_only(), "the page alone"); key("Escape"); ok(until(lambda: now()["whole"] and shown() == b, 5), "out of it: as large as before, with its bars"); end()
+    for n in ("goes", "far"): start(n); until(lambda: now()["whole"], 8); time.sleep(.6); b = shown(); go(); ok(page_only(), "the page alone"); click(); ok(until(lambda: title().startswith("after") and now()["whole"] and shown() == b, 5), f"{n}: the next page has the bars"); end()
+    start("one"); until(lambda: now()["whole"], 8); time.sleep(.6); b = shown(); go(); ok(page_only(), "the page alone"); os.kill(pages()[0], signal.SIGKILL); ok(until(lambda: now()["whole"] and shown() == b, 6), "the page ends: the bars are there"); end()
     said = [l for l in open(T + "/log", errors="replace").read().split("\n") if "CRITICAL" in l or "g4-browser" in l and "WARNING" in l]; ok(not said, f"no complaint from GTK {said[:3]}")
 
 
