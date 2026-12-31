@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# A help session's notes in the menu bar's program (g4-shell): what the team writes comes as a notification with a sound, not what the
-# owner writes, not what was there before, and not while the Help window is in front. On a screen of its own, with a
-# made-up session, natively in the VM.
+# A help session's notes in the menu bar's program (g4-shell): what the team writes comes as a notification with a sound, says
+# that it's from the team and has its lines; not what the owner writes, not what was there before, and not while the Help window is
+# in front. On a screen of its own, with a made-up session, natively in the VM.
 #   scripts/tests/shell-help-note.sh [PICTURE.png]
 set -u; HOME0=$HOME
 S=$(cd "$(dirname "$0")/../.." && pwd); mkdir -p "$HOME/work"; T=$(mktemp -d "$HOME/work/help-note.XXXXXX") || exit 1; f=0; P=()
@@ -30,12 +30,16 @@ for _ in $(seq 60); do W=$(xdotool search --onlyvisible --name '^other$' 2> /dev
 said() { cat "$HOME/.cache/g4linux/notifications.jsonl" 2> /dev/null; }; played() { cat "$T/played" 2> /dev/null | wc -l; }
 front "$W"; sleep 9; ok "what was written before g4-shell started isn't told" '[ -z "$(said)" ] && [ $(played) = 0 ]'
 printf 'you\tThe owner says this.\n' >> "$T/s/notes"; sleep 6.5; ok "nor what the owner writes" '[ -z "$(said)" ] && [ $(played) = 0 ]'
-printf 'found\tThe <b>team</b> & a line: --x "y"\n' >> "$T/s/notes"; sleep 6.5
+printf 'found\tThe <b>team</b> & a line: --x "y"\342\200\2502. Next\342\200\2503. Third\342\200\2504. Fourth\342\200\2505. Fifth\n' >> "$T/s/notes"; sleep 6.5
 ok "what the team writes is, once, as it is" '[ "$(said | wc -l)" = 1 ] && said | grep -q "team" && said | grep -q "&lt;b&gt;"'; ok "...with the sound" '[ $(played) = 1 ] && grep -q "sounds/message.wav" "$T/played"'
+ok "...it says that it's the G4 Linux team, and has its lines, the four there is room for" 'said | grep -q "The G4 Linux team wrote to you" && said | grep -q "$(printf "\342\200\2502. Next\342\200\2503. Third\342\200\2504. Fourth …")" && ! said | grep -q Fifth'
 [ -z "${1:-}" ] || import -window root "$1"
+printf 'info\t\n' >> "$T/s/notes"; sleep 6.5; ok "one without words isn't told" '[ "$(said | wc -l)" = 1 ] && [ $(played) = 1 ]'
 front "$H"; printf 'info\tSeen in the window itself.\n' >> "$T/s/notes"; sleep 6.5; ok "nothing while the Help window is in front" '[ "$(said | wc -l)" = 1 ] && [ $(played) = 1 ]'
 front "$W"; sleep 5.5; ok "...nor afterwards" '[ $(played) = 1 ]'
 echo $(($(date +%s) + 600)) > "$HOME/.config/g4linux/do-not-disturb"; printf 'info\tQuiet, please.\n' >> "$T/s/notes"; sleep 6.5; ok "Do Not Disturb: in the list, without the sound" '[ $(played) = 1 ] && said | grep -q Quiet'
-rm "$HOME/.config/g4linux/do-not-disturb"; : > "$T/s/notes"; sleep 5.5; printf 'info\tA new session.\n' >> "$T/s/notes"; sleep 6.5; ok "a new session's first note is told, too" '[ $(played) = 2 ]'
+rm "$HOME/.config/g4linux/do-not-disturb"; : > "$T/s/notes"; sleep 5.5; printf 'info\tA new session.\342\200\2501. This is a step that needs more than one line of a notification\342\200\2502. Last\342\200\2503. Not here\n' >> "$T/s/notes"; sleep 6.5; ok "a new session's first note is told, too" '[ $(played) = 2 ]'
+[ -z "${1:-}" ] || import -window root "${1%.png}-long.png"
+ok "...a long line takes the room of two" 'said | tail -1 | grep -q "2. Last …"'
 ok "g4-shell is still there, and complains of nothing" 'pgrep -f "^$T/b/g4-shell" > /dev/null && ! grep -E "CRITICAL" "$T/log"'
 [ $f = 0 ] && echo "all passed" || { echo "$f failed"; exit 1; }

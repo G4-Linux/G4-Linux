@@ -1,0 +1,45 @@
+ext4: a disk with an error noted on it still starts the Mac
+
+ext4 lists files that were deleted while still in use in its orphan file, and clears them away at the next mount. When an
+error is noted on the disk it leaves them alone, for e2fsck. But then it took a list that isn't empty for a corrupted one
+and refused the mount, even read-only: "Orphan file not empty on read-only fs." For the disk a Mac starts from that is the
+end, at every start: the kernel panics before e2fsck, which would mend it, can run.
+
+The same check also ran when a disk in use is forced to read-only (the "u" of the emergency keys), where deleted files that
+are still open are nothing unusual. There it noted an error on a healthy disk, and the Mac never started again.
+
+Now the list is left as it is, with a line in the log, and the mark that says so (orphan_present) stays on the disk for the
+next mount or e2fsck, as ext4_freeze() already does.
+
+Tested: scripts/tests/ext4-starts-after-errors.sh, in an emulated G4: good with this, bad without it (after a forced remount,
+and after a power cut with an error noted on the disk). Not tried on a Mac.
+
+--- a/fs/ext4/super.c
++++ b/fs/ext4/super.c
+@@ -6425,13 +6425,20 @@
+ 
+ 	if (sb_rdonly(sb) && (ext4_has_feature_journal_needs_recovery(sb) ||
+ 	    ext4_has_feature_orphan_present(sb))) {
+-		if (!ext4_orphan_file_empty(sb)) {
+-			ext4_error(sb, "Orphan file not empty on read-only fs.");
+-			err = -EFSCORRUPTED;
+-			goto out;
+-		}
++		/*
++		 * Orphans can be left here without the orphan file being
++		 * corrupted: ext4_orphan_cleanup() skips them when the fs has
++		 * errors, and a forced remount doesn't wait for deleted files
++		 * that are still open.  Failing would keep a root fs from being
++		 * mounted, and so from being checked.  As in ext4_freeze(),
++		 * orphan_present stays set for the next mount or e2fsck.
++		 */
+ 		ext4_clear_feature_journal_needs_recovery(sb);
+-		ext4_clear_feature_orphan_present(sb);
++		if (ext4_orphan_file_empty(sb))
++			ext4_clear_feature_orphan_present(sb);
++		else
++			ext4_msg(sb, KERN_WARNING, "orphan file not empty, "
++				 "left to the next mount or e2fsck");
+ 		ext4_commit_super(sb);
+ 	}
+ out:

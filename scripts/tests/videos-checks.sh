@@ -81,6 +81,10 @@ key ctrl+w
 F="$H/Videos/DVD Concert.mpg"
 play "$F"
 check "the DVD's MPEG-2 opens and plays ($(grep -a -o 'drawn by [A-Za-z0-9 ]*' $T/play.log | tail -1))" 'grep -aq "DVD Concert: playing" $T/play.log'
+until_true 'said "off it goes"' 30
+check "...once its window has its size, not before" 'grep -a -o "playing, [0-9]* ms\|off it goes" $T/play.log | tr "\n" " " | grep -q "^playing, [0-9]* ms off it goes $"'
+scripts=$(cat /proc/$($S pid)/task/*/comm 2> /dev/null | grep -c "^lua/")
+check "...with none of mpv's own scripts running (${scripts})" '[ "$scripts" = 0 ]'
 WID=$($S x xdotool search --name "^DVD Concert$" | head -1)
 bypass() { [ -n "$WID" ] && timeout 5 $S x xprop -id "$WID" _NET_WM_BYPASS_COMPOSITOR; }
 check "playing, it asks the compositor to stand aside (_NET_WM_BYPASS_COMPOSITOR = 1)" 'bypass | grep -q "= 1"'
@@ -190,6 +194,19 @@ play "http://127.0.0.1:$PORT/Music/Voice%20Memos/Memo%201.opus"
 check "...and sound alone, as a radio station's" 'grep -aq "(sound only)" $T/play.log && grep -aq ": playing at" $T/play.log'
 key ctrl+w
 group_stop $SERVER; SERVER=
+
+# mpv makes its window within Videos' own over a connection to X of its own. Whoever is quicker: here Videos' thread stands
+# still for a second and a half as soon as mpv has the film, and what it hasn't sent to X by then comes too late.
+printf '%s\n' '#define _GNU_SOURCE' '#include <dlfcn.h>' '#include <string.h>' '#include <unistd.h>' \
+	'int mpv_command_async(void *m, unsigned long long id, const char **a) {' \
+	'int (*f)(void *, unsigned long long, const char **) = dlsym(RTLD_NEXT, "mpv_command_async"); int r = f(m, id, a);' \
+	'if (a[0] && !strcmp(a[0], "loadfile")) usleep(1500000); return r; }' > $T/late.c
+cc -shared -fPIC -o $T/late.so $T/late.c -ldl
+gone; : > $T/play.log
+LD_PRELOAD=$T/late.so setsid $S videos "$H/Videos/Holiday in Nelson.mp4" > $T/play.log 2>&1 < /dev/null &
+until_true 'said ": open, [1-9]" || said "X Error"' 30
+check "X has Videos' window before mpv is told of it, however slow Videos is$(grep -a -o "X Error[^(]*(BadWindow" $T/play.log | sed 's/^/: /')" 'said ": open, [1-9]" && running'
+key ctrl+w
 
 # A DVD in the drive, not mounted (a disc's image stands in for the drive).
 if [ -f $T/DVD/concert.iso ]; then

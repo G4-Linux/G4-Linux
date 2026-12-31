@@ -336,6 +336,7 @@ typedef struct Account {
 	char *status;                  /* the last problem, for people, or NULL */
 	gboolean waiting;              /* (it's that messages wait to be sent) */
 	guint send_timer;              /* sync.c's: for a message that was put off */
+	gint64 sending, sending_since; /* window.c's: a message is on its way, this large (bytes), since then */
 	char *tls_summary;
 } Account;
 
@@ -615,7 +616,7 @@ gboolean popbox_put_away(const char *acct, const char *name);   /* its messages 
 /* ---- sync.c ---- */
 typedef enum {
 	EV_STATUS, EV_FOLDERS, EV_FOLDER_CHANGED, EV_BODY, EV_ERROR, EV_CERT, EV_NEW_MAIL,
-	EV_SEARCH, EV_ONLINE, EV_SENT, EV_MAILBOX, EV_NOTE,
+	EV_SEARCH, EV_ONLINE, EV_SENDING, EV_SENT, EV_MAILBOX, EV_NOTE,
 } EventKind;
 
 typedef struct {
@@ -625,7 +626,7 @@ typedef struct {
 	GBytes *bytes;
 	GArray *ids;           /* gint64 */
 	char *text;            /* (EV_NOTE: something to tell once, and after a line's end more about it) */
-	int code;              /* MAIL_ERR_...; EV_SENT: -1, sent; EV_MAILBOX: a MailboxDo (text: why it couldn't be) */
+	int code;              /* MAIL_ERR_...; EV_SENDING: how large, in bytes; EV_SENT: -1, sent; EV_MAILBOX: a MailboxDo (text: why it couldn't be) */
 	CertInfo *cert;
 } Event;
 void event_free(Event *e);

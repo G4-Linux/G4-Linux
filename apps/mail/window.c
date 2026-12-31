@@ -60,7 +60,7 @@ static guint rebuild_source, side_source;
 
 /* ---- The widgets ---- */
 
-static GtkWidget *side_view, *side_box, *list_view, *list_col, *status_btn, *status_label, *search;
+static GtkWidget *side_view, *side_box, *list_view, *list_col, *status_btn, *status_icon, *status_label, *search;
 static GtkTreeStore *side_store;
 static GtkWidget *b_archive, *b_delete, *b_junk, *b_reply, *b_reply_all, *b_forward, *b_flag, *b_move;
 static GtkWidget *fav_inbox, *fav_sent, *fav_drafts, *fav_side, *sort_label, *filter_btn;
@@ -2578,13 +2578,15 @@ void window_update_counts(void)
 
 static GHashTable *cert_shown;   /* account ids with a certificate sheet up */
 
+#define SENDING_SAID 2                 /* seconds: most messages are gone by then */
+
 static void set_status(void)
 {
 	if (!main_window)
 		return;
 	/* the first account with something to say */
 	const char *text = store_on_disk(ui_db) ? NULL : _(STORE_AWAY);
-	gboolean problem = FALSE;
+	gboolean problem = text != NULL;
 	for (guint i = 0; i < accounts->len && !text; i++) {
 		Account *a = accounts->pdata[i];
 		if (a->status) {
@@ -2592,9 +2594,27 @@ static void set_status(void)
 			problem = TRUE;
 		}
 	}
+	/* or a message that has been on its way for a moment: with a picture in it, and Wi-Fi far away, that takes minutes */
+	char *sends = NULL;
+	for (guint i = 0; i < accounts->len && !text; i++) {
+		Account *a = accounts->pdata[i];
+		if (a->sending && g_get_monotonic_time() - a->sending_since >= SENDING_SAID * G_TIME_SPAN_SECOND) {
+			char *size = fmt_size(a->sending);
+			text = sends = g_strdup_printf(_("Sending a message, %s…"), size);
+			g_free(size);
+		}
+	}
 	gtk_label_set_text(GTK_LABEL(status_label), text ? text : "");
+	gtk_widget_set_visible(status_icon, problem);
 	gtk_widget_set_visible(status_btn, text != NULL);
-	(void)problem;
+	g_free(sends);
+}
+
+static gboolean status_later(gpointer u)
+{
+	(void)u;
+	set_status();
+	return G_SOURCE_REMOVE;
 }
 
 static guint resend_source, resend_wait;
@@ -2844,6 +2864,14 @@ static void first_view(void)
 void ui_event(Event *e)
 {
 	Account *a = e->acct ? account_by_id(e->acct) : NULL;
+	if (a && (e->kind == EV_SENDING || e->kind == EV_SENT)) {
+		a->sending = e->kind == EV_SENDING ? MAX(e->code, 1) : 0;
+		a->sending_since = g_get_monotonic_time();
+		if (a->sending)
+			g_timeout_add(SENDING_SAID * 1000 + 50, status_later, NULL);
+		else
+			set_status();
+	}
 	/* (the mail window is closed, a message still being written: only what matters to that) */
 	if (!main_window && e->kind != EV_SENT && e->kind != EV_ONLINE && e->kind != EV_NOTE)
 		return;
@@ -2921,6 +2949,8 @@ void ui_event(Event *e)
 		break;
 	case EV_NOTE:
 		show_note(e);
+		break;
+	case EV_SENDING:
 		break;
 	}
 }
@@ -3171,6 +3201,9 @@ static void on_status_clicked(GtkButton *b, gpointer u)
 			return;
 		}
 	}
+	char *outbox = g_strdup_printf("role:%d", ROLE_OUTBOX);       /* (where the one that's being sent is) */
+	select_key(outbox);
+	g_free(outbox);
 }
 
 /* ---- The menu bar's menus (g4menu.h): Mail's own (app.*), and the viewer window's (win.*) ---- */
@@ -3571,8 +3604,8 @@ GtkWindow *window_new(void)
 	status_btn = gtk_button_new();
 	gtk_button_set_relief(GTK_BUTTON(status_btn), GTK_RELIEF_NONE);
 	GtkWidget *sb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	GtkWidget *warn = icon_widget(IC_WARNING, 14);
-	gtk_box_pack_start(GTK_BOX(sb), warn, FALSE, FALSE, 0);
+	status_icon = icon_widget(IC_WARNING, 14);
+	gtk_box_pack_start(GTK_BOX(sb), status_icon, FALSE, FALSE, 0);
 	status_label = gtk_label_new("");
 	gtk_label_set_ellipsize(GTK_LABEL(status_label), PANGO_ELLIPSIZE_END);
 	gtk_label_set_xalign(GTK_LABEL(status_label), 0);
