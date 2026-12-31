@@ -3367,6 +3367,18 @@ static void t_away(void)
 	store_close(ui_db);
 	ui_db = store_open();
 	CHECK(store_on_disk(ui_db) && store_again() == 5, "it can be opened, and the next time it can't is another time");
+	/* once now and once in an hour is no hour of it; but once a minute, as it's tried then, is */
+	static const struct { int after; gboolean lasts; } TRIES[] = {{0, FALSE}, {3600, FALSE}, {3630, FALSE}, {3661, TRUE}, {3722, TRUE}, {3783, TRUE}, {7200, FALSE}};
+	fault.no_store = -1;
+	for (gsize k = 0; k < G_N_ELEMENTS(TRIES); k++) {
+		fault.later = (gint64)(100 + TRIES[k].after) * G_USEC_PER_SEC;
+		store_close(store_open());
+		char *t = store_away();
+		CHECK((strstr(t, "cache.db") != NULL) == TRIES[k].lasts && store_again() == (TRIES[k].lasts ? 60 : 5), "%d s after the first time: %s", TRIES[k].after, t);
+		g_free(t);
+	}
+	fault.no_store = 0;
+	store_close(store_open());
 	store_close(good);
 	g_usleep(300000);
 	fault.later = 0;

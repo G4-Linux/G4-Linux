@@ -125,6 +125,8 @@ disk	popbox.c	(guint64)s.f_bavail * s.f_frsize < DISK_FULL;	FALSE;
 away	store.c	int store_again(void) { return away_lasts(NULL) ? 60 : 5; }	int store_again(void) { return 5; }
 away	store.c	if (!away_lasts(&why))	if (away_lasts(&why) || 1)
 away	store.c	note_away(!opened, 	if (!opened) note_away(TRUE, 
+away	store.c	now - away_last > 2 * AWAY_LASTS)	FALSE)
+away	store.c	now - away_last > 2 * AWAY_LASTS)	now - away_last > AWAY_LASTS / 2)
 away	sync.c	if (g_strcmp0(say, said))	if (!said)
 short	popbox.c	w->rest = h && open && more > 0 && more <= w->got;	w->rest = h && open && (more > 0 || h->part > 0);
 short	popbox.c	w->rest = h && open && more > 0 && more <= w->got;	w->rest = h && open && more > 0;
