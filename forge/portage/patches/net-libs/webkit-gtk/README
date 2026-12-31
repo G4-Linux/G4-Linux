@@ -460,6 +460,9 @@ Tools: overlay/.shchk/jsperf (not published).
 0312         ours: when a page's process ends while the page has the whole screen, the window is given back. In the GTK port nobody
              did it, and the next page in that tab couldn't have the whole screen. No switch.
              scripts/tests/browser-film-full-screen.py (ONLY=ends)
+0315         ours: a film that stands and is put to its very end is at its end, and says that it has ended. It was at its beginning: GStreamer's
+             sinks get the end and no picture then, and name 0 as their place. No switch.
+             scripts/tests/browser-film-clock.py
 
 Styles, tested
 --------------

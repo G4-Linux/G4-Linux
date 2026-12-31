@@ -1,0 +1,25 @@
+A film that stands and is put to its very end is at its end (G4 Linux).
+It was at its beginning: the clock said 00:00, the knob went to the left, and the page was told that nothing had ended. GStreamer's sinks get the
+end and no picture then, and name 0 as their place; that it has ended GStreamer says only of a film that plays. (A film that was loaded and never
+moved took another way, and was right.)
+
+Now, where the sinks say 0 after such a jump, the place is the one the film was put to.
+
+No switch.
+
+Test: scripts/tests/browser-film-clock.py
+
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -1692,6 +1692,11 @@
+     else if (m_canFallBackToLastFinishedSeekPosition)
+         playbackPosition = m_seekTarget.time;
+ 
++    // (G4 Linux) A film that stands and was put to its very end: the sinks have had the end and no picture, and the place they name is 0. That it has
++    // ended GStreamer says only of a film that plays.
++    if (playbackPosition <= MediaTime::zeroTime() && m_currentState == GST_STATE_PAUSED && m_playbackRate > 0 && m_seekTarget.time.isValid() && m_seekTarget.time >= duration() && duration() > MediaTime::zeroTime())
++        playbackPosition = m_seekTarget.time;
++
+     setCachedPosition(playbackPosition);
+     invalidateCachedPositionOnNextIteration();
+     return playbackPosition;
