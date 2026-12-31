@@ -1,14 +1,13 @@
-# Five of XScreenSaver's screen savers for G4 Linux's lock screen (g4linux/lock), without
+# Six of XScreenSaver's screen savers for G4 Linux's lock screen (g4linux/lock), without
 # XScreenSaver itself: the lock screen is the one that starts them, and System Settings has
 # them in its list as soon as they're installed. Each is XScreenSaver's own program (with patches
-# for the colours of its pictures on a G4, for Pipes' speed and for what it says when it can't
-# draw), in /usr/libexec/g4linux/savers-classic, and a small one of ours in savers/ that starts
-# it (files/starter.c). An add-on in the App Store.
+# for the colours of its pictures on a G4, for Pipes' speed, for Earth on small graphics cards and
+# for what it says when it can't draw), in /usr/libexec/g4linux/savers-classic, and a small one
+# of ours in savers/ that starts it (files/starter.c). An add-on in the App Store.
 #
 # They draw with OpenGL 1.x and no shaders. Not here: Lava Lamp (very slow, says its author, and
 # the lamp's shape is a trademark), Flying Toasters (its name was one), Molecule (nerve gas and
 # heroin among its molecules), and all that take a picture of the screen or read from the web.
-# Nor Earth (glplanet): on a GeForce FX its screen stays black.
 EAPI=8
 inherit flag-o-matic toolchain-funcs
 
@@ -37,7 +36,9 @@ RDEPEND="${DEPEND}
 DEPEND+=" x11-base/xorg-proto"
 BDEPEND="
 	dev-lang/perl
+	sys-apps/file
 	sys-devel/gettext
+	x11-libs/gdk-pixbuf:2
 	virtual/pkgconfig
 "
 
@@ -49,13 +50,28 @@ SAVERS=(
 	'boing|Boing Ball|The Amiga'"'"'s red and white ball of 1984, bouncing.|"--delay", "33000", "--smooth", "--lighting",'
 	'glmatrix|Digital Rain|Green characters streaming down through the dark.|"--delay", "33000",'
 	'moebiusgears|Möbius Gears|A ring of gears with a twist in it, every one turning the next.|"--delay", "33000",'
+	'glplanet|Earth|The Earth from space, by day and by night.|"--delay", "33000", "--mode", "globe",'
 )
 
 PATCHES=(
 	"${FILESDIR}/xscreensaver-${PV}-big-endian-textures.patch"
 	"${FILESDIR}/xscreensaver-${PV}-cant-run-here.patch"
+	"${FILESDIR}/xscreensaver-${PV}-earth.patch"
 	"${FILESDIR}/xscreensaver-${PV}-pipes-stay.patch"
 )
+
+src_prepare() {
+	default
+	# The Earth's maps at half their size, 2048x1024: more than a screen of these Macs shows, a
+	# quarter of the memory to unpack them, and a smaller download. The saver halves them further
+	# where the graphics card has little memory.
+	local m
+	for m in earth earth_night; do
+		gdk-pixbuf-thumbnailer -s 2048 "hacks/images/${m}.png" "${T}/${m}.png" || die
+		[[ $(file "${T}/${m}.png") == *"2048 x 1024"* ]] || die "${m}.png isn't 2048x1024"
+		mv "${T}/${m}.png" "hacks/images/${m}.png" || die
+	done
+}
 
 src_configure() {
 	# As Gentoo's: some of its files take __VEC__ for Apple's compiler
