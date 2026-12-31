@@ -563,6 +563,11 @@ static void on_all_marks(GtkMenuItem *item, Browser *b)
 	all.rename = gtk_button_new_with_label("Rename…");
 	all.undo = gtk_button_new_with_label("Undo");
 	all.open = gtk_button_new_with_label("Open");
+	/* (The list keeps the focus when one is clicked: else it was drawn anew at the press, which a click then waited for, and
+	 * Delete and the arrows were no longer for the list.) */
+	GtkWidget *buttons[] = {all.remove, all.rename, all.undo, all.open};
+	for (guint i = 0; i < G_N_ELEMENTS(buttons); i++)
+		gtk_widget_set_focus_on_click(buttons[i], FALSE);
 	gtk_box_pack_start(GTK_BOX(row), all.remove, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(row), all.rename, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(row), all.undo, FALSE, FALSE, 0);
