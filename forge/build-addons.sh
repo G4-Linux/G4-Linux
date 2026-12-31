@@ -31,6 +31,8 @@ ATOMS=("$@")
 	# G4 Linux's own add-ons that aren't on the disc (the disc's build makes the rest): Dictionary's words,
 	# and Windows shares in Files (it goes with the disc's GVfs: the same version, always).
 	g4linux/dictionary-data g4linux/files-smb
+	# Six of XScreenSaver's, for the lock screen.
+	g4linux/savers-classic
 )
 LOAD="${ADDON_MAKEOPTS:+MAKEOPTS='$ADDON_MAKEOPTS' }${ADDON_NICE:+nice -n $ADDON_NICE }"
 JOBS="${ADDON_JOBS:+--jobs=$ADDON_JOBS}"
