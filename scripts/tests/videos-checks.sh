@@ -195,6 +195,19 @@ check "...and sound alone, as a radio station's" 'grep -aq "(sound only)" $T/pla
 key ctrl+w
 group_stop $SERVER; SERVER=
 
+# mpv makes its window within Videos' own over a connection to X of its own. Whoever is quicker: here Videos' thread stands
+# still for a second and a half as soon as mpv has the film, and what it hasn't sent to X by then comes too late.
+printf '%s\n' '#define _GNU_SOURCE' '#include <dlfcn.h>' '#include <string.h>' '#include <unistd.h>' \
+	'int mpv_command_async(void *m, unsigned long long id, const char **a) {' \
+	'int (*f)(void *, unsigned long long, const char **) = dlsym(RTLD_NEXT, "mpv_command_async"); int r = f(m, id, a);' \
+	'if (a[0] && !strcmp(a[0], "loadfile")) usleep(1500000); return r; }' > $T/late.c
+cc -shared -fPIC -o $T/late.so $T/late.c -ldl
+gone; : > $T/play.log
+LD_PRELOAD=$T/late.so setsid $S videos "$H/Videos/Holiday in Nelson.mp4" > $T/play.log 2>&1 < /dev/null &
+until_true 'said ": open, [1-9]" || said "X Error"' 30
+check "X has Videos' window before mpv is told of it, however slow Videos is$(grep -a -o "X Error[^(]*(BadWindow" $T/play.log | sed 's/^/: /')" 'said ": open, [1-9]" && running'
+key ctrl+w
+
 # A DVD in the drive, not mounted (a disc's image stands in for the drive).
 if [ -f $T/DVD/concert.iso ]; then
 	d=$(G4_VIDEOS_DRIVES=$T/DVD/concert.iso $S videos --discs)
