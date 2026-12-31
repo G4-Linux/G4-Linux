@@ -1209,6 +1209,16 @@ static const char *compiler_told(gboolean stays_off)
 	                   "In case turning JavaScript into fast code was the reason, that's off until you open the Browser again.";
 }
 
+/* (once it's known how the page's process ended: it may have been taken back by then) */
+static gboolean compiler_tell(gpointer off)
+{
+	if (compiler.rests) {
+		const char *argv[] = {"notify-send", "-i", "dialog-information", CRASH_WORDS, compiler_told(off != NULL), NULL};
+		g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+	}
+	return G_SOURCE_REMOVE;
+}
+
 /* A page's process crashed. With JavaScript's compiler on it may have been that: then the page is opened once more, without
  * it (compiler.h), and TRUE is the answer. */
 static gboolean without_compiler(WebKitWebView *v, const char *uri)
@@ -1232,10 +1242,8 @@ static gboolean without_compiler(WebKitWebView *v, const char *uri)
 	settings_show();
 	r->plain = now;
 	static gint64 told;
-	if (now - told > COMPILER_SAME) {
-		const char *argv[] = {"notify-send", "-i", "dialog-information", CRASH_WORDS, compiler_told(off), NULL};
-		g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
-	}
+	if (now - told > COMPILER_SAME)
+		g_timeout_add(ENDS_WAIT + 1000, compiler_tell, GINT_TO_POINTER(off));
 	told = now;
 	webkit_web_view_load_uri(v, uri);
 	return TRUE;
@@ -1252,14 +1260,16 @@ static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, 
 		return;
 	/* (standstill.h ends the largest page when it's needed, or the kernel does, and WebKit calls that a crash) */
 	gboolean ours = standstill_ended(), kernels = g4_pages_out_of_memory(), memory = ours || kernels || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
-	if (why != WEBKIT_WEB_PROCESS_TERMINATED_BY_API)
-		ends_note(v, why, ours, kernels);
+	PageEnd *end = why != WEBKIT_WEB_PROCESS_TERMINATED_BY_API ? ends_note(v, why, ours, kernels) : NULL;
 	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory)
 		kept_crashed(g_getenv("WEBKIT_SCRIPT_CACHE_DIR"), rest_of(v)->begun, g_get_monotonic_time() / G_USEC_PER_SEC);
 	const char *now = webkit_web_view_get_uri(v), *wanted = g_object_get_data(G_OBJECT(v), "wanted");
 	g_autofree char *uri = g_strdup(now && *now ? now : wanted ? wanted : START_PAGE);
-	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory && without_compiler(v, uri))
+	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory && without_compiler(v, uri)) {
+		if (end)
+			ends_counted(end);
 		return;
+	}
 	if (why == WEBKIT_WEB_PROCESS_TERMINATED_BY_API) {
 		notice(v, uri, "This page was stopped", "inherit", "This page was stopped", "It wasn't answering. The rest of the browser is fine.", "Open Again");
 		return;
