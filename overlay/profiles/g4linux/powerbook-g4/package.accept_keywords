@@ -76,6 +76,8 @@ media-libs/libavif ~ppc
 <media-sound/bluez-alsa-9999 **
 app-office/gnumeric ~ppc
 media-sound/audacity ~ppc
+# (Portsmf, for its MIDI files, has no PowerPC keyword.)
+<media-libs/portsmf-9999 **
 media-gfx/gimp ~ppc
 media-gfx/mypaint-brushes **
 # GIMP 3: its brush engine is only test-keyworded for PowerPC.

@@ -10,3 +10,8 @@ games-fps/doom-data
 # later (Skia, JavaScriptCore) are broken there. G4 Linux stays on WebKitGTK 2.52 (see
 # package.accept_keywords), which works on PowerPC, so the App Store's feed reader can use it.
 net-news/liferea
+
+# Gentoo masks Audacity on big-endian (bug 891517): its projects were written in the wrong byte
+# order there. G4 Linux's own recipe has a patch that writes and reads them as everywhere else;
+# only that one, so no later one of Gentoo's comes without it.
+=media-sound/audacity-3.7.8-r1
