@@ -34,10 +34,40 @@ static void check(gboolean ok, const char *what)
 		failed++;
 }
 
+/* A film's window is as large as the picture mpv puts in it, on each screen: no black line at an edge. */
+static gboolean windows_fit(void)
+{
+	static const int films[][2] = {{854, 480}, {853, 480}, {640, 360}, {1280, 720}, {1920, 1080}, {1024, 576}, {720, 540}, {1920, 800}, {1280, 534}};
+	static const int screens[][2] = {{1024, 680}, {1152, 680}, {1280, 766}, {1440, 810}, {1680, 962}};   /* (without the menu bar and the Dock) */
+	gboolean ok = TRUE;
+	for (guint s = 0; s < G_N_ELEMENTS(screens); s++)
+		for (guint f = 0; f < G_N_ELEMENTS(films); f++) {
+			int w = films[f][0], h = films[f][1], W, H;
+			double most_w = screens[s][0] * .8, most_h = screens[s][1] * .8;
+			player_window_size(w, h, most_w, most_h, &W, &H);
+			/* mpv 0.42, aspect_calc_panscan() */
+			int pw = W, ph = (float)W / w * h;
+			if (ph > H || ph < h) {
+				int less = (float)H / h * w;
+				if (less <= W) {
+					ph = H;
+					pw = less;
+				}
+			}
+			gboolean within = W <= w && H <= h && W <= most_w && H <= most_h, large = W == w || W + 4 > most_w || H + 1 > most_h;
+			if (pw != W || ph != H || !within || !large) {
+				printf("      %d x %d on %d x %d: a window of %d x %d, a picture of %d x %d\n", w, h, screens[s][0], screens[s][1], W, H, pw, ph);
+				ok = FALSE;
+			}
+		}
+	return ok;
+}
+
 static int self_test(void)
 {
 	g_autofree char *a = time_words(65, FALSE), *b = time_words(3723, FALSE), *c = time_words(59.6, TRUE);
 	check(!strcmp(a, "1:05") && !strcmp(b, "1:02:03") && !strcmp(c, "0:01:00"), "Times in words: 1:05, 1:02:03");
+	check(windows_fit(), "A film's window is as large as its picture");
 	g_autofree char *disc = g_dir_make_tmp("g4-videos-dvd-XXXXXX", NULL);
 	g_autofree char *ts = g_build_filename(disc, "VIDEO_TS", NULL);
 	g_mkdir(ts, 0755);
