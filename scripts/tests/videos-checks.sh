@@ -81,6 +81,8 @@ key ctrl+w
 F="$H/Videos/DVD Concert.mpg"
 play "$F"
 check "the DVD's MPEG-2 opens and plays ($(grep -a -o 'drawn by [A-Za-z0-9 ]*' $T/play.log | tail -1))" 'grep -aq "DVD Concert: playing" $T/play.log'
+until_true 'said "off it goes"' 30
+check "...once its window has its size, not before" 'grep -a -o "playing, [0-9]* ms\|off it goes" $T/play.log | tr "\n" " " | grep -q "^playing, [0-9]* ms off it goes $"'
 scripts=$(cat /proc/$($S pid)/task/*/comm 2> /dev/null | grep -c "^lua/")
 check "...with none of mpv's own scripts running (${scripts})" '[ "$scripts" = 0 ]'
 WID=$($S x xdotool search --name "^DVD Concert$" | head -1)
