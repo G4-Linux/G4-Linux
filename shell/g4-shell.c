@@ -5994,6 +5994,7 @@ static GtkWidget *panel(const char *role)
 #include "keynav.h"
 #include "dockhide.h"
 #include "backup.h"
+#include "diskcheck.h"
 
 static void make_bar(void)
 {
@@ -6930,6 +6931,7 @@ int main(int argc, char **argv)
 	ready_begin();                        /* the Dock's programs started ahead of time, if that's on (ready.h) */
 	tick(NULL);
 	g_timeout_add_seconds(5, tick, NULL);
+	g_timeout_add_seconds(g_getenv("G4_DISK_ERRORS") ? 2 : 20, disk_look, NULL);       /* (diskcheck.h) */
 	g_timeout_add_seconds(2, trust_applications, GINT_TO_POINTER(0));
 	g_timeout_add(1500, welcome_once, NULL);
 	wifi_start();

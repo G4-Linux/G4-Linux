@@ -299,6 +299,7 @@ screen-sizes.sh                look   -    shell
 session-order.sh               quick  120  shell,branding/desktop/g4-session
 session-shell.sh               quick  60   shell,branding/desktop/g4-session
 shell-help-note.sh             test   300  shell/g4-shell.c,shell/notify.h
+shell-disk-check.sh            test   300  shell/diskcheck.h,kernel/patches/linux
 shell-otherbus.sh              test   300  shell
 shell-still.sh                 test   300  shell
 shell-u27.sh                   look   -    shell
