@@ -33,6 +33,8 @@
 #                      several: the first one's build of a package wins
 #   G4_STORE_CONF=FILE another list than shell/store.conf
 #   G4_KEYWORDS=FILE   other keywords than our profile's
+#   G4_STORE_ENTRIES=FILE  also writes down there, as JSON, which entries for Launchpad and which icons
+#                      each app would bring to a Mac (for store-names.py)
 #   G4_IMAGE_VDB=DIR   the disc's installed-package database ($WORK/image-root/var/db/pkg)
 #   G4_BUILDROOT_VDB=DIR  the build root's (its var/db/pkg); "none": not the release's choice
 #                      (packages that are only being tried, not in the build root yet)
@@ -43,7 +45,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/forge/lib.sh"
 python3 - "${STORE_PKGDIR:-$WORK/binpkgs}" "${G4_IMAGE_VDB:-$WORK/image-root/var/db/pkg}" \
 	"${G4_BUILDROOT_VDB:-$BR/var/db/pkg}" "$ROOT/overlay" "${G4_STORE_CONF:-$ROOT/shell/store.conf}" "$@" <<'PY'
-import functools, os, re, shlex, subprocess, sys, tarfile
+import functools, json, os, re, shlex, subprocess, sys, tarfile
 
 pkgdir, vdb, brvdb, overlay, conf, atoms = *sys.argv[1:6], sys.argv[6:]
 release = atoms == ["--release"]
@@ -281,7 +283,7 @@ UNPACK = {".zst": ["zstd", "-dcq"], ".xz": ["xz", "-dc"], ".bz2": ["bzip2", "-dc
 @functools.cache
 def files_of(path):
     """what a package (.gpkg.tar) installs: {path: a link's target, or whether it can be run}, and
-    its entries for Launchpad, {path: text}"""
+    its entries for Launchpad, {path: text} (G4 Linux's own packages put theirs into /Applications at once)"""
     files, entries = {}, {}
     with tarfile.open(path) as whole:
         inner = next(m for m in whole if os.path.basename(m.name).startswith("image.tar"))
@@ -297,7 +299,7 @@ def files_of(path):
                 files[name] = os.path.normpath(os.path.join(os.path.dirname(name), m.linkname))
             elif not m.isdir():
                 files[name] = bool(m.mode & 0o111)
-                if m.isfile() and re.match(r"/usr/(local/)?share/applications/.*\.desktop$", name):
+                if m.isfile() and re.match(r"/(usr/(local/)?share/applications|Applications)/.*\.desktop$", name):
                     entries[name] = image.extractfile(m).read().decode("utf-8", "replace")
     out.stdout.read()
     if out.wait() or part.wait():
@@ -364,6 +366,16 @@ def look(pkg, command, brought):
     if dead and not alive:
         wrong.append("it would have no entry in Launchpad: none of its own starts a program that's there")
     return wrong, notes
+
+def written_down(name, pkg, brought):
+    """an app's line in G4_STORE_ENTRIES: {entry's path: [its package, text]}, and the icons' paths"""
+    entries, icons = {}, []
+    for e in brought.values():
+        at = next((p for d in pkgdir.split(":") if os.path.exists(p := os.path.join(d, e.get("PATH", "?")))), None)
+        f, d = files_of(at) if at else ({}, {})
+        entries.update({path: [cp_of_cpv(e["CPV"]), text] for path, text in d.items()})
+        icons += [p for p in f if p.startswith(("/usr/share/icons/", "/usr/share/pixmaps/"))]
+    return {"app": name, "package": pkg, "on the disc": pkg in on_disc, "entries": entries, "icons": icons}
 
 def rebuilt(dep):
     """packages the disc has, but without a USE flag that a dependency asks for (net-libs/ngtcp2[gnutls]): Portage
@@ -462,16 +474,20 @@ for atom in atoms:
             problem([atom], f"{atom}: {so}, needed by {', '.join(who)}, is neither on the disc nor declared")
     else:
         print(f"ok    {atom}: {len(brought)} packages a Mac takes, all they depend on, and every library they need, on the disc or with them")
-dead = 0
+dead, down = 0, []
 for name, pkg, command in opens:
     if pkg not in brings and pkg not in on_disc:
         continue        # (no package: said above, or not made yet)
     wrong, notes = look(pkg, command, brings.get(pkg, {}))
+    down.append(written_down(name, pkg, brings.get(pkg, {})))
     for text in wrong:
         dead += problem([pkg], f"[{name}] {pkg}: {text}")
     for text in notes:
         print(f"NOTE  [{name}] {pkg}: {text}")
 print(f"{len(opens)} apps in the list, {dead} that couldn't be opened")
+if os.environ.get("G4_STORE_ENTRIES"):
+    with open(os.environ["G4_STORE_ENTRIES"], "w") as f:
+        json.dump(down, f)
 old = 0
 for (cp, slot), (e, who) in sorted(asked.items()) if brvdb != "none" else ():
     why = older_taken(e)
