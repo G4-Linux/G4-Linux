@@ -4,5 +4,5 @@
 	<maintainer type="project">
 		<name>G4 Linux</name>
 	</maintainer>
-	<longdescription>Six of XScreenSaver's OpenGL screen savers (3D Pipes, Atlantis, Boing Ball, Digital Rain, Moebius Gears and Earth) for G4 Linux's lock screen, without XScreenSaver itself</longdescription>
+	<longdescription>Five of XScreenSaver's OpenGL screen savers (3D Pipes, Atlantis, Boing Ball, Digital Rain and Moebius Gears) for G4 Linux's lock screen, without XScreenSaver itself</longdescription>
 </pkgmetadata>

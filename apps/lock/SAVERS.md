@@ -32,7 +32,8 @@ OpenGL=no
 basic session started with Shift held at the login screen, or the
 `g4linux.graphics=safe`, `basic` or `soft` start-up modes) the saver isn't run:
 `drift` runs instead, which needs no 3D. So does it when the chosen saver isn't
-installed. (If `drift` isn't there either, the screen goes black.)
+installed. (If `drift` isn't there either, the screen goes black.) System Settings
+shows it in grey then, with the reason, and it can't be chosen.
 
 ## Choosing one
 
