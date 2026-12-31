@@ -1,0 +1,300 @@
+Projects that open on every computer, from a big-endian one
+
+An .aup3 project is meant to be little-endian. Audacity wrote its integers so on any machine,
+but the sound and its two summaries, strings and floating point numbers went in as the machine
+has them. A project from a PowerPC Mac would have opened nowhere else, nor one from elsewhere
+here. All of them are now swapped when they are written and when they are read, on big-endian
+machines alone: nothing changes on the others. (Audacity's own #error for this never came:
+nothing gives C++ the WORDS_BIGENDIAN that CMake finds out. The guess at a raw file's format
+has the same mistake, and asks wxWidgets instead.)
+
+The part that keeps projects at audio.com is not done: G4 Linux builds Audacity without it.
+
+--- a/libraries/lib-project-file-io/ProjectSerializer.cpp
++++ b/libraries/lib-project-file-io/ProjectSerializer.cpp
+@@ -22,6 +22,7 @@
+ #include <codecvt>
+ #include <locale>
+ #include <deque>
++#include <vector>
+ 
+ #include <wx/log.h>
+ 
+@@ -53,7 +54,8 @@
+ // To save space, each name (attribute or element) encountered is stored in
+ // the name dictionary and replaced with the assigned 2-byte identifier.
+ //
+-// All strings are in native unicode format, 2-byte or 4-byte.
++// All strings are in native unicode format, 2-byte or 4-byte, and all numbers
++// and characters are little-endian, whichever machine writes them.
+ //
+ // All name "lengths" are 2-byte signed, so are limited to 32767 bytes long.
+ // All string/data "lengths" are 4-byte signed.
+@@ -123,8 +125,8 @@
+ //    "Oh no!  I'm mixed-endian!" );
+ 
+ // Functions that can read and write native integer types to a canonicalized
+-// little-endian file format.  (We don't bother to do the same for floating
+-// point numbers.)
++// little-endian file format.  (Floating point numbers and characters have
++// functions of their own below.)
+ 
+ // Write native little-endian to little-endian file format
+ template <typename Number>
+@@ -182,6 +184,37 @@
+ static const auto ReadLongLong =
+    IsLittleEndian() ? &ReadLittleEndian<LongLong> : &ReadBigEndian<LongLong>;
+ 
++// Floating point numbers go to and from the little-endian file format as bytes:
++// they are never held in a floating point register with their bytes reversed
++template <typename Number> void WriteFloating(MemoryStream& out, Number value)
++{
++   unsigned char bytes[sizeof(value)];
++   CopyLittleEndian(bytes, &value, sizeof(value), sizeof(value));
++   out.AppendData(bytes, sizeof(bytes));
++}
++
++template <typename Number> Number ReadFloating(BufferedStreamReader& in)
++{
++   unsigned char bytes[sizeof(Number)] {};
++   in.Read(bytes, sizeof(bytes));
++   Number result;
++   CopyLittleEndian(&result, bytes, sizeof(result), sizeof(result));
++   return result;
++}
++
++// Strings are written in this build's characters, which are little-endian too
++void WriteCharacters(MemoryStream& out, const wxString& value, size_t bytes)
++{
++   if (IsLittleEndian() || sizeof(wxStringCharType) == 1) {
++      out.AppendData(value.wx_str(), bytes);
++      return;
++   }
++   std::vector<unsigned char> swapped(bytes);
++   CopyLittleEndian(
++      swapped.data(), value.wx_str(), bytes, sizeof(wxStringCharType));
++   out.AppendData(swapped.data(), bytes);
++}
++
+ // Functions to read and write certain lengths -- maybe we will change
+ // our choices for widths or signedness?
+ 
+@@ -391,7 +424,7 @@
+ 
+    const Length len = value.length() * sizeof(wxStringCharType);
+    WriteLength( mBuffer, len );
+-   mBuffer.AppendData(value.wx_str(), len);
++   WriteCharacters( mBuffer, value, len );
+ }
+ 
+ void ProjectSerializer::WriteAttr(const wxString & name, int value)
+@@ -439,7 +472,7 @@
+    mBuffer.AppendByte(FT_Float);
+    WriteName(name);
+ 
+-   mBuffer.AppendData(&value, sizeof(value));
++   WriteFloating( mBuffer, value );
+    WriteDigits( mBuffer, digits );
+ }
+ 
+@@ -448,7 +481,7 @@
+    mBuffer.AppendByte(FT_Double);
+    WriteName(name);
+ 
+-   mBuffer.AppendData(&value, sizeof(value));
++   WriteFloating( mBuffer, value );
+    WriteDigits( mBuffer, digits );
+ }
+ 
+@@ -458,7 +491,7 @@
+ 
+    Length len = value.length() * sizeof(wxStringCharType);
+    WriteLength( mBuffer, len );
+-   mBuffer.AppendData(value.wx_str(), len);
++   WriteCharacters( mBuffer, value, len );
+ }
+ 
+ void ProjectSerializer::Write(const wxString & value)
+@@ -466,7 +499,7 @@
+    mBuffer.AppendByte(FT_Raw);
+    Length len = value.length() * sizeof(wxStringCharType);
+    WriteLength( mBuffer, len );
+-   mBuffer.AppendData(value.wx_str(), len);
++   WriteCharacters( mBuffer, value, len );
+ }
+ 
+ void ProjectSerializer::WriteName(const wxString & name)
+@@ -491,7 +524,7 @@
+       mDict.AppendByte(FT_Name);
+       WriteUShort( mDict, id );
+       WriteUShort( mDict, len );
+-      mDict.AppendData(name.wx_str(), len);
++      WriteCharacters( mDict, name, len );
+ 
+       mDictChanged = true;
+    }
+@@ -557,7 +590,10 @@
+ 
+       stringsCount++;
+       stringsLength += len;
+-      
++
++      if (mCharSize == 2 || mCharSize == 4)
++         CopyLittleEndian(data, data, len, mCharSize);
++
+       switch (mCharSize)
+       {
+          case 1:
+@@ -634,10 +670,8 @@
+ 
+             case FT_Float:
+             {
+-               float val;
+-
+                id = ReadUShort( in );
+-               in.Read(&val, sizeof(val));
++               const auto val = ReadFloating<float>( in );
+                /* int dig = */ReadDigits(in);
+ 
+                adapter.WriteAttr(Lookup(id), val);
+@@ -646,10 +680,8 @@
+ 
+             case FT_Double:
+             {
+-               double val;
+-
+                id = ReadUShort( in );
+-               in.Read(&val, sizeof(val));
++               const auto val = ReadFloating<double>( in );
+                /*int dig = */ReadDigits(in);
+ 
+                adapter.WriteAttr(Lookup(id), val);
+--- a/libraries/lib-project-file-io/SqliteSampleBlock.cpp
++++ b/libraries/lib-project-file-io/SqliteSampleBlock.cpp
+@@ -13,6 +13,7 @@
+ 
+ #include "BasicUI.h"
+ #include "DBConnection.h"
++#include "MemoryX.h"
+ #include "ProjectFileIO.h"
+ #include "SampleFormat.h"
+ #include "AudioSegmentSampleView.h"
+@@ -131,9 +132,8 @@
+    double mSumMax;
+    double mSumRms;
+ 
+-#if defined(WORDS_BIGENDIAN)
+-#error All sample block data is little endian...big endian not yet supported
+-#endif
++   // The samples and both summaries are little-endian in the project file,
++   // whichever machine wrote it; see Commit() and GetBlob()
+ };
+ 
+ // Silent blocks use nonpositive id values to encode a length
+@@ -679,11 +679,26 @@
+     */
+    wxASSERT(destformat == floatSample || destformat == srcformat);
+ 
+-   CopySamples(src + srcoffset,
+-               srcformat,
+-               (samplePtr) dest,
+-               destformat,
+-               minbytes / SAMPLE_SIZE(srcformat));
++   if (IsLittleEndian())
++      CopySamples(src + srcoffset,
++                  srcformat,
++                  (samplePtr) dest,
++                  destformat,
++                  minbytes / SAMPLE_SIZE(srcformat));
++   else if (destformat == srcformat)
++      CopyLittleEndian(
++         dest, src + srcoffset, minbytes, SAMPLE_SIZE(srcformat));
++   else {
++      // The bytes are SQLite's own, and not to be changed where they are
++      SampleBuffer native(minbytes / SAMPLE_SIZE(srcformat), srcformat);
++      CopyLittleEndian(
++         native.ptr(), src + srcoffset, minbytes, SAMPLE_SIZE(srcformat));
++      CopySamples(native.ptr(),
++                  srcformat,
++                  (samplePtr) dest,
++                  destformat,
++                  minbytes / SAMPLE_SIZE(srcformat));
++   }
+ 
+    dest = ((samplePtr) dest) + minbytes;
+ 
+@@ -774,6 +789,16 @@
+ 
+    auto db = DB();
+    int rc;
++
++   if (!IsLittleEndian()) {
++      // Swapped where they are: they have been summed up, and are let go below
++      CopyLittleEndian(mSummary256.get(), mSummary256.get(),
++         mSummary256Bytes, SAMPLE_SIZE(floatSample));
++      CopyLittleEndian(mSummary64k.get(), mSummary64k.get(),
++         mSummary64kBytes, SAMPLE_SIZE(floatSample));
++      CopyLittleEndian(mSamples.get(), mSamples.get(),
++         mSampleBytes, SAMPLE_SIZE(mSampleFormat));
++   }
+ 
+    // Prepare and cache statement...automatically finalized at DB close
+    sqlite3_stmt *stmt = Conn()->Prepare(DBConnection::InsertSampleBlock,
+--- a/libraries/lib-utility/MemoryX.h
++++ b/libraries/lib-utility/MemoryX.h
+@@ -14,6 +14,7 @@
+ #include <limits>
+ 
+ #include <cstdint>
++#include <cstring>
+ 
+ /*
+  * ArrayOf<X>
+@@ -399,6 +400,36 @@
+ 
+    // Unreachable
+    return value;
++}
++
++//! Copy numbers with their bytes reversed; to and from may be the same place
++template <typename IntType>
++inline void CopySwappedInts(void* to, const void* from, size_t count) noexcept
++{
++   auto out = static_cast<unsigned char*>(to);
++   auto in = static_cast<const unsigned char*>(from);
++   for (; count > 0; --count, in += sizeof(IntType), out += sizeof(IntType)) {
++      // through memcpy, as nothing is known of the alignment
++      IntType value;
++      std::memcpy(&value, in, sizeof(value));
++      value = SwapIntBytes(value);
++      std::memcpy(out, &value, sizeof(value));
++   }
++}
++
++//! Copy numbers of the given width (1, 2, 4 or 8 bytes) between this machine's
++//! byte order and the little-endian one of project files, in either direction
++inline void CopyLittleEndian(
++   void* to, const void* from, size_t bytes, size_t width) noexcept
++{
++   if (!IsLittleEndian() && width == 2)
++      CopySwappedInts<std::uint16_t>(to, from, bytes / width);
++   else if (!IsLittleEndian() && width == 4)
++      CopySwappedInts<std::uint32_t>(to, from, bytes / width);
++   else if (!IsLittleEndian() && width == 8)
++      CopySwappedInts<std::uint64_t>(to, from, bytes / width);
++   else if (to != from)
++      std::memcpy(to, from, bytes);
+ }
+ 
+ #endif // __AUDACITY_MEMORY_X_H__
+--- a/src/import/RawAudioGuess.cpp
++++ b/src/import/RawAudioGuess.cpp
+@@ -122,7 +122,7 @@
+       dataSize -= std::min(dataSize, offset);
+    }
+ 
+-   #if WORDS_BIGENDIAN
++   #if wxBYTE_ORDER == wxBIG_ENDIAN
+    swap = !bigendian;
+    #else
+    swap = bigendian;

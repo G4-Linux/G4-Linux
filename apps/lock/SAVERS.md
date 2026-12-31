@@ -5,7 +5,7 @@ the Mac is left alone. It draws into a window the lock screen gives it, and that
 all it does: it never sees the keyboard, the pointer or the password, and nothing it
 does can unlock the screen or keep it from locking. The lock screen brings one, `drift`
 (the wallpaper, drifting slowly), in `apps/lock/savers/drift.c`: a short example of
-everything below. G4 Linux's own 3D ones (Aurora, the default; Southern Cross, Glass G4)
+everything below. G4 Linux's own 3D ones (Aurora, the default; Southern Cross, Glass G4, Flurry)
 and Photos are in `apps/savers`, sharing `saver.c`.
 
 ## Where it lives
