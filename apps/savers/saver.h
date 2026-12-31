@@ -2,7 +2,7 @@
 /* saver.h: what G4 Linux's own screen savers share (saver.c does the work).
  *
  * Each saver is a program of its own (aurora.c, southern-cross.c, glass-g4.c,
- * photos.c) run by the lock screen as apps/lock/SAVERS.md says. It fills
+ * flurry.c, photos.c) run by the lock screen as apps/lock/SAVERS.md says. It fills
  * in a SaverInfo and hands it to saver_main(), which does the rest: the window it's
  * given (or one of its own, to try it), OpenGL on it, thirty frames a second at
  * most in step with the screen, the costs with --debug, and a gentler version drawn
@@ -34,6 +34,7 @@ typedef struct {
 	const char *name;       /* the program's name: "aurora" */
 	const char *title;      /* what people call it: "Aurora" */
 	bool depth;             /* wants a depth buffer */
+	bool keep;              /* draws over its last frame: that stays in the back buffer (S.copy_present) */
 
 	/* With OpenGL. start() is called once the context is current, with S filled in;
 	 * false means it can't run on this chip (the gentle version then). resize() is

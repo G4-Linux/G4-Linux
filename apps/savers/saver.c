@@ -755,6 +755,14 @@ static bool gl_setup(void)
 		interval_mesa = mesa;
 	if (has(glx, "GLX_MESA_copy_sub_buffer"))
 		copy_sub = (PFNGLXCOPYSUBBUFFERMESAPROC)glXGetProcAddress((const GLubyte *)"glXCopySubBufferMESA");
+	/* Two buffers swapped would each hold every other frame: one that's drawn over the
+	 * last has to be copied to the window instead. */
+	if (I->keep && !copy_sub) {
+		why_not = "OpenGL here can't show a frame and keep it";
+		return false;
+	}
+	if (I->keep)
+		S.copy_present = interval > 0 ? interval : 1;
 	if (has(glx, "GLX_OML_sync_control")) {
 		wait_msc = (PFNGLXWAITFORMSCOMLPROC)glXGetProcAddress((const GLubyte *)"glXWaitForMscOML");
 		sync_values = (PFNGLXGETSYNCVALUESOMLPROC)glXGetProcAddress((const GLubyte *)"glXGetSyncValuesOML");
