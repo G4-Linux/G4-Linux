@@ -594,6 +594,20 @@ static void hang_up(int fd)
 		close(c);
 }
 
+/* A letter with Command pressed in a window. */
+static gboolean command(GtkWidget *d, guint k)
+{
+	GdkEvent *e = gdk_event_new(GDK_KEY_PRESS);
+	e->key.window = g_object_ref(gtk_widget_get_window(d));
+	e->key.send_event = TRUE;
+	e->key.state = GDK_CONTROL_MASK;
+	e->key.keyval = k;
+	gdk_event_set_device(e, gdk_seat_get_keyboard(gdk_display_get_default_seat(gtk_widget_get_display(d))));
+	gboolean taken = gtk_widget_event(d, e);
+	gdk_event_free(e);
+	return taken;
+}
+
 /* The Add Account sheet closed (Esc) while Mail is signing in. */
 static int s_setup(int n)
 {
@@ -640,6 +654,7 @@ static int s_setup(int n)
 			}
 		}
 		check(!gtk_widget_get_sensitive(gtk_dialog_get_widget_for_response(GTK_DIALOG(d), 1)), "signing in to a server that says nothing");
+		check(command(d, GDK_KEY_q) && sheet() == d, "Command-Q waits for the answer");
 		gtk_window_close(GTK_WINDOW(d));
 		return 4;
 	case 4:
@@ -664,6 +679,36 @@ static int s_setup(int n)
 		check(!sheet(), "then it closes");
 	}
 	return DONE;
+}
+
+/* Command-W and Command-Q in the Add Account sheet: the one closes it, the other ends Mail. */
+static gboolean asked_to_end;
+
+static int s_setup_keys(int n)
+{
+	static GtkWidget *d;
+	switch (n) {
+	case 0: case 2:
+		setup_account_sheet(main_window);
+		return n + 1;
+	case 1:
+		if (!(d = sheet()))
+			return 1;
+		check(!command(d, GDK_KEY_e) && sheet() == d, "another letter with Command stays the sheet's own");
+		check(command(d, GDK_KEY_w) && !sheet() && main_window, "Command-W closes the sheet, and Mail stays");
+		return 2;
+	case 3:
+		if (!(d = sheet()))
+			return 3;
+		asked_to_end = TRUE;
+		check(command(d, GDK_KEY_q) && !sheet(), "Command-Q closes it too");
+	}
+	return ENDS;
+}
+
+static void s_setup_keys_after(void)
+{
+	check(asked_to_end, "and Mail has ended");
 }
 
 /* A message in the Outbox opened to change it, and closed as it was. */
@@ -819,6 +864,7 @@ static const struct {
 	{"signature", s_signature, NULL},
 	{"twice", s_twice, NULL},
 	{"setup", s_setup, NULL},
+	{"setup-keys", s_setup_keys, s_setup_keys_after},
 	{"outbox", s_outbox, NULL},
 	{"off", s_off, s_off_after},
 	{"closed", s_closed, NULL},
