@@ -429,6 +429,10 @@ Tools: overlay/.shchk/jsperf (not published).
              process the window ended that process when a frame from another site went that had looked at navigator.locks, or asked
              for a lock: it took the message for one a page may not send. Now it looks first at what the process has loaded.
              The function is the same as in 2.54.5. No switch.
+0306         ours: Option with Left or Right goes to the page before or after only if the page has no use for it, as where nothing is
+             written. WebKit's window counts each arrow key as handled; this one it now gives back to the program when the page has
+             left it over. And a page doesn't scroll sideways with it, or change a slider, a radio button, a menu or a date. The
+             Browser needs it for going back with that key. No switch. scripts/tests/browser-option-arrows.py
 
 Styles, tested
 --------------
