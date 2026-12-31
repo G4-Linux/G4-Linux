@@ -764,7 +764,9 @@ static gboolean command(GtkWidget *d, guint k)
 	return taken;
 }
 
-/* The Add Account sheet closed (Esc) while Mail is signing in. */
+/* The Add Account sheet closed while Mail is signing in: by Command-W, or by Command-Q, which ends Mail. */
+static gboolean asked_to_end, to_quit;
+
 static int s_setup(int n)
 {
 	static int fd, waited;
@@ -800,13 +802,14 @@ static int s_setup(int n)
 			}
 		}
 		check(!gtk_widget_get_sensitive(gtk_dialog_get_widget_for_response(GTK_DIALOG(d), 1)), "signing in to a server that says nothing");
-		check(command(d, GDK_KEY_q) && sheet() == d, "Command-Q waits for the answer");
-		gtk_window_close(GTK_WINDOW(d));
+		if (to_quit) {
+			asked_to_end = TRUE;
+			check(command(d, GDK_KEY_q) && !sheet(), "Command-Q doesn't wait for the server");
+			return ENDS;
+		}
+		check(command(d, GDK_KEY_w) && !sheet(), "Command-W doesn't wait for the server");
 		return 4;
 	case 4:
-		if (sheet() && ++waited < 20)
-			return 4;
-		check(!sheet(), "closing the sheet doesn't wait for the server");
 		g_unix_set_fd_nonblocking(fd, TRUE, NULL);
 		check(close(accept(fd, NULL, NULL)) == 0, "the server hangs up");
 		return 5;
@@ -910,7 +913,11 @@ static int s_only_pop(int n)
 }
 
 /* Command-W and Command-Q in the Add Account sheet: the one closes it, the other ends Mail. */
-static gboolean asked_to_end;
+static int s_setup_quit(int n)
+{
+	to_quit = TRUE;
+	return s_setup(n);
+}
 
 static int s_setup_keys(int n)
 {
@@ -1095,6 +1102,7 @@ static const struct {
 	{"pop3", s_pop3, NULL},
 	{"only-pop", s_only_pop, NULL},
 	{"setup-keys", s_setup_keys, s_setup_keys_after},
+	{"setup-quit", s_setup_quit, s_setup_keys_after},
 	{"outbox", s_outbox, NULL},
 	{"off", s_off, s_off_after},
 	{"closed", s_closed, NULL},
