@@ -89,6 +89,7 @@ tmpfiles.sh                    quick  60   branding/system/g4linux.tmpfiles
 tls-settings-update.sh         test   300  branding/system/g4-setup,branding/system/gnutls.config
 update-e2e.sh                  hand   -    forge/release.sh           # the image and a release's packages; forge/release.sh runs it
 update-from-disc.sh            hand   -    forge/release.sh,installer/g4-update       # VERSION N: a release, a disc, and an hour
+update-from-disc-kept.sh       quick  30   scripts/tests/update-from-disc.sh
 update-image.sh                hand   -    forge/update-image.py,installer/g4-update-image,installer/g4-update       # RELEASE REVISION FROM: a release, a Mac kept by update-from-disc.sh, and hours
 update-image-break.py          part   -    update-image.sh,update-image-time.sh
 update-image-compare.py        part   -    update-image.sh
