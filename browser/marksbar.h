@@ -85,7 +85,7 @@ static GtkWidget *bar_button(Browser *b, const char *line)
 	return it;
 }
 
-/* Buttons for the bookmarks that have none yet, until the row is wider than there's room for: one costs a G4 some 3 ms,
+/* Buttons for the bookmarks that have none yet, until the row is wider than there's room for: one costs a G4 some 2 ms,
  * and most of 30 wouldn't be seen. */
 static void bar_make_enough(Browser *b)
 {
