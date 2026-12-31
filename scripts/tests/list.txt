@@ -590,6 +590,7 @@ browser-lib.sh                 part   -    browser-sites.sh,browser_test.py
 browser-light-sites.py         quick  60   browser                    # --online: whether the light editions are still there
 browser-light-way.py           test   900  browser
 browser-links-ahead.py         quick  60   browser
+browser-long-load.py           test   300  browser,forge/portage/patches       # BROWSER=PATH with our engine, on an X server; without, nothing
 browser-no-answer.py           test   900  browser
 browser-option-arrows.py       test   300  browser,apps/settings/appearance-module.c,forge/portage/patches       # BROWSER=PATH with our engine; without, five of its rounds are left out
 browser-page-ends.c            part   -    browser-page-ends.py,browser-page-ends-g4.sh
