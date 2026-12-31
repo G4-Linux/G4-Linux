@@ -132,7 +132,9 @@ def turns(slow):
     order("Shift let go first", ("down Shift", D[0], "keyup Shift", D[0], D[1]), ("down Shift", D[0], "keyup Shift", D[1])); fresh(slow + "-frame", body); begin = len(state["log"]); hold("Down"); time.sleep(1); order("the focus goes to a frame", D, (D[0], D[0], D[1]))
 
 
+def repeats(after): x.XkbSetAutoRepeatRate(d, 0x100, int(after), int(EVERY * 1000)); x.XSync(d, 0)
 def other():   # "x+" is a press, "x~" its repeats, "x-" its end
+    repeats(300 * LONG)   # (three of the rounds let go before a key repeats)
     def of(what, want, *steps):
         fresh("0", *steps[0]); begin = len(state["log"]); steps = steps[1:]
         for name, on, wait in steps: (send(name, on) if name else on()); time.sleep(wait * LONG)
@@ -145,7 +147,7 @@ def other():   # "x+" is a press, "x~" its repeats, "x-" its end
     of("Shift is pressed and let go meanwhile", "ArrowDown+ ArrowDown~ Shift+ ArrowDown~ Shift- ArrowDown~ ArrowDown-", [body], ("Down", 1, .8), ("Shift_L", 1, .6), ("Shift_L", 0, .6), ("Down", 0, .3))
     of("a letter is held, and the one before let go", "b+ a+ b- a~ a-", [field], ("b", 1, .06), ("a", 1, .06), ("b", 0, .8), ("a", 0, .3))
     of("a key's end goes to the address box", "ArrowDown+ Control+ ArrowDown+ ArrowDown-", [body], ("Down", 1, .1), ("Control_L", 1, .05), ("l", 1, .1), ("l", 0, .05), ("Control_L", 0, .05), ("Down", 0, .3), (None, lambda: click(*body), .3), ("Down", 1, .1), ("Down", 0, .3))
-    of("a key's end goes to a menu", "space+ Escape- space+ Escape-", [editor, ("Tab",)], ("space", 1, .2), ("space", 0, .3), ("Escape", 1, .1), ("Escape", 0, .4), ("space", 1, .2), ("space", 0, .3), ("Escape", 1, .1), ("Escape", 0, .4))
+    of("a key's end goes to a menu", "space+ Escape- space+ Escape-", [editor, ("Tab",)], ("space", 1, .2), ("space", 0, .3), ("Escape", 1, .1), ("Escape", 0, .4), ("space", 1, .2), ("space", 0, .3), ("Escape", 1, .1), ("Escape", 0, .4)); repeats(300)
 
 
 if not B and subprocess.run(["pkg-config", "--exists", "webkit2gtk-4.1", "libsoup-3.0", "libxml-2.0", "gtk+-3.0"]).returncode: print("needs WebKitGTK's headers"); sys.exit(2)
@@ -155,7 +157,7 @@ try:
         B = T + "/g4-browser"; flags = subprocess.run(["pkg-config", "--cflags", "--libs", "webkit2gtk-4.1", "libsoup-3.0", "libxml-2.0", "gtk+-3.0", "x11"], capture_output=True, text=True, check=True).stdout.split()
         subprocess.run(["gcc", "-O1", "-w", f"-I{ROOT}/browser", "-o", B, f"{ROOT}/browser/g4-browser.c", f"{ROOT}/browser/reader.c", *flags, "-lm"], check=True)
     x, t = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXtst.so.6"); x.XOpenDisplay.restype = ctypes.c_void_p; x.XStringToKeysym.restype = ctypes.c_ulong; d = ctypes.c_void_p(x.XOpenDisplay(None)); now = ctypes.c_ulong(0)
-    x.XkbGetAutoRepeatRate(d, 0x100, ctypes.byref(delay), ctypes.byref(interval)); x.XkbSetAutoRepeatRate(d, 0x100, 300, int(EVERY * 1000)); x.XSync(d, 0)
+    x.XkbGetAutoRepeatRate(d, 0x100, ctypes.byref(delay), ctypes.byref(interval)); repeats(300)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pages); threading.Thread(target=server.serve_forever, daemon=True).start()
     env = dict(os.environ, HOME=H, XDG_CONFIG_HOME=H + "/.config", XDG_CACHE_HOME=H + "/.cache", XDG_DATA_HOME=H + "/.local/share")
     p = subprocess.Popen([B, f"http://127.0.0.1:{server.server_port}/0"], env=env, stdout=subprocess.DEVNULL, stderr=open(os.environ.get("ERR", "/dev/null"), "w"))
