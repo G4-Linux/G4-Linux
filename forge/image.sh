@@ -337,6 +337,7 @@ echo "$EDITION" | sudo tee "$IMG/etc/g4linux-edition" >/dev/null
 sudo rm -rf "$IMG/usr/lib/distcc" "$IMG/etc/distcc"
 # Documentation (Gentoo keeps it compressed, so it costs its full size on the
 # disc) and translations other than English.
+# (Whatever is left out from here on belongs in NOT_ON_DISCS too, forge/update-image.py: else an update as one image isn't for these Macs.)
 log "Removing documentation and translations other than English"
 sudo find "$IMG/usr/share/doc" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 sudo rm -rf "$IMG"/usr/share/info/* "$IMG"/usr/share/gtk-doc/*

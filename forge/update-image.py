@@ -10,7 +10,8 @@ here, so that a Mac needn't work it out again (installer/g4-update-image puts it
 
   OUT/image-2027-u22-from-u21-up.list       (JSON, packed with zstd) what the update changes: for each file its path,
                 kind, mode, owner, what it may be before (MD5, as in Portage's own lists) and what it is
-                after; what goes; the packages; which of the system's lists are made again at the end
+                after; the folders they're in; what goes; the packages; whose numbers and which links it goes
+                by; which of the system's lists are made again at the end
   OUT/image-2027-u22-from-u21-up.data       the new files' contents one after another, packed with zstd,
                 then the package database's new entries. The list has its size and SHA-256.
 
@@ -76,11 +77,16 @@ STEPS = {
     "fcf737e88d427898": (),                     # ... after removing: that list goes only if no GTK 3 is left
     "35c97dabf9e01d66": ("tmpfiles",),          # branding, after installing: the settings' descriptions, the files that g4linux.conf names, words
     "9c9d81595721d80f": (),                     # pbbuttonsd: only says how to use it
+    "315e1d83cd4f5a85": (),                     # mpv, after installing: lists that hooks_for sees by the path, and words about yt-dlp
     "36ccca0a6f2d28c7": ("help",),              # help, after installing: its service starts with the Mac, and words
     "18fee235cb56a713": (),                     # ... before removing: nothing if another version takes its place (else see UPDATED_ONLY)
 }
 UPDATED_ONLY = {"18fee235cb56a713"}             # these do more for a package that goes for good: it isn't known here then
 PHASES = ("pkg_preinst", "pkg_postinst", "pkg_prerm", "pkg_postrm")
+# What forge/image.sh leaves out of the discs, though the packages have it. A Mac gets it with a package's next update, so which of it is there depends on
+# the disc a Mac began with: of these the image has what's new and what stayed the same, for a Mac that hasn't got it.
+NOT_ON_DISCS = re.compile(r"^/usr/share/(doc|info|gtk-doc|mythes|icons/macOS-White|fonts/urw-fonts|cups)/|^/usr/share/locale/(?!en[/_])|^/usr/lib/(?!gcc/).*\.l?a$"
+                          r"|^/usr/libexec/cups/command/|^/usr/bin/(ippeveprinter|ppdc|ppdhtml|ppdi|ppdmerge|ppdpo|fix-qdf|zlib-flate|qpdf)$")
 
 
 def stop(*why):
@@ -147,16 +153,29 @@ def database(root):
 
 def known_steps(p, phases, unknown, goes=False):
     """What stands at the end for a package's own steps in these phases."""
-    hooks = set()
-    for phase, body in p.steps().items():
-        if phase not in phases:
-            continue
-        calls = [m[1] for l in re.sub(r"\\\n", " ", body).splitlines() if (m := re.match(r"\s*([^\s;]+)", l))]
-        if digest(body) in STEPS and not (goes and digest(body) in UPDATED_ONLY):
+    hooks, steps = set(), p.steps()
+    has = read(p.dir + "/DEFINED_PHASES").split()
+    for phase in phases:
+        body = steps.get(phase)
+        if body is None:
+            # (What it says it has must be there to be read. "-": it has none.)
+            if not has or phase.removeprefix("pkg_") in has:
+                unknown.append((p.cpv, phase, "(it can't be read)"))
+        elif digest(body) in STEPS and not (goes and digest(body) in UPDATED_ONLY):
             hooks.update(STEPS[digest(body)])
-        elif not all(c in KNOWN for c in calls):
+        elif not all(c in KNOWN for c in calls(body)):
             unknown.append((p.cpv, phase, body))
     return hooks
+
+
+QUOTED = re.compile(r"""\\.|'[^']*'|"(?:[^"\\`$]|\\.|\$(?!\())*\"""", re.S)
+CALL = re.compile(r"""\s*([\w.+-]+)(?:\s+[^\s;&|<>()`"']+)*\s*;?\s*""")
+
+
+def calls(body):
+    """What a step calls, if it's nothing but one plain call on each line. For anything else on a line (a second command behind the first, whatever
+    joins them, one whose words are used, something written to a file) there's a None in it."""
+    return [(m := CALL.fullmatch(l)) and m[1] for l in QUOTED.sub("Q", body).splitlines() if l.strip()]
 
 
 def digest(body):
@@ -228,6 +247,15 @@ def tool():
     sys.dont_write_bytecode = True
     spec.loader.exec_module(m)
     return m
+
+
+def people(root, what):
+    """/etc/passwd or /etc/group: {name: number}"""
+    out = {}
+    for l in read(f"{root}/etc/{what}").splitlines():
+        if len(w := l.split(":")) > 2:
+            out.setdefault(w[0], int(w[2]))
+    return out
 
 
 def md5(path):
@@ -318,27 +346,47 @@ def main():
     for p in after.values():
         for path in p.contents:
             owned[real(A, path)] = p.cpv
-    files, dirs, seen, wrong, data = [], [], {}, [], []
-    inodes = {}
+    files, dirs, seen, wrong, data = [], {}, {}, [], []
+    inodes, links, ways = {}, {}, {"/"}
+    users, groups = people(A, "passwd"), people(A, "group")
+
+    def folder(r, whose):
+        """It's there after the update, and so are those it's in: a Mac may lack any of them (NOT_ON_DISCS)."""
+        while r != "/" and r not in dirs:
+            if not os.path.isdir(A + r):
+                if not a.again:
+                    wrong.append(f"{r}, a folder of {whose}, isn't there")
+                return
+            s = os.stat(A + r)
+            dirs[r] = [r, stat.S_IMODE(s.st_mode), s.st_uid, s.st_gid]
+            r = os.path.dirname(r)
+
     for old, p in moves:
         was = {real(B, k): v for k, v in old.contents.items()} if old else {}
         for path, (kind, what, when) in p.contents.items():
+            d = path if kind == "dir" else os.path.dirname(path)
+            folder(real_dir(A, d), p.cpv)
+            while d not in ways:
+                ways.add(d)
+                if os.path.islink(A + (at := real(A, d))):
+                    links[at] = real_dir(A, d)      # (must be so on every Mac)
+                    if real_dir(B, d) != links[at]:
+                        wrong.append(f"{d} leads to another folder than it did")
+                d = os.path.dirname(d)
+            if kind == "dir":
+                continue
             r = real(A, path)
             if r in seen:
-                if kind != "dir":
-                    wrong.append(f"{path} is in {seen[r]} and {p.cpv}")
+                wrong.append(f"{path} is in {seen[r]} and {p.cpv}")
                 continue
             seen[r] = p.cpv
-            if kind == "dir":
-                if not os.path.isdir(B + r):
-                    s = os.stat(A + r)
-                    dirs.append([r, stat.S_IMODE(s.st_mode), s.st_uid, s.st_gid])
-                continue
             if MADE.search(r):
                 continue
             prior = was.get(r)
             if kind == "sym":
                 if not os.path.islink(A + r) or os.readlink(A + r) != what:
+                    if a.again:
+                        continue                    # (as below)
                     wrong.append(f"{path} isn't the link that {p.cpv} brought")
                     continue
                 s = os.lstat(A + r)
@@ -360,7 +408,8 @@ def main():
                 if hashlib.md5(body).hexdigest() != what:
                     wrong.append(f"{path} isn't what {p.cpv}'s own list says")
                     continue
-                e = {"mode": m.mode, "uid": m.uid, "gid": m.gid, "time": when * 10**9, "size": len(body)}
+                # (Whose it is goes by the name, as with Portage.)
+                e = {"mode": m.mode, "uid": users.get(m.uname, m.uid), "gid": groups.get(m.gname, m.gid), "time": when * 10**9, "size": len(body)}
                 x = {}
             else:
                 s = os.lstat(A + r)
@@ -387,7 +436,7 @@ def main():
             e = {"path": r, "kind": "f", "md5": what, "old": prior[1] if prior and prior[0] == "obj" else None, "was": sorted(may), "had": bool(prior), "there": os.path.lexists(B + r)} | e
             if keep:
                 e["keep"] = True
-            elif "same" not in e:
+            if "same" not in e and (not keep or NOT_ON_DISCS.match(r)):
                 e["n"] = len(data)
                 data.append(body if body is not None else A + r)
             files.append(e)
@@ -412,6 +461,13 @@ def main():
                 going.append({"path": r, "kind": "f" if kind == "obj" else "l", "was": [what] + [here] * (here not in (None, what)), "time": when})
             elif kind not in ("obj", "sym"):
                 wrong.append(f"{path} is a {kind}")
+    # Whose they are, by name: these must have the same numbers on every Mac.
+    owners = [(f["uid"], f["gid"]) for f in files] + [(u, g) for _, _, u, g in dirs.values()] + [(s.st_uid, s.st_gid) for _, p in moves for f in ("", *os.listdir(p.dir)) for s in [os.lstat(f"{p.dir}/{f}")]]
+    ids = []
+    for what, known, numbers in (("user", users, {u for u, _ in owners}), ("group", groups, {g for _, g in owners})):
+        by_number = {n: name for name, n in reversed(known.items())}
+        wrong += [f"{what} {n} has no name" for n in sorted(numbers) if n not in by_number]
+        ids.append({by_number[n]: n for n in sorted(numbers) if n in by_number})
     if wrong:
         print(*wrong[:40], sep="\n", file=sys.stderr)
         stop(f"{len(wrong)} files can't be described")
@@ -472,13 +528,13 @@ def main():
         "gone": [{"old": p.cpv, "old_built": p.built, "old_paths": paths_of(p)} for p in gone],
         "again": bool(a.again), "kernel": kernel, "names": sorted({p.name for p in before.values() if p.cp not in KERNELS}), "choices": tool().choices(B),
         "libraries_go": sorted(libraries), "needed": needed,
-        "dirs": sorted(dirs), "files": files, "going": going, "folders": sorted(folders, reverse=True), "entries": entries, "hooks": want,
+        "users": ids[0], "groups": ids[1], "links": links, "dirs": sorted(dirs.values()), "files": files, "going": going, "folders": sorted(folders, reverse=True), "entries": entries, "hooks": want,
     }
     text = json.dumps(d, separators=(",", ":"), ensure_ascii=True).encode()
     with open(f"{a.out}/{name}.list", "wb") as out:
         subprocess.run(["zstd", "-q", "-19", "-c"], input=text, stdout=out, check=True)
     n = sum("n" in f for f in files)
-    print(f"{name}: {len(moves)} packages, {len(files)} files ({n} with new contents), {len(going)} go, {len(dirs)} new folders;",
+    print(f"{name}: {len(moves)} packages, {len(files)} files ({n} with new contents), {len(going)} go, {len(dirs)} folders;",
           f"{size / 1e6:.1f} MB, packed {os.path.getsize(packed) / 1e6:.1f} MB, its list {os.path.getsize(f'{a.out}/{name}.list') / 1e3:.0f} KB; lists made again: {' '.join(want) or 'none'}")
 
 

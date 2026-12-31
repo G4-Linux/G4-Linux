@@ -279,11 +279,12 @@ image() {
 		done
 		return 1
 	}
+	rm -rf "${dir:?}"       # (one that was being fetched as the power went)
 	name="image-$U_VERSION-u$U_REVISION-from-u$(revision)-$("$LIBEXEC/g4-kernel-flavour")"
 	sum=$(printf '%s\n' ${U_IMAGES:-} | awk -F= -v n="$name" '$1 == n { print $2 }')
 	[ -n "$at$sum" ] && [ "$at" != 0 ] && [ -x "$tool" ] && [ ! -e "$AGAIN" ] || return 1
 	case "$at" in ""|1) at=$U_BINHOST ;; /*) at="file://$at" ;; esac
-	rm -rf "${dir:?}"; mkdir -p "$dir" || return 1
+	mkdir -p "$dir" || return 1
 	why=$({ fetch "$at/$name.list" "$dir/$name.list" && fetch "$at/$name.list.sig" "$dir/$name.list.sig"; } 2>&1) &&
 		{ signed "$dir/$name.list" || { why="its list isn't signed with G4 Linux's key"; false; }; } &&
 		{ [ -z "$sum" ] || [ "$(sha512sum < "$dir/$name.list")" = "$sum  -" ] || { why="its list isn't the one that update.json names"; false; }; } &&

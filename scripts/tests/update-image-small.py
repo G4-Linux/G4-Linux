@@ -8,6 +8,8 @@ On it kernel r17 runs, r24 came with the last update and wasn't started yet, and
   doubts   somebody changes a file as the image is unpacked; one that was cut off comes back from a backup, or is written another way; "waits" while
            Portage or g4-update is at work; starts that never come to its end; a folder that's mounted; a list with odd names; the order of a library
            and its link; an old program that runs as root and has another name; GRUB's menu can't be made, or starts another kernel than its first
+  list     forge/update-image.py, on two systems of three files each: what it says of folders, of what the discs leave out, and of whose the files are; and
+           which steps of a package's own it knows
   g4       what g4 and g4-update make of the answers, and a big file over a line that breaks
   power    the power goes at every place it can. Everything that's written to that disk is recorded, write for write (dm-log-writes), while the image is
            put in place and somebody else fills whatever room is given back, and makes and removes files beside the kernels. Then the disk
@@ -66,7 +68,8 @@ def entry(cpv, slot, files, built, counter):
 
 
 OLD = {"/etc/b.conf": b"old\n", "/opt/b-root": b"an old program\n", "/opt/libb.so.1.3": b"3"}
-NEW = {"/etc/b.conf": b"new\n", "/opt/b-root": b"a new program\n", "/opt/libb.so.1.4": b"4"}
+NEW = {"/etc/b.conf": b"new\n", "/opt/b-root": b"a new program\n", "/opt/libb.so.1.4": b"4", "/srv/doc/b-2/README": b"about b\n"}
+FOLDERS = [["/boot", 0o755, 0, 0], ["/etc", 0o755, 0, 0], ["/opt", 0o755, 0, 0], ["/srv", 0o755, 0, 0], ["/srv/doc", 0o755, 0, 0], ["/srv/doc/b-2", 0o2750, 0, 35]]
 LINK = "sym /opt/libb.so.1 -> libb.so.1.{} 1000\n"
 
 
@@ -83,6 +86,8 @@ def furnish():
     os.symlink("libb.so.1.3", "/opt/libb.so.1")
     os.chmod("/opt/b-root", 0o4755), os.utime("/opt/b-root", (1000, 1000))
     write("/var/lib/portage/world", f"a/b\n{K}\n{K}:7.3.9-r17\n")
+    write("/etc/passwd", "root:x:0:0:root:/root:/bin/bash\nme:x:1000:1000::/home/me:/bin/bash\n"), write("/etc/group", "root:x:0:\ngames:x:35:me\nme:x:1000:\n")
+    os.symlink("opt", "/programs")
     write("/etc/os-release", 'NAME="G4 Linux"\nVERSION_ID="2027"\n'), write("/etc/g4linux/revision", "24\n"), write("/etc/init.d/g4-update-boot", "g4-update-image finish\n"), write("/etc/runlevels/boot/g4-update-boot", "")
     write("/stubs/depmod", "#!/bin/sh\n", 0o755)
     # (As the real one ends: beside, then written over what's there.)
@@ -114,7 +119,7 @@ umask 077; cat "$2.new" > "$2"; rm "$2.new"
     d = dict(format=1, release="2027", revision=25, flavour="up", data=dict(name=NAME, size=len(packed), sha256=hashlib.sha256(packed).hexdigest()),
              packages=[dict(old=None, old_built=None, old_paths=None, new=f"{K}-7.3.9-r25"), dict(old="a/b-1", old_built="5", old_paths=old_paths, new="a/b-2")],
              gone=[], again=False, kernel=dict(package=f"{K}-7.3.9-r25", slot="7.3.9-r25", name="7.3.9-g4linux-r25"), names=["a/b:0"], choices={},
-             libraries_go=[], needed=[], dirs=[], going=[dict(path="/opt/libb.so.1.3", kind="f", was=[md5(b"3")], time=1000)], folders=[], entries=entries, hooks=["depmod", "grub"],
+             libraries_go=[], needed=[], users={"root": 0}, groups={"root": 0, "games": 35}, links={"/programs": "/opt"}, dirs=FOLDERS, going=[dict(path="/opt/libb.so.1.3", kind="f", was=[md5(b"3")], time=1000)], folders=[], entries=entries, hooks=["depmod", "grub"],
              files=[dict(path="/opt/libb.so.1", kind="l", to="libb.so.1.4", uid=0, gid=0, time=10**12, was=["libb.so.1.3"], had=True, there=True)] + [one(p, n) for n, p in enumerate(new)])
     d["from"] = 24
     write(f"/tmp/{NAME}.data", packed)
@@ -244,7 +249,7 @@ def main():
     if "OWN_VIEW" not in os.environ:                        # (its mounts are nobody else's)
         os.execvpe("unshare", ["unshare", "--mount", "--propagation", "private", sys.executable, "-B", HERE, *sys.argv[1:]], os.environ | {"OWN_VIEW": "1"})
     a = argparse.ArgumentParser()
-    a.add_argument("parts", nargs="*", default=["doubts", "g4", "power"])
+    a.add_argument("parts", nargs="*", default=["doubts", "list", "g4", "power"])
     a.add_argument("--tool", default=INSTALLER + "/g4-update-image")
     a.add_argument("--finish", type=int, default=60), a.add_argument("--mixed", type=int, default=400), a.add_argument("--seed", type=int, default=random.randrange(10**6))
     a = a.parse_args()
@@ -435,6 +440,101 @@ def doubts(W, _):
     said(modes == ["0o0", "0o4755"] and m.has("/opt/kept") == "an old program\n", "another name of an old program that ran as root: it doesn't any more", modes)
     m.close()
 
+    # Folders. (The small Mac has no /srv/doc, where the image has a manual: as one from a disc that leaves manuals out.)
+    change = lambda line: f"import json; l = json.load\ndef load(f):\n    d = l(f)\n    if 'entries' in d:\n        {line}\n    return d\njson.load = load\n"
+    m = mac()
+    os.chmod(m.at + "/etc", 0o711)
+    r = m.run("apply")
+    modes = [(oct(s.st_mode & 0o7777), s.st_uid, s.st_gid) for p in ("/etc", "/srv", "/srv/doc", "/srv/doc/b-2") for s in [os.stat(m.at + p)]]
+    said(m.new() and modes == [("0o711", 0, 0), ("0o755", 0, 0), ("0o755", 0, 0), ("0o2750", 0, 35)] and m.has("/srv/doc/b-2/README") == "about b\n", "folders that aren't here are made as they should be, and one that is stays as it is", r.stdout, modes)
+    m.close()
+    m = mac()
+    m.run("apply", also=cut(8))
+    was = os.path.isdir(m.at + "/srv/doc/b-2"), m.has("/srv/doc/b-2/README")
+    shutil.rmtree(m.at + "/srv")
+    r = m.run("finish", also=boot)
+    said(was == (True, None) and m.new() and m.has("/srv/doc/b-2/README") == "about b\n", f"somebody takes one away while it waits: {r.stdout.strip()}", was)
+    m.close()
+    for what, do, also in (("an image that doesn't say a file's folder", None, change("d['dirs'] = [f for f in d['dirs'] if f[0] != '/srv/doc/b-2']")),
+                           ("... nor the one that this is in", None, change("d['dirs'] = [f for f in d['dirs'] if f[0] != '/srv/doc']")),
+                           ("a file where a folder should be", lambda m: write(m.at + "/srv", ""), ""), ("a link there", lambda m: os.symlink("opt", m.at + "/srv"), ""),
+                           ("a link that leads elsewhere here", lambda m: (os.unlink(m.at + "/programs"), os.symlink("etc", m.at + "/programs")), ""),
+                           ("a folder instead of a link", lambda m: (os.unlink(m.at + "/programs"), os.mkdir(m.at + "/programs")), ""),
+                           ("a group with another number", lambda m: write(m.at + "/etc/group", "root:x:0:\ngames:x:36:\n"), ""), ("a group that isn't here", lambda m: write(m.at + "/etc/group", "root:x:0:\n"), ""),
+                           ("a user with another number", None, change("d['users']['me'] = 1001"))):
+        m = mac()
+        do and do(m)
+        r = m.run("apply", also=also)
+        said(r.returncode == 3 and m.old(), f"{what}: it's Portage's, and nothing has changed ({r.stdout.strip()})", r.returncode)
+        m.close()
+    kept = "f = next(f for f in d['files'] if f['path'].startswith('/srv')); f.update(keep=True, there=True, had=True, was=[f['md5']])"
+    for here in (None, "about b\n", "about b, by me\n"):
+        m = mac()
+        here and write(m.at + "/srv/doc/b-2/README", here)
+        r = m.run("apply", also=change(kept))
+        said(r.returncode == 3 and m.old() if here and "me" in here else m.new() and m.has("/srv/doc/b-2/README") == "about b\n",
+             f"a manual that stays the same, {'and is here' if here and 'me' not in here else 'but was changed here: ' + r.stdout.strip() if here else 'but was left out of the disc: it comes'}", r.returncode, r.stdout)
+        m.close()
+
+    # Settings that are changed while it waits for room, or for the next start.
+    full = "import errno\nt = I.take\ndef take(s):\n    if s[0] == 'ren' and s[2] == '/etc/b.conf': raise OSError(errno.ENOSPC, 'No space left on device')\n    t(s)\nI.take = take"
+    conf, beside = "/etc/b.conf", "/etc/._cfg0000_b.conf"
+    answers = "I.subprocess.run = lambda *a, r=I.subprocess.run, **k: {} if a[0][0] == 'portageq' else r(*a, **k)\n"
+    for what, do, has, also in (("nobody changes them", lambda m: None, ("new\n", None), ""), ("they're changed", lambda m: write(m.at + conf, "mine\n"), ("mine\n", "new\n"), ""),
+                                ("they're changed, and Portage can't be asked", lambda m: write(m.at + conf, "mine\n"), ("mine\n", "new\n"), answers.format("(_ for _ in ()).throw(FileNotFoundError('portageq'))")),
+                                ("they're changed, and Portage says nothing", lambda m: write(m.at + conf, "mine\n"), ("mine\n", "new\n"), answers.format("subprocess.CompletedProcess(a, 1, '', '')")),
+                                ("they're changed to what the new ones are", lambda m: write(m.at + conf, "new\n"), ("new\n", None), ""),
+                                ("they're taken away", lambda m: os.unlink(m.at + conf), (None, "new\n"), ""),
+                                ("they're only written again, the same", lambda m: write(m.at + conf, "old\n"), ("new\n", None), "")):
+        m = mac()
+        codes = [m.run("apply", also=full).returncode]
+        do(m)
+        codes += [m.run("finish", also=f"{boot}\n{also}{full}").returncode, m.run("finish", also=f"{boot}\n{also}").returncode]
+        remembers = m.has("/var/lib/portage/config") or ""
+        said(codes[0::2] == [6, 0] and (m.has(conf), m.has(beside)) == has and m.has("/etc/g4linux/revision") == "25\n" and not os.path.exists(m.at + "/etc/._cfg0001_b.conf")
+             and (md5(b"new\n") in remembers) == bool(has[1]), f"settings, while it waits for room: {what}", codes, m.has(conf), os.listdir(m.at + "/etc"), remembers)
+        m.close()
+
+    # What a release has done to a Mac comes at the end, and may be work for Portage.
+    portage = """import fcntl
+def after():
+    p = subprocess.run([sys.executable, '-c', 'import fcntl, os; f = os.open("/var/db/.pkg.portage_lockfile", os.O_CREAT | os.O_RDWR); fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)'], stderr=subprocess.PIPE)
+    write('/tmp/asked', 'it could' if not p.returncode else 'it was locked')
+    r = subprocess.run([sys.executable, '-B', '/tool/test', 'inside', 'waits', '/tool/g4-update-image'], stdout=subprocess.PIPE, text=True, env=os.environ | {'ALSO': WAITS})
+    write('/tmp/waits', f'{r.returncode} {r.stdout.strip()}')
+I.after = after
+"""
+    for how, waits in (("as it's put in place", ""), ("as a start finishes it", boot)):
+        m = mac()
+        also = portage.replace("WAITS", repr(waits))
+        r = m.run("apply", also=cut(3) if waits else also)
+        if waits:
+            r = m.run("finish", also=boot + "\n" + also)
+        said(m.new() and m.has("/tmp/asked") == "it could", f"what a release does at the end may have Portage remove a package, {how}", m.has("/tmp/asked"), r.stdout)
+        said(m.has("/tmp/waits") == "3 an update is being installed", f"... and nobody else begins meanwhile: {m.has('/tmp/waits')}")
+        m.close()
+
+    # Somebody else's emerge.
+    for args, where, right in ((["emerge", "games/tux"], "/", False), (["bash", "g4", "install", "tux"], "/", False), (["emerge", "games/tux"], "/srv", True), (["bash", "g4", "status"], "/", True)):
+        for late in (False, True):
+            m = mac()
+            os.makedirs(m.at + "/srv/usr", exist_ok=True)
+            start = f"import types\np = subprocess.Popen(['/usr/bin/python3', '-c', 'import os, sys, time; os.chroot(sys.argv[1]); print(1, flush=True); time.sleep(99)', {where!r}, *{args!r}], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL); p.stdout.readline()\n"
+            also = "p = None\n" + (unpacked.format("\n    " + "\n    ".join(start.strip().splitlines())) if late else start)
+            r = m.run("apply", also=also)
+            subprocess.run(["pkill", "-f", "time.sleep.99.*(tux|status)"])
+            said((not r.returncode and m.new()) if right else r.returncode == 3 and m.old(),
+                 f"\"{' '.join(args)}\" {'begins as it is unpacked' if late else 'runs'}{', of another system' * (where != '/')}: {'nothing to do with it' if right else r.stdout.strip()}", r.returncode, r.stdout)
+            m.close()
+
+    # What was fetched for it goes with the next start.
+    m = mac()
+    m.run("apply", also=cut(3))
+    write(m.at + "/var/cache/g4linux/update/image/x.data", "much")
+    m.run("finish", also=boot + "\nI.at_start = True")
+    said(m.new() and not os.path.exists(m.at + "/var/cache/g4linux/update/image"), "a start that finishes one clears away what was fetched for it")
+    m.close()
+
     # GRUB's menu.
     real = "/stubs/grub-mkconfig"
     for what, stub in (("can't be made", "#!/bin/sh\necho 'no disk' >&2; exit 1\n"), ("is only half there", "#!/bin/bash\n/stubs/really \"$@\"; head -c 900 \"$2\" > /tmp/half; cat /tmp/half > \"$2\"\n"),
@@ -484,6 +584,60 @@ def doubts(W, _):
     r = m.run("apply")
     said(not r.returncode and m.new() and not os.path.exists(m.at + "/boot/grub/grub.cfg"), "a Mac without GRUB: none is made, and r24 goes, as with Portage", r.stdout, m.kernels())
     m.close()
+
+
+# ---- The list ----
+def list_of(W, _):
+    import bz2
+    at = f"{W}/list"
+
+    def system(name, update, manual, step="", phases="postinst", readable=True, owner=0):
+        r = f"{at}/{name}"
+        files = {"/lib/p/tool": manual, "/usr/share/doc/p-1/README": manual, "/usr/share/locale/de/LC_MESSAGES/p.mo": "wie immer", "/usr/share/p/data": "as ever"}
+        write(f"{r}/etc/g4linux/revision", update), write(f"{r}/etc/passwd", "root:x:0:0::/:\n"), write(f"{r}/etc/group", "root:x:0:\ngames:x:35:\n")
+        os.makedirs(f"{r}/usr/lib/p"), os.symlink("usr/lib", f"{r}/lib")
+        for p, b in files.items():
+            write(r + p, b), os.utime(r + p, (1000, 1000))
+        os.chmod(f"{r}/usr/share/doc/p-1", 0o2750), os.chown(f"{r}/usr/share/doc/p-1", 0, owner or 35)
+        db = f"{r}/var/db/pkg/a/p-1"
+        dirs = "".join(f"dir {d}\n" for d in ("/lib", "/lib/p", "/usr", "/usr/share", "/usr/share/doc", "/usr/share/doc/p-1", "/usr/share/locale/de/LC_MESSAGES", "/usr/share/p"))
+        for k, v in dict(BUILD_TIME=update, SLOT="0", COUNTER="1", CONTENTS=dirs + "".join(f"obj {p} {md5(b.encode())} 1000\n" for p, b in files.items())).items():
+            write(f"{db}/{k}", v)
+        phases and write(f"{db}/DEFINED_PHASES", phases + "\n")
+        readable and write(f"{db}/environment.bz2", bz2.compress(b"declare x=1\n" + step.encode()))
+        return r
+
+    def made(**k):
+        shutil.rmtree(at, ignore_errors=True)
+        r = subprocess.run([sys.executable, "-B", os.path.join(INSTALLER, "../forge/update-image.py"), system("before", "24", "old", phases="-"), system("after", "25", "new", **k), f"{at}/out", "--release", "2027",
+                            "--revision", "25", "--from", "24", "--flavour", "up"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return r, None if r.returncode else json.loads(subprocess.run(["zstd", "-dqc", f"{at}/out/{NAME}.list"], stdout=subprocess.PIPE).stdout)
+    r, d = made(phases="-")
+    if not d:
+        return said(False, "a list is made", r.stdout)
+    has = {f["path"]: f for f in d["files"]}
+    dirs = {f[0]: f[1:] for f in d["dirs"]}
+    said(all(os.path.dirname(p) in {"/", *dirs} for p in (*has, *dirs)) and dirs["/usr/share/doc/p-1"] == [0o2750, 0, 35] and "/usr/share/locale" in dirs and not any(p.startswith("/lib") for p in (*has, *dirs)),
+         f"it names every folder a file is in, those that were there before too, and those that no package names: {len(dirs)}", dirs)
+    said(d["links"] == {"/lib": "/usr/lib"} and d["users"] == {"root": 0} and d["groups"] == {"root": 0, "games": 35}, f"... the links that lead there, and whose all that is: {d['links']}, {d['users']}, {d['groups']}")
+    kept = {p: "n" in f for p, f in has.items() if f.get("keep")}
+    said(kept == {"/usr/share/locale/de/LC_MESSAGES/p.mo": True, "/usr/share/p/data": False}, "of what stays the same it has only what the discs leave out", kept)
+    r, d = made(phases="-", owner=77)
+    said(r.returncode == 3 and "group 77 has no name" in r.stdout, f"a group without a name: {r.stdout.strip().splitlines()[-1]}", r.returncode)
+    step = lambda *lines: "pkg_postinst () \n{ \n" + "".join(f"    {l}\n" for l in lines) + "}\n"
+    for lines in (("xdg_pkg_postinst;", "elog 'a; b && c' \"d | e; ${PN}\" f\\;g"), ("elog \"one", "  two && three\";", "optfeature a b/c"), ("elog one \\", "  two",)):
+        r, d = made(step=step(*lines))
+        said(bool(d), f"a step that it knows: {' / '.join(lines)}", r.stdout)
+    for lines in (("rm -rf /foo",), ("elog hello && rm -rf /foo",), ("elog \"$(rm /foo)\"",), ("elog \"`rm /foo`\"",), ("elog \"don't $(rm /foo) 'you'\"",), ("elog hello; rm /foo",), ("elog hello || rm /foo",), ("elog hello | sh",),
+                  ("elog hello & rm /foo",), ("elog hello > /etc/foo",), ("elog <(rm /foo)",), ("elog hello", "elog <<EOF", "EOF", "useradd foo"), ("IFS= rm /foo",), ("! elog hello",), ("if elog hello; then", "elog you;", "fi")):
+        r, d = made(step=step(*lines))
+        said(r.returncode == 3 and "pkg_postinst" in r.stdout and "aren't known here" in r.stdout, f"no image, for a step with more to it: {' / '.join(lines)}", r.returncode, r.stdout)
+    r, d = made(step=step("elog hello", "elog <<EOF").replace("}\n", "") + "}\nEOF\n    useradd foo\n}\n")
+    said(r.returncode == 3, "... or one whose text has a } where a step ends", r.returncode, r.stdout)
+    for what, k in (("it says it has one, and none is there", {}), ("... nor anything of its steps", dict(readable=False)), ("it doesn't say which it has", dict(phases=""))):
+        r, d = made(**k)
+        said(r.returncode == 3 and "can't be read" in r.stdout, f"no image, for a package whose steps aren't sure: {what}", r.returncode, r.stdout)
+    shutil.rmtree(at)
 
 
 # ---- g4 and g4-update ----
@@ -653,7 +807,7 @@ def power(W, a):
     said(not wrong, f"the next start: {a.finish} places. It's {', '.join(f'{k} ({v})' for k, v in came.items())}", *[f"\n   after write {i}: {w}" for i, w in wrong[:6]])
 
 
-PARTS = {"doubts": doubts, "g4": g4, "power": power}
+PARTS = {"doubts": doubts, "list": list_of, "g4": g4, "power": power}
 
 
 if __name__ == "__main__":
