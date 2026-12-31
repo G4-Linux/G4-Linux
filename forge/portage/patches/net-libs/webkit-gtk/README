@@ -454,6 +454,9 @@ Tools: overlay/.shchk/jsperf (not published).
 0308         ours: a film whose own element has the whole screen is seen. It was black, with its sound: WebKit leaves it to the
              compositor, and our Browser has none. (A film with a box around it in full screen was painted always.) No switch.
              scripts/tests/browser-film-full-screen.py
+0312         ours: when a page's process ends while the page has the whole screen, the window is given back. In the GTK port nobody
+             did it, and the next page in that tab couldn't have the whole screen. No switch.
+             scripts/tests/browser-film-full-screen.py (ONLY=ends)
 
 Styles, tested
 --------------
