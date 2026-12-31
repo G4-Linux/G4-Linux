@@ -6,7 +6,7 @@
   BROWSER=PATH browser-option-arrows.py  with that one, on the X server, the message bus and the desktop there are (for a G4's own Browser and engine)
 
 The page has the key first, and the window gets what it leaves over: our engine's patch 0306. On a WebKit without it a small library stands in for the part in WebKit's window (it lets go of such a key as the
-patch does), and the rounds marked "our engine" aren't done: a slider, radio buttons, a menu, a date and a page wider than the window take the key there. Option's word steps in a page come from
+patch does), and the rounds marked "our engine" are left out: a slider, radio buttons, a menu, a date and a page wider than the window take the key there. Option's word steps in a page come from
 libg4-appearance, which every program on a G4 Linux desktop loads; here it's built from apps/settings/appearance-module.c."""
 import ctypes, http.server, json, os, shutil, subprocess, sys, tempfile, threading, time
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")); B = os.environ.get("BROWSER"); LONG = float(os.environ.get("LONG", 1)); ours = bool(B)
@@ -170,4 +170,4 @@ finally:
     try: p.kill()
     except NameError: pass
     for n in range(3): shutil.rmtree(T, ignore_errors=True); time.sleep(1)   # (WebKit's network process outlives the window for a moment, and still writes)
-print("ALL PASSED" if not bad else f"{bad} FAILED"); sys.exit(bool(bad))
+print(f"{bad} FAILED" if bad else "ALL PASSED" if ours else "ALL PASSED, but for what needs our engine"); sys.exit(1 if bad else 0 if ours else 77)
