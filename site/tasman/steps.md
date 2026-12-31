@@ -21,7 +21,49 @@ By hand, with every update:
 
 {steps} steps forward in {updates} updates since G4 Linux 27 came out on {since}, and {release} in the release itself. Everything an owner gets is here, however small.
 
-Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. Everything up to update 23 has since been installed on that PowerBook.
+Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. Everything up to update 24 has since been installed on that PowerBook.
+
+## Update 24
+
+- Faster: **mpv:** A film in 480p takes 67 % of a 1 GHz PowerBook's processor in a window, not 83. In full screen it's 67, not 84.
+- Faster: **mpv:** Its controls on the picture take no time while they're hidden.
+- Faster: **Videos:** On a Power Mac with two processors, both decode the film. Not yet measured on one.
+- Fixed: **Films:** Some H.264 films had wrong points where one picture blends into the next.
+- Faster: **Browser:** Films on a page show 15 pictures a second in 360p on a 1 GHz PowerBook, not 8. In 480p 6 or 7, not 1 or 2.
+- Faster: **Browser:** What you send goes over the connection that's open. Ten messages in a row take 0.6 seconds, not 2.4.
+- Faster: **Browser:** Blurred pictures and shadows are drawn 11 to 15 times faster.
+- Faster: **Browser:** A blurred picture behind a film is kept. One picture of the film takes 80 ms on our test page, not 653.
+- Faster: **Browser:** Text that arrives in pieces, as in a chat, takes less than half the processor's time.
+- Faster: **Browser:** Tabs you haven't looked at for a while come back in 0.4 seconds, as you left them. Loading one again took 8.5.
+- Fixed: **Browser:** Backspace and Delete stop when you let go of them, on slow pages too.
+- Fixed: **Browser:** A film that changes its size could end the page.
+- Fixed: **Browser:** With the lighter version on, a site that checks its visitors never let you in. The Browser now goes back to the full one there.
+- Fixed: **Browser:** A page that was still loading when the lid closed loads again. So far seen in a test.
+- Fixed: **Browser:** After sleep, pages don't wait for connections from before it.
+- Fixed: **Browser:** It stays with IPv4 or IPv6, whichever works, rather than choosing again for every site.
+- Fixed: **Browser:** Its own pages, such as "This page was stopped", are light or dark like everything else.
+- New: **App Store:** Its search finds programs beyond our own shelves, with what they are and how big the download is.
+- New: **Text:** Command and Option with the arrow keys move by line, text and word in nearly every program, and Shift selects.
+- New: **Text everywhere:** Command and Option with Backspace delete to the line's start, or a word.
+- Fixed: **Log Out:** The question that Shift-Command-Q brings has the keyboard.
+- Fixed: **Pointer:** One that typing hid is there again as soon as it's moved.
+- Fixed: **Applications:** A program's new version brings its new launcher along.
+- Fixed: **iMac G4 of 2002:** The screen's brightness has even steps.
+- Faster: **Software Update:** What each package has done after it is done once, at the end.
+- New: **Dock:** At the left or right of the screen, with its names, menus and folders beside it, in System Settings, Desktop & Dock.
+- New: **Dock:** Hides if you like, and comes back about half a second after the pointer reaches its edge.
+- New: **Windows:** Shrink straight into the Dock instead of pouring into it, if you choose the Scale effect.
+- Fixed: **Dock:** A Classic one called up over a full-screen window went away again while the pointer rested on the screen's last row.
+- Fixed: **Hot Corners:** One at the top could lock the screen during a film that was switched to full screen.
+- Faster: **Text:** A window with a long text in it follows its corner with 10 steps a second while it's resized, not 6.
+- Fixed: **Browser:** A site could forget you after a restart, when two of its cookies had the same name on different paths.
+- New: **Browser:** When a page crashes, it notes where in its engine that was, never which page, for a report you may send.
+- Fixed: **Mail:** A message with an empty part in it could make it quit.
+- Fixed: **Mail:** It says again when a server can't be reached. It had stopped telling you, and mail just didn't come.
+- Fixed: **Mail:** A message with stray zero bytes in its text is shown whole, not only up to the first one.
+- Fixed: **Films on a GeForce FX:** Many had colours up to 20 of 255 steps off in Videos and mpv. Now it's 2 at most.
+- Fixed: **Browser:** A page with a service worker and something from another site in it, such as an embedded film, could stop working. WebKit's own mend is in.
+- Safer: **Mail:** When its store is found damaged, it's put aside under a name of its own. With a wrong clock, unsent mail could have been lost.
 
 ## Update 23
 
