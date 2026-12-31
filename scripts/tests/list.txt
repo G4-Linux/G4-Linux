@@ -56,6 +56,7 @@ installer-partition.sh         hand   -    installer/g4-install       # REPO, as
 installer-started-here.sh      hand   -    installer/g4-install       # as root; a loop device
 kernel-flavour.sh              quick  60   installer/g4-kernel-flavour,kernel/kernel.env
 major-clock.sh                 quick  20   installer/g4-major
+major-setuid.sh                hand   -    installer/g4-major         # a disc's system, as update-from-disc.sh keeps it, and an update's package. Some 5 minutes
 major-update-e2e.sh            hand   -    installer/g4-major,installer/g4-update,installer/g4-migrate       # hours, and what make-world.sh made
 major-update/boot-test.sh      hand   -    installer/g4-major         # an emulated Mac and hours, after major-update-e2e.sh
 major-update/make-world.sh     part   -    major-update-e2e.sh
@@ -449,6 +450,8 @@ mail-faults.sh                 hand   -    apps/mail                  # MAIL_TES
 mail-gen.py                    part   -    mail-server.sh
 mail-invite.sh                 hand   -    apps/mail,apps/calendar    # BAR-TEST FOLDER: a built bar-test and g4-calendar, and a screen
 mail-own-domain.sh             quick  60   apps/mail/account.c
+mail-pop3-server.py            part   -    mail-pop3.sh
+mail-pop3.sh                   test   1200 apps/mail                  # BROKEN=1: its rules broken one by one, half an hour
 mail-search-at-once.sh         test   600  apps/mail
 mail-server.sh                 part   -    mail-app.sh,mail-faults.sh,modern-productivity-screens.sh
 mail-submit.py                 part   -    mail-server.sh

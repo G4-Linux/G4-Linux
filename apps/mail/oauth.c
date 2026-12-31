@@ -40,7 +40,7 @@
 typedef struct {
 	const char *id, *name;
 	const char *authorize, *token;   /* (Microsoft's: %s is the tenant) */
-	const char *scope;
+	const char *scope, *pop_scope;   /* (what's asked for, for a POP3 account) */
 	const char *redirect_host;       /* the loopback, as the provider wants it written */
 	gboolean rotates;                /* a refresh gives a new refresh token */
 } Service;
@@ -48,12 +48,13 @@ typedef struct {
 static const Service SERVICES[] = {
 	/* Google: a "Desktop app" client; loopback by IP address, as Google asks */
 	{"google", "Google", "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token",
-	 "https://mail.google.com/", "127.0.0.1", FALSE},
+	 "https://mail.google.com/", "https://mail.google.com/", "127.0.0.1", FALSE},
 	/* Microsoft: a public client ("Mobile and desktop applications"), whose portal
 	 * takes http://localhost; the port isn't compared */
 	{"microsoft", "Microsoft", "https://login.microsoftonline.com/%s/oauth2/v2.0/authorize",
 	 "https://login.microsoftonline.com/%s/oauth2/v2.0/token",
-	 "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access", "localhost", TRUE},
+	 "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access",
+	 "https://outlook.office.com/POP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access", "localhost", TRUE},
 };
 
 static const Service *service(const char *id)
@@ -458,6 +459,7 @@ static gboolean token_request(const Service *s, GString *form, Tokens *t, GError
 
 struct OAuthFlow {
 	const Service *s;
+	gboolean pop;
 	char *verifier, *state, *redirect, *url;
 	int fd[2];               /* 127.0.0.1, and ::1 for "localhost" when there is one */
 	int cancel[2];
@@ -602,7 +604,7 @@ static gboolean handle(OAuthFlow *f, int c)
 		form_add(form, "redirect_uri", f->redirect);
 		form_add(form, "code_verifier", f->verifier);
 		if (f->s->rotates)
-			form_add(form, "scope", f->s->scope);
+			form_add(form, "scope", f->pop ? f->s->pop_scope : f->s->scope);
 		gboolean ok = token_request(f->s, form, &f->t, &f->err);
 		g_string_free(form, TRUE);
 		if (ok && (!f->t.refresh || !*f->t.refresh)) {
@@ -710,7 +712,7 @@ static int listen_on(int family, int port, int *got)
 	return fd;
 }
 
-OAuthFlow *oauth_signin(const char *svc, const char *login_hint, OAuthDone done, gpointer user, GError **err)
+OAuthFlow *oauth_signin(const char *svc, const char *login_hint, gboolean pop, OAuthDone done, gpointer user, GError **err)
 {
 	const Service *s = service(svc);
 	char *cid = s ? conf_str(s->id, "ClientID") : NULL;
@@ -720,6 +722,7 @@ OAuthFlow *oauth_signin(const char *svc, const char *login_hint, OAuthDone done,
 	}
 	OAuthFlow *f = g_new0(OAuthFlow, 1);
 	f->s = s;
+	f->pop = pop;
 	f->fd[0] = f->fd[1] = f->cancel[0] = f->cancel[1] = -1;
 	f->done = done;
 	f->user = user;
@@ -750,7 +753,7 @@ OAuthFlow *oauth_signin(const char *svc, const char *login_hint, OAuthDone done,
 	form_add(q, "client_id", cid);
 	form_add(q, "response_type", "code");
 	form_add(q, "redirect_uri", f->redirect);
-	form_add(q, "scope", s->scope);
+	form_add(q, "scope", pop ? s->pop_scope : s->scope);
 	form_add(q, "state", f->state);
 	form_add(q, "code_challenge", challenge);
 	form_add(q, "code_challenge_method", "S256");
@@ -885,7 +888,7 @@ char *oauth_access_token(Account *a, gboolean force, gboolean *fresh, GError **e
 	form_add(form, "grant_type", "refresh_token");
 	form_add(form, "refresh_token", refresh);
 	if (s->rotates)
-		form_add(form, "scope", s->scope);
+		form_add(form, "scope", a->pop ? s->pop_scope : s->scope);
 	Tokens t = {0};
 	gboolean ok = token_request(s, form, &t, err);
 	g_string_free(form, TRUE);

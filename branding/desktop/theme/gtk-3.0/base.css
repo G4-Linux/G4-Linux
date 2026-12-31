@@ -81,6 +81,11 @@ menu menuitem:disabled, menu menuitem label:disabled { color: @g4_text_disabled;
 menu menuitem accelerator { color: @g4_text_secondary; }
 menu menuitem:hover accelerator { color: @g4_on_accent; }
 menu separator, .menu separator { background-color: @g4_separator; min-height: 1px; margin: 5px 10px; }
+/* (the arrows of a menu that's higher than the screen: widgets.css has them white, in Dark too) */
+menu > arrow, .menu > arrow, .context-menu > arrow, menu > arrow:hover, .menu > arrow:hover, .context-menu > arrow:hover { background-color: @g4_menu; color: @g4_text; }
+menu > arrow.top, .menu > arrow.top, .context-menu > arrow.top { border-bottom-color: @g4_separator; }
+menu > arrow.bottom, .menu > arrow.bottom, .context-menu > arrow.bottom { border-top-color: @g4_separator; }
+menu > arrow:disabled, .menu > arrow:disabled, .context-menu > arrow:disabled { background-color: @g4_menu; border-color: transparent; color: transparent; }
 popover.background { background-color: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 9px; }
 tooltip, tooltip.background { background-color: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 0; color: @g4_text; }
 tooltip * { color: @g4_text; background-color: transparent; padding: 1px; }

@@ -248,7 +248,8 @@ static GtkListStore *visited;     /* the address box's suggestions, newest first
 static GPtrArray *marks;          /* bookmarks, "address<TAB>title", in the order made */
 #define HISTORY_KEEP 2000
 static gboolean bar_on;           /* marksbar.h */
-#define MENU_MARKS 8              /* so many are in the menu itself, which then fits a screen of 768 lines; the others behind "All bookmarks" */
+#define MENU_MARKS 8              /* so many are in the menu itself at most, and MENU_LEAST however low the screen is; the others behind "All bookmarks" */
+#define MENU_LEAST 3
 static void marks_changed(void);  /* bookmarks.h */
 static void icon_drop(const char *uri);   /* markicons.h, and the next */
 static void icon_ask_soon(WebKitWebView *v);
@@ -1558,13 +1559,13 @@ static gboolean on_mark_item_press(GtkWidget *item, GdkEventButton *ev, Browser 
 static void on_all_marks(GtkMenuItem *item, Browser *b);
 static void on_import(GtkMenuItem *item, Browser *b);
 
-/* An item for each bookmark from this one on, MENU_MARKS at most (hundreds would take a G4 seconds, and nobody finds theirs
+/* An item for each bookmark from this one on, so many at most (hundreds would take a G4 seconds, and nobody finds theirs
  * among them), and one that leads to all: in the menu always, since several are renamed or removed there, and behind the
  * bar's "»" if that isn't all. */
-static void add_marks(GtkWidget *menu, int pos, guint from, Browser *b)
+static void add_marks(GtkWidget *menu, int pos, guint from, guint most, Browser *b)
 {
-	guint most = from ? MENU_MARKS + 1 : MENU_MARKS;      /* (behind "»" there's no item in place of a single one) */
-	guint to = marks->len - from > most ? from + MENU_MARKS : marks->len;
+	guint one = from ? 1 : 0;      /* (behind "»" there's no item in place of a single one) */
+	guint to = marks->len - from > most + one ? from + most : marks->len;
 	gboolean icon = FALSE;
 	for (guint i = from; i < to && !icon; i++) {
 		g_autofree char *uri = g_strndup(marks->pdata[i], strcspn(marks->pdata[i], "\t"));
@@ -1605,6 +1606,21 @@ static void on_clear_history(GtkMenuItem *i, Browser *b)
 
 #include "sitedata.h"
 
+/* So many bookmarks fit into the menu, which has everything else already: into the part of the screen that the menu bar and
+ * the Dock leave, or the menu's last items would be behind an arrow. */
+static guint marks_that_fit(GtkWidget *menu, Browser *b)
+{
+	GdkWindow *win = gtk_widget_get_window(GTK_WIDGET(b->window));
+	GtkWidget *mark = g_object_get_data(G_OBJECT(menu), "mark-item");
+	GdkRectangle free;
+	int high, row;
+	gdk_monitor_get_workarea(gdk_display_get_monitor_at_window(gdk_window_get_display(win), win), &free);
+	gtk_widget_get_preferred_height(gtk_widget_get_toplevel(menu), NULL, &high);
+	gtk_widget_get_preferred_height(mark, NULL, &row);
+	int fit = row > 0 ? (free.height - high) / row - 1 : MENU_MARKS;      /* (one is "All bookmarks…") */
+	return CLAMP(fit, MENU_LEAST, MENU_MARKS);
+}
+
 /* The menu as it opens: the bookmarks as they are now, and whether this page is one. */
 static void on_menu_show(GtkWidget *menu, Browser *b)
 {
@@ -1634,7 +1650,8 @@ static void on_menu_show(GtkWidget *menu, Browser *b)
 	kids = gtk_container_get_children(GTK_CONTAINER(menu));
 	int pos = g_list_index(kids, mark) + 1;
 	g_list_free(kids);
-	add_marks(menu, pos, 0, b);
+	if (gtk_widget_get_realized(GTK_WIDGET(b->window)))      /* (not while the window is being made: they'd be made again when it opens) */
+		add_marks(menu, pos, 0, marks_that_fit(menu, b), b);
 }
 
 static void on_back(GtkButton *x, Browser *b) { (void)x; if (current_view(b)) webkit_web_view_go_back(current_view(b)); }

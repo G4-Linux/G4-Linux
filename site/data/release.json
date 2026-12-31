@@ -16,6 +16,15 @@
   {
    "kind": "update",
    "version": "2027",
+   "update": 25,
+   "name": "G4 Linux 27.1 Tasman: update 25",
+   "published": "2026-12-31T05:52:43Z",
+   "url": "https://github.com/G4-Linux/G4-Linux/releases/tag/packages-2027-u25",
+   "notes": "G4 Linux 27.1, update 25: a small one. Every film you open from the library in Videos has its picture, and closing one no longer freezes Videos.\n\n- **The second film from the library** had sound and no picture, and with update 24 closing it froze Videos: on a PowerBook G4 with 1 GHz, 10 of 10 times. Now 40 of 40 films had their picture there and closed as they should. If Videos stands still on your Mac now, choose Log Out, log in again and update.\n- **Films start cleanly.** A film waits until its window is ready, and then goes. On the same PowerBook 0 to 3 pictures were left out at the start of a 480p film; it was 13 to 58.\n- **The thin black line** beside or below some films is gone.\n\nThis update is only about Videos. The next one is bigger, and comes in a few days.\n\nG4 Linux is built on Gentoo Linux and thousands of open-source projects. It is not affiliated with Apple or the Gentoo Foundation. Mac, PowerBook, iBook and AltiVec are Apple's trademarks.\n"
+  },
+  {
+   "kind": "update",
+   "version": "2027",
    "update": 24,
    "name": "G4 Linux 27.1 Tasman: update 24",
    "published": "2026-12-31T01:29:03Z",

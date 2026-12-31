@@ -42,3 +42,27 @@
   (`--open screenshot` already opens the toolbar, but in its last mode.)
 - **mimeapps.list**: change the video types from `vlc.desktop` to `g4-videos.desktop` for video/mp4, video/x-matroska, video/webm, video/mpeg, video/x-msvideo, video/quicktime and video/ogg. Optionally add video/x-m4v, video/3gpp, video/mp2t and video/dv. Leave audio (including audio/x-opus+ogg) on Music.
 - **Menu, Dock, store and desktop-4** entries are still to list once it's tested.
+
+## Later: a player's window goes before the place in the film is kept (31 December)
+Closing a player keeps the place in the film first (`on_delete()` in player.c: `save_place()`, `vset_save()`), and only then does the window go.
+GLib writes both files through to the disk (`g_key_file_save_to_file()`), in the thread that draws. With 60 MB of other files still to be
+written, that thread waited for the disk and the window went after 0.9 s instead of 0.3 (PowerBook6,2, one of six closings; 0.3 s is the
+usual time). A longer wait is likely with more to be written; not measured.
+
+- Hide the window first, mpv ending before it (`end_engine()`, as it is now), and write after that, from an idle call; the program mustn't end
+  before it's written (`g_application_hold()`), nor may a log-out or Ctrl+Q lose it.
+- The same writing happens each minute while a film plays and at each pause: the film goes on (mpv has threads of its own), the controls stand.
+- The first closing after the library was opened takes 0.5 s with nothing waiting for the disk: 0.35 s of it is the drawing thread's own work
+  after mpv has ended. What it does wasn't looked at; `library_refresh()` is called there, a guess.
+
+## Left out: decoded pictures kept waiting (31 December)
+mpv can decode ahead (`vd-queue-enable`, off by itself). Another program that wants the processor for a second then costs no picture. On
+the PowerBook6,2, 480p24 in a window, with 6 pictures waiting (`vd-queue-max-samples`):
+
+- A second of other work: no picture lost in each of three rounds, 16 without the queue.
+- It costs 3 points of the whole processor (65.7 to 68.8 %), at any length of the queue, so it's the second thread's price (a guess).
+- With 30 % of the processor taken away by another program, about what a 700 MHz G4 has left (a guess): 61 to 78 pictures lost in 12 s
+  with it, 29 to 45 without.
+
+So it helps the Macs that have room and harms the slow ones. mpv makes that thread only when it opens a decoder, so a player that measures its
+first seconds and then decides would have to open the decoder again, in the middle of the film. That's more than it's worth for now.

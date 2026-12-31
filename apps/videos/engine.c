@@ -461,13 +461,20 @@ static void load(Engine *e)
 
 static void embed_realize(GtkWidget *w, Engine *e)
 {
-	GdkWindow *win = gtk_widget_get_window(w);
+	(void)e;
 	/* A window of its own on the X server, for mpv to put its video window in (GDK then
 	 * makes the controls' windows, above it, real ones too, so they stay on top). */
-	gdk_window_ensure_native(win);
-	/* mpv asks X for its window within ours over a connection of its own, and can be there before our
-	 * own request has even been sent: X must have the window first, or there's nothing to put a film
-	 * in, and the error ends the program. */
+	gdk_window_ensure_native(gtk_widget_get_window(w));
+}
+
+/* mpv is told of our window once it's shown, and X has said so. mpv asks X for its own within it over a
+ * connection of its own: were ours not there yet, there'd be nothing to put a film in, and mpv would wait
+ * for ever or the error end the program. Were it there but not shown yet, mpv would take the news that
+ * ours is shown for its own window's, never show that, and the film would be black. */
+static void embed_map(GtkWidget *w, Engine *e)
+{
+	g_signal_handlers_disconnect_by_func(w, embed_map, e);
+	GdkWindow *win = gtk_widget_get_window(w);
 	gdk_display_sync(gdk_window_get_display(win));
 	gint64 xid = (gint64)gdk_x11_window_get_xid(win);
 	mpv_set_option(e->mpv, "wid", MPV_FORMAT_INT64, &xid);
@@ -757,6 +764,7 @@ Engine *engine_new(const char *path, double start, const EngineCalls *calls, gpo
 	if (e->embed) {
 		e->widget = gtk_drawing_area_new();
 		g_signal_connect(e->widget, "realize", G_CALLBACK(embed_realize), e);
+		g_signal_connect_after(e->widget, "map", G_CALLBACK(embed_map), e);
 		g_signal_connect(e->widget, "draw", G_CALLBACK(embed_draw), e);
 	} else if (e->gl) {
 		e->widget = gtk_gl_area_new();

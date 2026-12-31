@@ -99,8 +99,8 @@ def _():
 @test("back and forward")
 def _():
     go("A"); go("B")
-    keys("alt+Left"); until(lambda: title() == "Page A", "back did nothing")
-    keys("alt+Right"); until(lambda: title() == "Page B", "forward did nothing")
+    keys("ctrl+bracketleft"); until(lambda: title() == "Page A", "back did nothing")
+    keys("ctrl+bracketright"); until(lambda: title() == "Page B", "forward did nothing")
 
 
 @test("reload")

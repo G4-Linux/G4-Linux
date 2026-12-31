@@ -488,12 +488,21 @@ static void on_quit_answer(GtkDialog *d, int r, gpointer u)
 	mail_quit();
 }
 
+static gboolean any_pop(void)
+{
+	for (guint i = 0; accounts && i < accounts->len; i++)
+		if (((Account *)accounts->pdata[i])->pop)
+			return TRUE;
+	return FALSE;
+}
+
 /* Found while Mail's running: a new one can only be made by the next start. */
 static void on_damaged(void)
 {
 	GtkWidget *d = gtk_message_dialog_new(main_window, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, _("Mail’s own copy of your mail may be damaged."));
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
-		_("Quit Mail, then open it again: it will check the copy, and make a new one if it needs to. Your messages are still on the mail server."));
+		any_pop() ? _("Quit Mail, then open it again: it will check the copy, and make a new one if it needs to. Your messages aren’t lost.")
+			  : _("Quit Mail, then open it again: it will check the copy, and make a new one if it needs to. Your messages are still on the mail server."));
 	gtk_dialog_add_buttons(GTK_DIALOG(d), _("Not Now"), GTK_RESPONSE_CANCEL, _("Quit Mail"), GTK_RESPONSE_OK, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 	gtk_window_set_title(GTK_WINDOW(d), APP_NAME);
@@ -528,6 +537,33 @@ static gboolean ask_later(gpointer u)
 	return G_SOURCE_REMOVE;
 }
 
+/* The store is there: what was left to do is done, and the servers are looked at. */
+static void begin(void)
+{
+	store_ops_idle(ui_db);
+	g_timeout_add(1500, ask_later, NULL);
+	for (guint i = 0; i < accounts->len; i++)
+		sync_start(accounts->pdata[i]);
+}
+
+/* It wasn't (the window says so meanwhile). */
+static gboolean open_again(gpointer u)
+{
+	(void)u;
+	sqlite3 *db = store_open();
+	if (!store_on_disk(db)) {
+		store_close(db);
+		window_store_away();
+		g_timeout_add_seconds((guint)store_again(), open_again, NULL);
+		return G_SOURCE_REMOVE;
+	}
+	store_close(ui_db);
+	ui_db = db;
+	begin();
+	window_store_opened();
+	return G_SOURCE_REMOVE;
+}
+
 static void on_startup(GApplication *ga, gpointer u)
 {
 	(void)ga;
@@ -541,8 +577,6 @@ static void on_startup(GApplication *ga, gpointer u)
 	damage_said = store_check();
 	store_damaged_hook = on_damaged;
 	ui_db = store_open();
-	store_ops_idle(ui_db);
-	g_timeout_add(1500, ask_later, NULL);
 	notify_init();
 	/* Mail goes when its last window does, but not before what's being sent is (mail_quit) */
 	g_application_hold(ga);
@@ -550,8 +584,10 @@ static void on_startup(GApplication *ga, gpointer u)
 	g_unix_signal_add(SIGTERM, on_term, NULL);
 	g_unix_signal_add(SIGHUP, on_term, NULL);
 	g_signal_connect(g_network_monitor_get_default(), "network-changed", G_CALLBACK(on_network), NULL);
-	for (guint i = 0; i < accounts->len; i++)
-		sync_start(accounts->pdata[i]);
+	if (store_on_disk(ui_db))
+		begin();
+	else
+		g_timeout_add_seconds((guint)store_again(), open_again, NULL);
 }
 
 static void on_shutdown(GApplication *ga, gpointer u)
@@ -560,6 +596,7 @@ static void on_shutdown(GApplication *ga, gpointer u)
 	(void)u;
 	for (guint i = 0; i < accounts->len; i++)
 		sync_stop(accounts->pdata[i]);
+	popbox_leave();
 	notify_badge(0);
 	/* attachments opened this session go with it */
 	char *cmd = g_strdup_printf("%s", dir_runtime());
@@ -590,6 +627,8 @@ int main(int argc, char **argv)
 	setlocale(LC_ALL, "");
 	g4_tr_init();
 	mail_debug = g_getenv("G4_MAIL_DEBUG") != NULL;
+	if (argc == 3 && !strcmp(argv[1], POPBOX_TRY))
+		return popbox_try(argv[2]);
 	/* Web engine r420 alone decodes a photo in a message again on every repaint: off, as in the
 	 * Browser (g4-browser.c says why, and why a person's own 0 is taken away). Here, before
 	 * there are threads. */
