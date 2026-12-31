@@ -122,8 +122,8 @@ games-emulation/mgba ~ppc
 <games-simulation/openttd-9999 **
 <games-fps/sauerbraten-9999 **
 <games-fps/freedoom-9999 **
-<app-emulation/sheepshaver-9999 **
-<app-emulation/basiliskii-9999 **
+app-emulation/sheepshaver ~ppc
+app-emulation/basilisk2 ~ppc
 <app-emulation/minivmac-9999 **
 <games-board/aisleriot-9999 **
 <games-board/gnome-mines-9999 **

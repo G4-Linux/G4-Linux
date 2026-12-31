@@ -21,7 +21,7 @@ ATOMS=("$@")
 	media-sound/audacity media-sound/hydrogen media-gfx/gimp net-irc/hexchat net-im/pidgin net-p2p/transmission
 	games-engines/scummvm games-emulation/dosbox-staging games-emulation/dosbox
 	games-board/aisleriot games-board/gnome-mines games-puzzle/gnome-sudoku
-	app-emulation/sheepshaver app-emulation/basiliskii app-emulation/basilisk2 app-emulation/minivmac
+	app-emulation/sheepshaver app-emulation/basilisk2 app-emulation/minivmac
 	games-fps/sauerbraten games-fps/doom games-fps/freedoom-data games-fps/chocolate-doom games-fps/quake games-fps/quake2 games-fps/quake3 games-arcade/supertux games-sports/neverball games-simulation/openttd
 	games-strategy/wesnoth games-strategy/freeciv games-simulation/lincity-ng games-strategy/lgeneral
 	games-action/chromium-bsu games-action/maelstrom games-arcade/opentyrian games-puzzle/frozen-bubble games-puzzle/pingus
