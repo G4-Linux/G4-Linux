@@ -9,7 +9,8 @@
 //                                          seconds); prints its output
 //   Long jobs: setsid -f nohup CMD > FILE 2>&1, then poll FILE (a running command holds the session).
 //   (Stop, or the session's end, ends those too.)
-//   g4-remote note [ID] found|fixed|info TEXT    show TEXT to the Mac's owner
+//   g4-remote note [ID] found|fixed|info TEXT    show TEXT to the Mac's owner, its lines as they are: 12 at most
+//                                          (a Mac before update 25 shows them as one)
 //   g4-remote answers [ID]                 what the Mac's owner wrote back, each with its time
 //   g4-remote answers [ID] --wait [S]      only what wasn't printed yet; waits for it if there is nothing (S seconds
 //                                          at most, then it ends with 124)
@@ -207,10 +208,15 @@ switch (cmd) {
   case "note": {
     const [id, [kind, ...text]] = await session(rest);
     if (!["found", "fixed", "info"].includes(kind)) throw new Error("note [ID] found|fixed|info TEXT");
-    const words = text.join(" ").replace(/\s+/g, " ").trim();
-    // The Help program shows the first 600 characters, and nothing of what comes after.
-    if (words.length > 580) throw new Error(`a note has 580 characters at most, this one has ${words.length}: send it in parts`);
-    await send(id, "note", JSON.stringify({ kind, text: words }));
+    const lines = text.join(" ").split(/\r\n?|[\n\u2028\u2029]/).map((l) => l.replace(/\s+/g, " ").trim())
+      .filter((l, i, all) => l || (all[i - 1] && all.slice(i).some(Boolean)));      // (no empty ones at the ends, nor two together)
+    const long = lines.join("\n").length;
+    // The Help program shows the first 600 characters, and nothing of what comes after; from the 12th line on it's all one.
+    if (long > 580) throw new Error(`a note has 580 characters at most, this one has ${long}: send it in parts`);
+    if (lines.length > 12) throw new Error(`a note has 12 lines at most, this one has ${lines.length}: send it in parts`);
+    const note = { kind, text: lines.filter(Boolean).join(" ") };      // (all that a Mac before update 25 reads)
+    if (lines.length > 1) note.lines = lines;
+    await send(id, "note", JSON.stringify(note));
     break;
   }
   case "answers": {
@@ -398,6 +404,6 @@ switch (cmd) {
     break;
   }
   default:
-    console.error(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 37).join("\n").replace(/^\/\/ ?/gm, ""));
+    console.error(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 38).join("\n").replace(/^\/\/ ?/gm, ""));
     process.exitCode = 2;
 }
