@@ -1,0 +1,24 @@
+G4 Linux: in Applications, the Dock, Search and the menu bar it's called "GIMP", in every language, not "GNU Image Manipulation Program".
+(The name isn't given to the translators' files: some of them have "El GIMP" or "Gimp" for it.)
+
+--- a/desktop/gimp.desktop.in.in
++++ b/desktop/gimp.desktop.in.in
+@@ -1,7 +1,7 @@
+ [Desktop Entry]
+ Version=1.0
+ Type=Application
+-Name=GNU Image Manipulation Program
++Name=GIMP
+ GenericName=Image Editor
+ Comment=Create images and edit photographs
+ # TRANSLATORS: Search terms to find this application.
+--- a/desktop/meson.build
++++ b/desktop/meson.build
+@@ -19,6 +19,7 @@
+   output: desktopfilename,
+   type: 'desktop',
+   po_dir: po_dir,
++  args: ['--keyword=', '--keyword=GenericName', '--keyword=Comment', '--keyword=Keywords'],
+   install: true,
+   install_dir: get_option('datadir') / 'applications',
+ )

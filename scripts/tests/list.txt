@@ -555,6 +555,7 @@ store-conf-check.sh            quick  60   shell/store.conf
 store-list-renewed.sh          test   300  shell/g4-store.c
 store-logic.sh                 quick  60   shell/g4-store.c,installer/g4
 store-more.sh                 test   60   shell/g4-store.c
+store-names.py                 test   300  shell/store.conf,branding/system/g4-applications-sync
 store-needed-check.sh          test   600  shell/store.conf,forge/release.sh
 store-open-names-test.py       quick  60   shell/store.conf,forge/release.sh
 store-open.sh                  quick  60   shell/g4-store.c

@@ -1,0 +1,38 @@
+# What store-names.py finds and is known:  APP | WHAT | why
+# "To mend": best with the app's next new package, as every owner of it fetches it again.
+
+# Meant so: no launcher in Applications.
+Classic Screen Savers | no launcher | They're in System Settings, under Lock Screen, with the names that the App Store gives.
+Windows Sharing | no launcher | It's a part of Files: Go > Connect to Server.
+Dictionary Words | no launcher | They're Dictionary's, which is on the disc.
+Git | no launcher | A command in Terminal, which the App Store opens.
+tmux | no launcher | A command in Terminal, which the App Store opens.
+WireGuard | no launcher | Commands in Terminal, which the App Store opens.
+Vim | no launcher | It runs in Terminal, where the App Store opens it.
+htop | no launcher | It runs in Terminal, where the App Store opens it.
+WeeChat | no launcher | It runs in Terminal, where the App Store opens it.
+Tint | no launcher | It runs in Terminal, where the App Store opens it. To mend: NetHack, which does too, has a launcher.
+
+# Meant so: more than one.
+MSX Games | called Mutants from the Deep, The Menace from Triton, The Sword of Ianna, openMSX | Three games in one package, each with its own name, and openMSX, which plays them.
+
+# To mend: a launcher too many.
+VICE | also VICE (vsid) | To mend: ten launchers for one app.
+VICE | also VICE (x128) | To mend: ten launchers for one app.
+VICE | also VICE (x64dtv) | To mend: ten launchers for one app.
+VICE | also VICE (xcbm2) | To mend: ten launchers for one app.
+VICE | also VICE (xcbm5x0) | To mend: ten launchers for one app.
+VICE | also VICE (xpet) | To mend: ten launchers for one app.
+VICE | also VICE (xplus4) | To mend: ten launchers for one app.
+VICE | also VICE (xscpu64) | To mend: ten launchers for one app.
+VICE | also VICE (xvic) | To mend: ten launchers for one app.
+Angband | also Angband (SDL2) | To mend: the same game twice, and the App Store's is called "Angband (X11)".
+Beneath a Steel Sky | also Beneath a Steel Sky (CD version) | To mend: the game twice, and the App Store opens the one from floppies, without voices.
+Hatari | also Hatari UI | To mend: Hatari's settings in a window of their own.
+Jump 'n Bump | also Jump 'n Bump Menu | To mend: it chooses the level, and could be a choice in the game's own launcher.
+
+# To mend: no icon of its own.
+Marathon | icon alephone-marathon | To mend: the launcher names an icon that no package has.
+Marathon 2: Durandal | icon alephone-durandal | To mend: the launcher names an icon that no package has.
+Marathon Infinity | icon alephone-infinity | To mend: the launcher names an icon that no package has.
+Lure of the Temptress | icon applications-games | To mend: it has none.

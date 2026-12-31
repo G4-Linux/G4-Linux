@@ -62,6 +62,8 @@ src_configure() {
 
 src_install() {
 	emake DESTDIR="${D}" install
-	make_desktop_entry SheepShaver SheepShaver applications-other "Utility;Emulator"
+	# (its own icon, the 256-point picture out of src/MacOSX/SheepShaver.icns)
+	newicon -s 256 "${FILESDIR}"/sheepshaver-256.png sheepshaver.png
+	make_desktop_entry SheepShaver SheepShaver sheepshaver "Utility;Emulator"
 	dodoc ../../NEWS
 }
