@@ -1,0 +1,31 @@
+A film that goes round and round in a page is shown to its end each time, and doesn't stand still (G4 Linux).
+A <video loop> goes round without a gap in WebKit's GStreamer part: it asks for the next round when it hears "segment done", before the end of
+the stream. But that comes once the last byte has been read, not when the last picture has been shown. A film from the disk lost its last
+half second that way, and more than half of its 4 s with sound. With a film from the network the word comes from the source itself, and the
+end of the stream isn't said at all. So the queue behind the source counts as empty: a short MP4 stood still after its first round, waiting
+for data that had all come, or began anew every second or so. WebM (VP8) went round, but the page's currentTime could stay at the end.
+
+A film now goes round the other way WebKit has: it's played to its end, and then sought back to the start. Nothing is lost or doubled. On a
+1 GHz G4 the picture stands 0.3 s at the turn in a film of 640x360 with sound, 0.1 s in a small silent one.
+
+Since when: r410, r431, r446 and r447 all go wrong each time. WebKitGTK 2.54.5 on x86 stands still now and then with a film of 4 KB, mostly
+when it's held on one processor. WebKit's main branch mends the round that ends too early (bugs 329580, 329628, 336007 and 336421, December
+2026): it queues the next round behind what's still to be shown. The first of these, tried here with a buffer that counts as full once all
+has come, had a shorter turn (0.1 s from the second on), but stood still with the 4 KB film each time, and with others over a slow network.
+The four together weren't tried. Once they're in and films go round with them, this patch can go.
+
+No switch. Test: scripts/tests/browser-film-loops.py
+
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -4019,7 +4019,9 @@
+         return false;
+     }
+ 
+-    return player->isLooping() && m_isSegmentSeekAllowed;
++    // (G4 Linux) Never: "segment done" comes when the last byte has been read, not when the last picture was shown, so the next round began too soon.
++    // And a film from the network waited for data for good, as the stream's end doesn't come at all.
++    return false;
+ }
+ 
+ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)

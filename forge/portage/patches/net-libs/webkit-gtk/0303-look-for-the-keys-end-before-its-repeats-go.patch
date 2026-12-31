@@ -1,0 +1,172 @@
+Look for the key's end before its repeats go (G4 Linux).
+With 0292 and 0293 the repeats of an arrow, page or deleting key that come while the page is drawn wait in the window's process, and go to
+the page together when the picture has arrived. Now and then the page still made three or four steps after the key had been let go: the
+window takes a while to take in a picture, 16 to 38 ms on a 1 GHz G4, and a key let go in that time was still unread among what the X
+server had sent when the repeats went off.
+
+Now the window looks there first. If a key has been let go, the repeats stay, and as soon as that has been read, which is next, they are
+dropped. Nothing is taken from what the server has sent, nor put in another order. Which key it was can't be told at that point: if it was
+another one than the one that repeats, the repeats are dropped all the same, as 0292 has it for any other key.
+
+Only in the window's process, on X11 with GTK 3. No switch.
+Test: scripts/tests/browser-held-keys.py (ONLY=moment)
+
+--- a/Source/WebKit/SourcesGTK.txt
++++ b/Source/WebKit/SourcesGTK.txt
+@@ -302,6 +302,7 @@
+ UIProcess/gtk/ViewSnapshotStoreGtk3.cpp @no-unify
+ UIProcess/gtk/ViewSnapshotStoreGtk4.cpp @no-unify
+ UIProcess/gtk/ViewGestureControllerGtk.cpp
++UIProcess/gtk/WaitingKeysX11.cpp @no-unify
+ UIProcess/gtk/WebColorPickerGtk.cpp
+ UIProcess/gtk/WebContextMenuProxyGtk.cpp
+ UIProcess/gtk/WebDataListSuggestionsDropdownGtk.cpp
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
+@@ -144,6 +144,7 @@
+ #include "ViewGestureController.h"
+ #include "ViewWindowCoordinates.h"
+ #include "WKContextPrivate.h"
++#include "WaitingKeysX11.h"
+ #include "WebAutomationSession.h"
+ #include "WebAutomationSessionProxyMessages.h"
+ #include "WebBackForwardCache.h"
+@@ -4672,11 +4673,20 @@
+     }
+ 
+     size_t index = 0;
++#if PLATFORM(GTK) && !USE(GTK4) && PLATFORM(X11)
++    bool hasLookedForRelease = false;
++#endif
+     for (auto& event : keyEventQueue) {
+         if (index++ < sentKeyEventCount)
+             continue;
+         if (!sentKeyEventCount || sentKeyEventCount >= keyRepeatsAtOnce || !isRepeatOfKeyThatMovesOrDeletes(event))
+             return;
++#if PLATFORM(GTK) && !USE(GTK4) && PLATFORM(X11)
++        // It took a while to take in the picture, and the key may have been let go in that time. Then these are dropped as soon as
++        // that has been read, which is next. If it isn't for this page, they go with the next picture.
++        if (!std::exchange(hasLookedForRelease, true) && isKeyReleaseWaitingOnX11(protectedPage()->viewWidget()))
++            return;
++#endif
+         ++sentKeyEventCount;
+         keyRepeatsSentTime = now;
+         protectedPage()->sendKeyEvent(event);
+--- /dev/null
++++ b/Source/WebKit/UIProcess/gtk/WaitingKeysX11.cpp
+@@ -0,0 +1,73 @@
++/*
++ * Copyright (C) 2026 G4 Linux
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
++ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
++ * IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
++ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
++ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include "WaitingKeysX11.h"
++
++#if PLATFORM(GTK) && !USE(GTK4) && PLATFORM(X11)
++
++// X11 headers last, in a file of their own: their macros (None, Status, Bool...) clash with WebKit's.
++#include <gtk/gtk.h>
++#include <gdk/gdkx.h>
++
++namespace WebKit {
++
++static constexpr int keyReleaseOfXInput2 = 3; // XI_KeyRelease in <X11/extensions/XI2.h>, which WebKit doesn't need otherwise.
++
++struct Search {
++    int inputExtension { 0 };
++    bool isFound { false };
++};
++
++static Bool noteKeyRelease(Display*, XEvent* event, XPointer data)
++{
++    auto& search = *reinterpret_cast<Search*>(data);
++    auto& cookie = event->xcookie;
++    if (event->type == KeyRelease
++        || (event->type == GenericEvent && cookie.extension == search.inputExtension && cookie.evtype == keyReleaseOfXInput2))
++        search.isFound = true;
++    return False; // So the event stays where it is, and Xlib goes on to what the server has sent since.
++}
++
++bool isKeyReleaseWaitingOnX11(GtkWidget* widget)
++{
++    GdkDisplay* display = widget ? gtk_widget_get_display(widget) : nullptr;
++    if (!display || !GDK_IS_X11_DISPLAY(display))
++        return false;
++
++    Display* xDisplay = GDK_DISPLAY_XDISPLAY(display);
++    static const int inputExtension = [xDisplay] {
++        int extension = 0, firstEvent, firstError;
++        return XQueryExtension(xDisplay, "XInputExtension", &extension, &firstEvent, &firstError) ? extension : 0;
++    }();
++
++    Search search { inputExtension };
++    XEvent event;
++    XCheckIfEvent(xDisplay, &event, noteKeyRelease, reinterpret_cast<XPointer>(&search));
++    return search.isFound;
++}
++
++} // namespace WebKit
++
++#endif
+--- /dev/null
++++ b/Source/WebKit/UIProcess/gtk/WaitingKeysX11.h
+@@ -0,0 +1,39 @@
++/*
++ * Copyright (C) 2026 G4 Linux
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
++ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
++ * IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
++ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
++ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#if PLATFORM(GTK) && !USE(GTK4) && PLATFORM(X11)
++
++typedef struct _GtkWidget GtkWidget;
++
++namespace WebKit {
++
++// Has a key been let go that GDK hasn't read yet? Looks through the events that have come from the X server, and takes none away.
++// Which key it is can't be told: an XInput 2 event says so only in its data, and that can be fetched just once.
++bool isKeyReleaseWaitingOnX11(GtkWidget*);
++
++} // namespace WebKit
++
++#endif

@@ -32,6 +32,7 @@ typedef struct {
 	char *path, *name;
 	guint hide_id, tick_id, save_id;
 	gboolean shown, fullscreen, dragging, audio_only, sized, setting, closing;
+	int want_w, want_h;      /* the size asked for when the film was opened, until the window has it */
 	GdkCursor *blank;
 } Player;
 
@@ -48,6 +49,10 @@ int players_open(void)
 
 static void set_icon(GtkWidget *b, const char *name, int px)
 {
+	/* (asked four times a second while the controls are up: a new picture only when it's another) */
+	if (!g_strcmp0(g_object_get_data(G_OBJECT(b), "icon"), name))
+		return;
+	g_object_set_data_full(G_OBJECT(b), "icon", g_strdup(name), g_free);
 	GtkWidget *img = gtk_image_new_from_icon_name(name, GTK_ICON_SIZE_BUTTON);
 	gtk_image_set_pixel_size(GTK_IMAGE(img), px);
 	gtk_button_set_image(GTK_BUTTON(b), img);
@@ -230,6 +235,8 @@ static void cut_bar(Player *p)
 		return;
 	}
 	gtk_widget_get_allocation(p->bar, &a);
+	if (a.width <= 2 * BAR_ROUND)
+		return;   /* (one point wide until they have their size: nothing's left between two corners) */
 	cairo_region_t *r = cairo_region_create();
 	for (int y = 0; y < a.height; y++) {
 		double dy = BAR_ROUND - MIN(y, a.height - 1 - y) - .5;
@@ -238,6 +245,30 @@ static void cut_bar(Player *p)
 	}
 	gdk_window_shape_combine_region(w, r, 0, 0);
 	cairo_region_destroy(r);
+}
+
+/* The window for a film of w x h: the film's own size, or smaller to fit within most_w x most_h.
+ * Made smaller, its width comes from its height, by the sum mpv has for the picture (video/out/aspect.c,
+ * in float as there): each rounded by itself, the window was a point or two wider than the picture,
+ * a black line at its edge. */
+void player_window_size(int w, int h, double most_w, double most_h, int *W, int *H)
+{
+	double k = MIN(1.0, MIN(most_w / w, most_h / h));
+	*H = (int)(h * k);
+	*W = k < 1 ? (int)((float)*H / h * w) : w;
+	*W = MAX(320, *W);
+	*H = MAX(180, *H);
+}
+
+static void on_size(Player *p)
+{
+	int W, H;
+	gtk_window_get_size(GTK_WINDOW(p->win), &W, &H);
+	if (!p->want_w || W != p->want_w || H != p->want_h)
+		return;
+	p->want_w = 0;
+	if (p->e)
+		engine_go(p->e);
 }
 
 static void on_ready(gpointer u, int w, int h, gboolean audio_only)
@@ -250,8 +281,12 @@ static void on_ready(gpointer u, int w, int h, gboolean audio_only)
 	gtk_widget_set_visible(p->audio, audio_only);
 	if (audio_only)
 		show_controls(p, TRUE);
-	if (p->sized || p->fullscreen || (!audio_only && (w <= 0 || h <= 0)))
-		return;   /* (sized once, when its size is known) */
+	if (!audio_only && (w <= 0 || h <= 0))
+		return;
+	if (p->sized || p->fullscreen) {   /* (sized once, when its size is known) */
+		engine_go(p->e);
+		return;
+	}
 	p->sized = TRUE;
 	/* Its own size, or smaller to fit four-fifths of the screen. */
 	GdkRectangle wa;
@@ -259,12 +294,15 @@ static void on_ready(gpointer u, int w, int h, gboolean audio_only)
 	GdkMonitor *m = gdk_display_get_monitor_at_window(d, gtk_widget_get_window(p->win));
 	gdk_monitor_get_workarea(m ? m : gdk_display_get_monitor(d, 0), &wa);
 	int W = 480, H = 270;
-	if (!audio_only && w > 0 && h > 0) {
-		double k = MIN(1.0, MIN(wa.width * 0.8 / w, wa.height * 0.8 / h));
-		W = MAX(320, (int)(w * k));
-		H = MAX(180, (int)(h * k));
-	}
+	if (!audio_only && w > 0 && h > 0)
+		player_window_size(w, h, wa.width * 0.8, wa.height * 0.8, &W, &H);
+	p->want_w = W;
+	p->want_h = H;
 	gtk_window_resize(GTK_WINDOW(p->win), W, H);
+	if (audio_only)
+		engine_go(p->e);
+	else
+		on_size(p);
 	gtk_window_move(GTK_WINDOW(p->win), wa.x + (wa.width - W) / 2, wa.y + (wa.height - H) / 2);
 	if (timing_from) {
 		g_printerr("g4-videos: playing, %d ms after starting (%s)\n", (int)((g_get_monotonic_time() - timing_from) / 1000),
@@ -1122,6 +1160,7 @@ void player_open(const char *path)
 	gtk_widget_set_size_request(p->bar, 420, -1);
 	g_signal_connect_swapped(p->bar, "map", G_CALLBACK(cut_bar), p);
 	g_signal_connect_swapped(p->bar, "size-allocate", G_CALLBACK(cut_bar), p);
+	g_signal_connect_data(p->win, "size-allocate", G_CALLBACK(on_size), p, NULL, G_CONNECT_SWAPPED | G_CONNECT_AFTER);
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
 	GtkWidget *quiet = gtk_image_new_from_icon_name("audio-volume-low-symbolic", GTK_ICON_SIZE_MENU);
 	p->vol = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 1);

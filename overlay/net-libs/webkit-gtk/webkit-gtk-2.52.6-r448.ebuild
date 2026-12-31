@@ -33,6 +33,9 @@
 # And with 0291 (a selection made with the mouse stays out of an editor within the editor) and 0292 (a page stops when the key does).
 # r447 is r446 with 0293 (deleting stops when the key does), 0294, 0295 and 0297 (blurs), 0296 (a film's picture has its memory as long as it's there),
 # 0298 (text that comes in pieces), 0299 and 0300 (films).
+# And with 0301 (a frame from another site may go while a worker runs).
+# r448 is r447 with 0302 (a film that goes round), 0303 to 0305 (held keys: a page stops still closer to the key's end, and a key that's held stays so when
+# another is let go) and 0306 (Option with an arrow goes back only if the page leaves it; the Browser needs that).
 # What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
 
 EAPI=8

@@ -1691,6 +1691,9 @@ static gboolean send_one(Sender *s, sqlite3 *db, Op *o, gint64 outbox)
 	g_strfreev(v);
 	GBytes *msg = without_bcc(o->raw);
 	GError *e = NULL;
+	Event *begun = send_event(s, (int)MIN(g_bytes_get_size(msg), G_MAXINT), outbox);
+	begun->kind = EV_SENDING;
+	post(begun);
 	Handing h = {db, o->id};
 	gboolean ok = account_smtp(s->a, rcpts, msg, handing, &h, &e);
 	g_bytes_unref(msg);

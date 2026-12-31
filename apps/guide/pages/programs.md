@@ -50,6 +50,12 @@ Type a web address, or words to search for, in the field at the top. Browser blo
 
 A page with a lot in it can be slow on a G4. Try the lighter version, or the Reader, which shows only the article.
 
+{Command-D} bookmarks the page. Browser's menu has your bookmarks, and can show them in a bar under the address. Right-click one to rename or remove it.
+
+**All bookmarks…** in the menu opens a window with all of them. Hold {Shift} or {Command} to choose several, or press {Command-A} for all, then click **Remove**. **Undo** brings back the ones you removed last, until you close the window.
+
+**Import bookmarks…** in the menu reads the file that Firefox, Chrome, Brave or Safari exports, with the websites' small icons if they're in it. A bookmark without an icon gets the website's own when you next open it.
+
 ## Passwords {#passwords}
 
 Passwords shows the passwords your programs and Wi-Fi networks have kept. It asks for your login password before it shows one.

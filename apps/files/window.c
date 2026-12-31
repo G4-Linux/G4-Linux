@@ -2933,8 +2933,11 @@ static void on_volume_mounted(GObject *src, GAsyncResult *res, gpointer p)
 	GError *err = NULL;
 	GVolume *v = G_VOLUME(src);
 	if (!g_volume_mount_finish(v, res, &err)) {
-		if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED) && g_list_find(windows, w))
-			show_error(GTK_WINDOW(w->window), _("The disk couldn’t be opened."), err->message);
+		if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED) && g_list_find(windows, w)) {
+			char *why = volume_trouble(err->message);
+			show_error(GTK_WINDOW(w->window), _("The disk couldn’t be opened."), why);
+			g_free(why);
+		}
 		g_clear_error(&err);
 		return;
 	}

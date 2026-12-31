@@ -6,6 +6,8 @@ import importlib.util, json, os, re, struct, subprocess, sys, tempfile, threadin
 HERE, T = os.path.dirname(os.path.abspath(__file__)), tempfile.mkdtemp(prefix="freeze-check.")
 os.environ.update(FREEZE_DATA=T + "/data", FREEZE_SHM=T, FREEZE_TEST=T + "/registers", FREEZE_RECORD="", DISPLAY=os.environ.get("DISPLAY", ":77"))
 os.environ.pop("LD_PRELOAD", None)
+os.makedirs(T + "/ext4/sda3"); open(T + "/ext4/sda3/errors_count", "w").write("0\n"); open(T + "/mounts", "w").write("/dev/sda3 / ext4 rw,noatime 0 0\n")
+os.environ.update(FREEZE_EXT4=T + "/ext4", FREEZE_MOUNTS=T + "/mounts")
 with open(T + "/registers", "wb") as f:
     f.write(bytes(0x10000))
 spec = importlib.util.spec_from_file_location("freeze", HERE + "/radeon-freeze.py")
@@ -80,13 +82,34 @@ def still_in(step):             # the chip stands still once this step has begun
 still_in("two")
 s = go()
 check("the step before it ran, this one stalled, no further one began", names(s) == ["one: well", "two: stalled"])
-took = float(re.search(r"saved; the Mac restarts now \(([\d.]+) s", open(T + "/data/log.txt").read())[1])
+took = float(re.search(r"saved \(([\d.]+) s", open(T + "/data/log.txt").read())[1])
 check("seen and saved %.1f s after the chip stood still, of the %.0f there are" % (took, kit.BUDGET), took < kit.BUDGET - 2)
 saved = open(T + "/data/stall-1.txt").read()
 check("the registers are named and the busy parts said", "RBBM_STATUS      80110140" in saved and "busy: GUI_ACTIVE, VAP (corners), CP_CMDSTRM (commands read)" in saved)
 check("who draws stands stopped in the report", "sleep T" in saved)
 check("the log says so", "STALL in step two" in open(T + "/data/log.txt").read())
+text = open(T + "/data/log.txt").read()
+check("then everything is written, the log says that the Mac can be switched off, and nothing restarts", text.index("saved (") < text.index("everything is on the disk: the Mac can be switched off") < text.index("(a test: all other programs would stop now)"))
+source = open(HERE + "/radeon-freeze.py").read()
+check("the disk is never forced to read-only", set(re.findall(r'sysrq\("(\w)"\)', source)) == {"s", "b"} and "remount" not in source)
+
+
+def refuses(what, words):
+    before = open(T + "/data/state.json").read()
+    try:
+        go()
+        check(what, False)
+    except SystemExit as e:
+        check("%s: %s" % (what, e), words in str(e) and open(T + "/data/state.json").read() == before and words in open(T + "/data/log.txt").read().rstrip().split("\n")[-1])
+
+
 works = True
+open(T + "/ext4/sda3/errors_count", "w").write("2\n")
+refuses("not begun on a disk with an error noted", "sda3 has an error noted on it (2)")
+open(T + "/ext4/sda3/errors_count", "w").write("0\n")
+open(T + "/mounts", "a").write("/dev/sdb1 /media/My\\040Stick fuseblk rw 0 0\n")
+refuses("not begun with a disk that needs a program", "/dev/sdb1 is mounted at /media/My Stick (fuseblk)")
+open(T + "/mounts", "w").write("/dev/sda3 / ext4 rw,noatime 0 0\n")
 s = go()
 check("the second time: all switches off, then all but one, each well", names(s)[2:] == ["two, all switches off: well"] + ["two, all off but %s: well" % n for n, _ in kit.SWITCHES])
 name, seconds, command, env = kit.switched("two", "the fast colour clear")

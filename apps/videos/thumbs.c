@@ -271,7 +271,7 @@ int thumbnail_main(const char *in, const char *out, int size)
 	if (!m)
 		return 1;
 	const char *opts[][2] = {
-		{"config", "no"}, {"load-scripts", "no"}, {"ytdl", "no"}, {"terminal", "no"}, {"osd-level", "0"},
+		{"config", "no"}, {"terminal", "no"}, {"osd-level", "0"},
 		{"vo", "libmpv"}, {"ao", "null"}, {"sid", "no"}, {"hwdec", "no"}, {"pause", "yes"},
 		{"keep-open", "yes"}, {"hr-seek", "no"}, {"vd-lavc-threads", "1"}, {"sw-fast", "yes"},
 		{"sws-scaler", "fast-bilinear"}, {"sws-allow-zimg", "no"}, {"audio-display", "no"}, {"start", "10%"},
@@ -280,6 +280,7 @@ int thumbnail_main(const char *in, const char *out, int size)
 	};
 	for (guint i = 0; i < G_N_ELEMENTS(opts); i++)
 		mpv_set_option_string(m, opts[i][0], opts[i][1]);
+	engine_no_scripts(m);
 	if (mpv_initialize(m) < 0)
 		return 1;
 	mpv_render_param cp[] = {{MPV_RENDER_PARAM_API_TYPE, (void *)MPV_RENDER_API_TYPE_SW}, {0, NULL}};

@@ -31,6 +31,8 @@
  *   video-timing-offset=0    frames handed over when they're due: the window's thread
  *                            never waits in mpv
  *   demuxer-max-bytes=32MiB  (150 by default: a quarter of a 12-inch's memory)
+ *   pause=yes                at first only: the first picture stands until the window has the
+ *                            film's size (engine_go), then it plays
  *   keep-open                at the end, the last frame stays (and the controls)
  *
  * mpv runs in its own threads; it says it has news (an event, a frame) from them, and
@@ -73,6 +75,8 @@ struct Engine {
 	double duration, volume;
 	int vw, vh;
 	gint wake_pending, update_pending;
+	gboolean held;           /* a film just opened: its first picture stands until its window does (engine_go) */
+	guint go_id;
 	/* software */
 	guint8 *buf;
 	int bw, bh;
@@ -229,7 +233,7 @@ static void read_state(Engine *e)
 	int flag = 0;
 	double d = 0;
 	if (mpv_get_property(e->mpv, "pause", MPV_FORMAT_FLAG, &flag) >= 0)
-		e->paused = flag;
+		e->paused = flag && !e->held;
 	if (mpv_get_property(e->mpv, "eof-reached", MPV_FORMAT_FLAG, &flag) >= 0)
 		e->ended = flag;
 	if (mpv_get_property(e->mpv, "duration", MPV_FORMAT_DOUBLE, &d) >= 0)
@@ -260,6 +264,29 @@ static void read_size(Engine *e)
 	mpv_free(vid);
 }
 
+static gboolean go_now(gpointer p)
+{
+	Engine *e = p;
+	e->go_id = 0;
+	e->held = FALSE;
+	if (g_getenv("G4_VIDEOS_TIMING"))
+		g_printerr("g4-videos: off it goes\n");
+	engine_set_paused(e, FALSE);
+	return G_SOURCE_REMOVE;
+}
+
+/* The film may play: its window has its size. Making it that size, with the controls drawn for the
+ * first time, takes a G4 half a second, and a film that already played through it lost twenty
+ * pictures. When there's nothing left to draw, or after a second, whatever happens. */
+void engine_go(Engine *e)
+{
+	if (!e->held)
+		return;
+	if (e->go_id)
+		g_source_remove(e->go_id);
+	e->go_id = g_idle_add_full(G_PRIORITY_LOW, go_now, e, NULL);
+}
+
 static gboolean on_wake(gpointer p)
 {
 	Engine *e = p;
@@ -277,6 +304,8 @@ static gboolean on_wake(gpointer p)
 			mpv_free(t);
 			read_state(e);
 			read_size(e);
+			if (e->held && !e->go_id)
+				e->go_id = g_timeout_add(1000, go_now, e);
 			if (g_getenv("G4_VIDEOS_TEST")) {
 				g_autoptr(GPtrArray) a = engine_tracks(e, "audio"), s = engine_tracks(e, "sub"), c = engine_chapters(e),
 						     t = engine_titles(e), l = engine_playlist(e);
@@ -436,6 +465,10 @@ static void embed_realize(GtkWidget *w, Engine *e)
 	/* A window of its own on the X server, for mpv to put its video window in (GDK then
 	 * makes the controls' windows, above it, real ones too, so they stay on top). */
 	gdk_window_ensure_native(win);
+	/* mpv asks X for its window within ours over a connection of its own, and can be there before our
+	 * own request has even been sent: X must have the window first, or there's nothing to put a film
+	 * in, and the error ends the program. */
+	gdk_display_sync(gdk_window_get_display(win));
 	gint64 xid = (gint64)gdk_x11_window_get_xid(win);
 	mpv_set_option(e->mpv, "wid", MPV_FORMAT_INT64, &xid);
 	load(e);
@@ -607,6 +640,17 @@ static void opt(mpv_handle *m, const char *k, const char *v)
 		g_printerr("g4-videos: mpv has no option %s=%s\n", k, v);
 }
 
+/* mpv has scripts of its own (Lua: statistics, its console, menus, commands), each a thread with an
+ * interpreter, started with every player; "load-scripts" is only for other people's. Nothing here
+ * uses them: a 1 GHz G4 spent a fifth of a second on them while a film was opening. */
+void engine_no_scripts(mpv_handle *m)
+{
+	static const char *const own[] = {"osc", "load-stats-overlay", "load-console", "load-auto-profiles", "load-select",
+					  "load-positioning", "load-commands", "load-context-menu", "load-scripts", "ytdl"};
+	for (guint i = 0; i < G_N_ELEMENTS(own); i++)
+		opt(m, own[i], "no");
+}
+
 Engine *engine_new(const char *path, double start, const EngineCalls *calls, gpointer u)
 {
 	Engine *e = g_new0(Engine, 1);
@@ -624,10 +668,8 @@ Engine *engine_new(const char *path, double start, const EngineCalls *calls, gpo
 	}
 	mpv_handle *m = e->mpv;
 	opt(m, "config", "no");
-	opt(m, "load-scripts", "no");
-	opt(m, "ytdl", "no");
+	engine_no_scripts(m);
 	opt(m, "terminal", "no");
-	opt(m, "osc", "no");
 	opt(m, "osd-level", "0");
 	opt(m, "input-default-bindings", "no");
 	opt(m, "input-vo-keyboard", "no");
@@ -638,6 +680,8 @@ Engine *engine_new(const char *path, double start, const EngineCalls *calls, gpo
 	opt(m, "vd-lavc-skiploopfilter", "nonref");
 	opt(m, "framedrop", "vo");
 	opt(m, "keep-open", "yes");
+	e->held = TRUE;
+	opt(m, "pause", "yes");
 	/* Frames handed over at their time, so drawing one never waits in the window's
 	 * thread (mpv's default holds the render call up to 50 ms for it). */
 	opt(m, "video-timing-offset", "0");
@@ -745,6 +789,9 @@ void engine_free(Engine *e)
 	if (!e)
 		return;
 	e->dead = TRUE;
+	if (e->go_id)
+		g_source_remove(e->go_id);
+	e->go_id = 0;
 	screen_stays_on(e);
 	mpv_set_wakeup_callback(e->mpv, NULL, NULL);
 	if (e->rc) {
@@ -772,6 +819,16 @@ void engine_toggle(Engine *e)
 		/* At the end: from the start again. */
 		engine_seek(e, 0, FALSE);
 		engine_set_paused(e, FALSE);
+		return;
+	}
+	if (e->held) {   /* (it was about to play, and says it does) */
+		if (e->go_id)
+			g_source_remove(e->go_id);
+		e->go_id = 0;
+		e->held = FALSE;
+		read_state(e);
+		if (e->calls.state)
+			e->calls.state(e->u);
 		return;
 	}
 	const char *cmd[] = {"cycle", "pause", NULL};
