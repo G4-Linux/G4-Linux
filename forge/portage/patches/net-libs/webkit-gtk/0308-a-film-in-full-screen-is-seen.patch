@@ -1,0 +1,23 @@
+A film whose own element has the whole screen is seen (G4 Linux).
+It was black, with its sound going on. WebKit doesn't paint a film in full screen, but leaves it to the compositor, if the player can work with
+one. GStreamer's always says that it can. Our Browser has no compositor (hardware acceleration "never"), so nobody showed the film.
+
+Now it's left out only where there's a compositor, as WebKit does for a film in the page a few lines further down.
+
+This is about films that go to the whole screen by themselves: with the button in WebKit's own controls, or on sites that ask it of the film.
+Where a site puts a box around the film in full screen, it was always painted.
+
+Test: scripts/tests/browser-film-full-screen.py
+
+--- a/Source/WebCore/rendering/RenderVideo.cpp
++++ b/Source/WebCore/rendering/RenderVideo.cpp
+@@ -287,7 +287,8 @@
+ 
+     // Painting contents during fullscreen playback causes stutters on iOS when the device is rotated.
+     // https://bugs.webkit.org/show_bug.cgi?id=142097
+-    if (videoElement->supportsAcceleratedRendering() && videoElement->isFullscreen())
++    // (G4 Linux) Only where a compositor shows the film instead. Without one nobody did: it was black, with its sound.
++    if (hasAcceleratedCompositing() && videoElement->supportsAcceleratedRendering() && videoElement->isFullscreen())
+         return;
+ 
+     // Avoid unnecessary paints by skipping software painting if
