@@ -429,6 +429,10 @@ Tools: overlay/.shchk/jsperf (not published).
              process the window ended that process when a frame from another site went that had looked at navigator.locks, or asked
              for a lock: it took the message for one a page may not send. Now it looks first at what the process has loaded.
              The function is the same as in 2.54.5. No switch.
+0302         ours: a short film that goes round in a page (<video loop>) is shown to its end each time and no longer stands still
+             after its first round. WebKit's way without a gap took the last byte's arrival for the end. The picture stands 0.1 to
+             0.3 s at the turn on a 1 GHz G4. Can go once WebKit's own mends (bug 336421 and three before) are in and hold. No switch.
+             scripts/tests/browser-film-loops.py.
 
 Styles, tested
 --------------
