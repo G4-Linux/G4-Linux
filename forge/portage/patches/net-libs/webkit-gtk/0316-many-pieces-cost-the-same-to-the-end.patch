@@ -1,0 +1,24 @@
+What comes in many pieces costs the same from beginning to end (G4 Linux).
+The network process keeps a list of all the pieces of a file until the file is there, for its store on the disk. For every piece that came it
+asked for room for exactly one more, and so moved the whole list each time. A film of 93 MB is thousands of pieces: on a PowerBook G4 with 1 GHz
+that took a third of the processor in the end, and a film that comes in one load stuttered until all of it was there.
+
+Now the list gets room for half as many again when it's full.
+
+No switch.
+
+Test: scripts/tests/browser-long-load.py
+
+--- a/Source/WebCore/platform/SharedBuffer.cpp
++++ b/Source/WebCore/platform/SharedBuffer.cpp
+@@ -660,6 +660,10 @@
+ void SharedBufferBuilder::append(const FragmentedSharedBuffer& data)
+ {
+     m_state = State::Stale;
++    // (G4 Linux) Room for half as many again, not for exactly these: a film of 93 MB comes in thousands of pieces, one at a time, and every one of them
++    // moved the whole list to a new place.
++    if (size_t needed = m_segments.size() + data.m_segments.size(); !m_segments.isEmpty() && needed > m_segments.capacity())
++        m_segments.reserveCapacity(std::max(needed, m_segments.capacity() + m_segments.capacity() / 2));
+     m_segments.appendContainerWithMapping(data.m_segments, [&](auto& element) {
+         SharedBuffer::DataSegmentVectorEntry entry { m_size, element.segment.copyRef() };
+         m_size += element.segment->size();
