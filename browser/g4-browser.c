@@ -1548,10 +1548,12 @@ static void on_all_marks(GtkMenuItem *item, Browser *b);
 static void on_import(GtkMenuItem *item, Browser *b);
 
 /* An item for each bookmark from this one on, MENU_MARKS at most (hundreds would take a G4 seconds, and nobody finds theirs
- * among them), and one that leads to all if that isn't all. */
+ * among them), and one that leads to all: in the menu always, since several are renamed or removed there, and behind the
+ * bar's "»" if that isn't all. */
 static void add_marks(GtkWidget *menu, int pos, guint from, Browser *b)
 {
-	guint to = marks->len - from > MENU_MARKS + 1 ? from + MENU_MARKS : marks->len;      /* (no item in place of a single one) */
+	guint most = from ? MENU_MARKS + 1 : MENU_MARKS;      /* (behind "»" there's no item in place of a single one) */
+	guint to = marks->len - from > most ? from + MENU_MARKS : marks->len;
 	gboolean icon = FALSE;
 	for (guint i = from; i < to && !icon; i++) {
 		g_autofree char *uri = g_strndup(marks->pdata[i], strcspn(marks->pdata[i], "\t"));
@@ -1571,9 +1573,9 @@ static void add_marks(GtkWidget *menu, int pos, guint from, Browser *b)
 		gtk_menu_shell_insert(GTK_MENU_SHELL(menu), it, pos++);
 		gtk_widget_show(it);
 	}
-	if (to == marks->len)
+	if (to == marks->len && (from || !marks->len))
 		return;
-	g_autofree char *all = g_strdup_printf("All %u bookmarks…", marks->len);
+	g_autofree char *all = to < marks->len ? g_strdup_printf("All %u bookmarks…", marks->len) : g_strdup("All bookmarks…");
 	GtkWidget *it = gtk_menu_item_new_with_label(all);
 	g_object_set_data(G_OBJECT(it), "bookmark", GINT_TO_POINTER(1));
 	g_signal_connect(it, "activate", G_CALLBACK(on_all_marks), b);
