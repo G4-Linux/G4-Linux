@@ -6,7 +6,8 @@
   FOR=20      seconds a film; LONG=3 for a slow computer: all waits this many times as long
   FILE        films of your own instead of the three in here (H.264 without sound, with sound, VP8 with sound, 3 seconds and a few thousand bytes each: all of it has come before the first round is over)
 
-Each film comes over the network, from this program, with "loop"; the first one a second time from the cache, and once without "loop", by a page that plays it again when it has ended. Then each once more from a page and a film on the disk. Says as well how long the picture stands at the turn."""
+Each film comes over the network, from this program, with "loop"; the first one a second time from the cache, and once without "loop", by a page that plays it again when it has ended. Then each once more from a page and a film on the disk,
+in the home folder's .fonts, which a page's process may read in WebKit's sandbox: in most other places a page's film is an error on a Mac (docs/park/film-beside-a-page.md). ONLY=disk or ONLY=network: only those. Says as well how long the picture stands at the turn."""
 import base64, ctypes, http.server, json, os, shutil, subprocess, sys, tempfile, threading, time, zlib
 B = os.environ.get("BROWSER"); LONG = float(os.environ.get("LONG", 1)); FOR = float(os.environ.get("FOR", 14)); T = tempfile.mkdtemp(prefix="film-loops-", dir=os.environ.get("TMPDIR", "/var/tmp")); go = 0; state = {}; bad = 0
 if not B: print("left out: it needs BROWSER=PATH with our engine"); raise SystemExit(77)
@@ -60,10 +61,11 @@ def until(what, seconds):
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pages); server.daemon_threads = True; server.handle_error = lambda *a: None; threading.Thread(target=server.serve_forever, daemon=True).start()
 env = dict(os.environ, HOME=T, XDG_CONFIG_HOME=T + "/.config", XDG_CACHE_HOME=T + "/.cache", XDG_DATA_HOME=T + "/.local/share")
 x, X = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXtst.so.6"); x.XOpenDisplay.restype = ctypes.c_void_p; d = ctypes.c_void_p(x.XOpenDisplay(None)); now = ctypes.c_ulong(0)
-for name, data in FILMS.items(): open(f"{T}/{name}", "wb").write(data)
-for k in range(len(CASES)): open(f"{T}/page{k}.html", "w").write(page(k))
-for disk in (False, True):   # a page from the network can't go on to one from the disk: a Browser for each
-    mine = [k for k, c in enumerate(CASES) if (c[1] == "disk") == disk]; state.clear(); go = mine[0]; p = subprocess.Popen([B, f"file://{T}/page{go}.html" if disk else f"http://127.0.0.1:{server.server_port}/"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+F = T + "/.fonts"; os.makedirs(F)
+for name, data in FILMS.items(): open(f"{F}/{name}", "wb").write(data)
+for k in range(len(CASES)): open(f"{F}/page{k}.html", "w").write(page(k))
+for disk in {"disk": (True,), "network": (False,)}.get(os.environ.get("ONLY"), (False, True)):   # a page from the network can't go on to one from the disk: a Browser for each
+    mine = [k for k, c in enumerate(CASES) if (c[1] == "disk") == disk]; state.clear(); go = mine[0]; p = subprocess.Popen([B, f"file://{F}/page{go}.html" if disk else f"http://127.0.0.1:{server.server_port}/"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for k in mine:
             name, how = CASES[k]; state.clear(); go = k; there = until(lambda: state.get("ready", 0) >= 2, 60); time.sleep(LONG); X.XTestFakeMotionEvent(d, -1, x.XDisplayWidth(d, 0) // 2, x.XDisplayHeight(d, 0) * 2 // 3, now); X.XTestFakeButtonEvent(d, 1, 1, now); X.XTestFakeButtonEvent(d, 1, 0, now); x.XSync(d, 0)
