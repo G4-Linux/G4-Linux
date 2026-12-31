@@ -10,6 +10,23 @@ by engine patch 0316. This is about the memory, which would hurt a Mac with 512 
 - When the film came in portions of 1.7 MB, the same process stayed at 47 to 49 MB.
 - The page's process stayed at 146 MB with the first film. With a server that can't send parts of a file it was between 143 and 189 MB after 48 seconds.
 
+## Measured with the engine r450 (0316 is in it), films painted as they are today, in a window
+
+The same film and the same Browser, by turns against r449, 8 Mbit/s, the pictures that were seen on the screen.
+
+| | r449 | r450 |
+|---|---|---|
+| in one load, 48 seconds, two runs each | 1.3 and 1.6 pictures a second, the longest pause 3.8 and 3.4 s | 4.5 and 4.4, the longest pause 1.5 and 0.9 s |
+| the last 16 seconds of these | 0.5 and 0.5 | 4.5 and 4.2 |
+| in full screen, one run each | 0.9 | 2.5 |
+| in portions, 18 seconds | 5.1, 4.8, 4.8 | 4.9, 5.2 |
+| the network process after 48 seconds in one load | 101 MB | 95 MB |
+| the page's process then | 180 and 181 MB | 139 and 139 MB |
+
+With a server that sends parts the film still came in one load in 2 of 6 visits with r449 and in 4 of 6 with r450. Six are too few to say whether that's chance;
+nothing in r450's patches touches the choice, as far as reading shows. The one load costs a painted film about one picture in four also with r450
+(3.7 to 3.9 a second in the first 18 seconds, against 4.9 to 5.2), and it takes all this memory: so what decides between the two is worth finding first.
+
 ## Where they come from (read in the source, 2.52.6)
 
 NetworkResourceLoader keeps every byte of an answer in m_bufferedDataForCache until the last one is there, for the store on the disk, up to an eighth of
