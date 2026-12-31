@@ -106,6 +106,7 @@ struct Loader {
 	GHashTable *kids;             /* base name -> Loader, for folders opened in List view */
 	GPtrArray *batch;             /* GFileInfo while reading */
 	gboolean loaded, busy, again, hidden, remote, virt;
+	gboolean unseen, deaf;        /* loader_unseen; and its monitor is off for now */
 	guint refresh_id;
 	GError *error;
 	LoaderFn done, changed;
@@ -119,6 +120,7 @@ void loader_free(Loader *l);
 Loader *loader_by_id(guint id);
 Entry *loader_find(Loader *l, GFile *file);
 void loader_refresh_soon(Loader *l);
+void loader_unseen(Loader *l, gboolean unseen);   /* a window kept ready: news can wait, until it's seen */
 void loader_search_done(guint id, GPtrArray *infos, GError *err);  /* search.c's results */
 const char *loader_attrs(gboolean remote);
 void entry_free(Entry *e);
@@ -217,6 +219,7 @@ gboolean file_is_trash(GFile *f);
 GIcon *file_place_icon(GFile *f, gboolean is_dir);
 const char *temp_dir(void);
 void show_error(GtkWindow *parent, const char *primary, const char *secondary);
+char *volume_trouble(const char *said);                     /* (volumes.c) why a disk didn't open, in plain words; the system's own after them */
 void message_ready(GtkWidget *d, int response);   /* a message dialog, its default button RESPONSE */
 
 /* ---- Windows ---- */

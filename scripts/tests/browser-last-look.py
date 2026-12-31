@@ -25,11 +25,19 @@ static void tell(GtkWidget *w, gpointer f)
 	fprintf(f, ",\n{\"kind\": \"%s\", \"text\": \"%s\", \"x\": %d, \"y\": %d, \"w\": %d, \"h\": %d, \"on\": %d}", G_OBJECT_TYPE_NAME(w), q, x + (gtk_widget_get_has_window(w) ? 0 : a.x), y + (gtk_widget_get_has_window(w) ? 0 : a.y), a.width, a.height, GTK_IS_CHECK_MENU_ITEM(gtk_widget_get_parent(w)) && gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(gtk_widget_get_parent(w))));
 	if (GTK_IS_CONTAINER(w) && !WEBKIT_IS_WEB_VIEW(w)) gtk_container_forall(GTK_CONTAINER(w), tell, f);
 }
+static int painted;      /* so often was most of a picture painted */
+static gboolean paints(GSignalInvocationHint *h, guint n, const GValue *p, gpointer u)
+{
+	GtkWidget *w = g_value_get_object(p); GdkRectangle a; Shown *s = WEBKIT_IS_WEB_VIEW(w) ? shown_on(WEBKIT_WEB_VIEW(w)) : NULL;
+	if (s && !s->peeks && gdk_cairo_get_clip_rectangle(g_value_get_boxed(p + 1), &a) && a.width * a.height > 100000) painted++;
+	return TRUE;
+}
 static gboolean asked(gpointer u)
 {
 	Browser *b = views ? g_object_get_data(views->data, "browser") : NULL;
+	static gulong hook; if (!hook) hook = g_signal_add_emission_hook(g_signal_lookup("draw", GTK_TYPE_WIDGET), 0, paints, NULL, NULL);
 	WebKitWebView *v = b ? current_view(b) : NULL; Shown *s = v ? shown_on(v) : NULL; g_autofree char *when = s ? look_when(s->look->head.at) : NULL;
-	FILE *f = fopen(ANSWER ".new", "w"); fprintf(f, "{\"look\": \"%s\", \"when\": \"%s\", \"keeping\": %d, \"tabs\": [", s ? LOOK_WORDS[s->state] : "", when ? when : "", v && g_object_get_data(G_OBJECT(v), "keeping"));
+	FILE *f = fopen(ANSWER ".new", "w"); fprintf(f, "{\"look\": \"%s\", \"when\": \"%s\", \"keeping\": %d, \"painted\": %d, \"tabs\": [", s ? LOOK_WORDS[s->state] : "", when ? when : "", v && g_object_get_data(G_OBJECT(v), "keeping"), painted);
 	for (GList *l = g_list_last(views); l; l = l->prev) fprintf(f, "%s{\"title\": \"%s\", \"uri\": \"%s\", \"front\": %d}", l->next ? ", " : "", webkit_web_view_get_title(l->data) ?: "", webkit_web_view_get_uri(l->data) ?: "", in_front(l->data));
 	fprintf(f, "], \"widgets\": [{\"kind\": \"\", \"text\": \"\"}");
 	for (GList *l = gtk_window_list_toplevels(); l; l = l->next) if (GTK_IS_BIN(l->data) && gtk_widget_get_mapped(l->data) && gtk_bin_get_child(l->data)) tell(gtk_bin_get_child(l->data), f);
@@ -63,7 +71,9 @@ def late_words(title): whole = news(title); at = whole.index("<main>"); return w
 def other_layout(title): return f"<!DOCTYPE html><title>{title}</title><body style='margin: 0; background: #123; color: #eee; font: 40px/60px sans-serif; text-align: center'>" + "<br>".join(text(6, i) for i in range(30))
 PAGES = {"/news": lambda: news("The news"), "/other": lambda: news("Another page", 5), "/third": lambda: news("A third page", 9), "/secret": lambda: news("Not to be stored", 3), "/password": lambda: news("Log in", 3, "<input type=password style='top: 160px'>"), "/card": lambda: news("Pay", 3, "<input autocomplete=cc-number style='top: 160px'>"),
          "/frame": lambda: news("Log in, in a frame", 3, "<iframe src='/password' style='position: absolute; top: 600px'></iframe>"), "/form": lambda: news("A form", 3, "<form method=post action='/answer' style='position: absolute; left: 30px; top: 160px; margin: 0'><button style='position: static'>Send</button></form>"), "/answer": lambda: news("The answer", 3),
-         "/place": lambda: news("A long page", 4, "<script>addEventListener('scroll', () => document.title = 'at ' + Math.round(scrollY))</script>", 20), "/asks": lambda: news("Asks", 4, ASKS), "/moved": lambda: news("Where it moved to", 6), "/form2": lambda: news("Another form", 3, "<form method=post action='/sends' style='position: absolute; left: 30px; top: 160px; margin: 0'><button style='position: static'>Send</button></form>")}
+         "/place": lambda: news("A long page", 4, "<script>addEventListener('scroll', () => document.title = 'at ' + Math.round(scrollY))</script>", 20), "/asks": lambda: news("Asks", 4, ASKS), "/moved": lambda: news("Where it moved to", 6), "/works": lambda: news("At work", 6, WORKS), "/menu": lambda: news("With a menu", 6, "<nav style='opacity: 0; position: absolute; left: 330px; top: 100px'>" + "<a href='/third' style='position: absolute; width: 280px; height: 50px'>Not open</a>" * 300 + "</nav>"), "/form2": lambda: news("Another form", 3, "<form method=post action='/sends' style='position: absolute; left: 30px; top: 160px; margin: 0'><button style='position: static'>Send</button></form>")}
+WORKS = "<script>{ const end = performance.now() + 9000, i = setInterval(() => { const t = performance.now(); while (performance.now() - t < 40); if (t > end) clearInterval(i) }, 60) }</script>"      # nine seconds at two thirds of a processor
+def builds(title): whole = late_words(title); return whole.replace("3500", "6500").replace("<div id=all>", WORKS.replace("9000", "6000") + "<div id=some style='position: fixed; inset: 0'></div><script>{ let n = 0; const i = setInterval(() => { some.style.background = n++ % 2 ? '#fff' : '#fefefe'; if (n > 90) { clearInterval(i); some.remove() } }, 60) }</script><div id=all>")
 ASKS = ""; LATE = {}; HOW = {}
 
 
@@ -163,6 +173,9 @@ def checks():
     LATE["/news"] = 1; address(A + "/news"); t = time.time(); [at(500, 500) for _ in range(12)]; ok(now()["look"] or title() == "The news", f"clicked again and again for {time.time() - t:.0f} s"); ok(shows("The news", 5) and title() == "The news", "it waited until that was over"); end()
     start(A + "/place"); time.sleep(1); at(500, 400, *["click", 5] * 6); y = title(); ok(y.startswith("at ") and was_kept(12), f"a page scrolled down, {y}"); address(A + "/third"); shows("A third page"); LATE["/place"] = 1; address(A + "/place"); ok(now()["look"], "opened again: its picture") and ok(shows(y, 12), f"it takes over at the same place: {title()}"); end()
 
+    print("-- what it costs", flush=True); start(A + "/news"); was_kept(); address(A + "/third"); shows("A third page"); HOW["/news"] = lambda: builds("The news"); n = now()["painted"]; address(A + "/news"); time.sleep(5); s = now(); ok(s["look"] == "The new one is loading.", f"a page that has loaded but is still building itself up, and draws all the time: {s['look']}"); ok(shows("The news", 12), "it takes over when it's done"); ok((d := now()["painted"] - n) == 1, f"the picture was painted once ({d})")
+    address(A + "/works"); shows("At work"); n = len(kept()); time.sleep(6.5); ok(len(kept()) == n and now()["keeping"], "a page that's still at work isn't kept yet"); ok(was_kept(12), "but once it rests"); address(A + "/menu"); shows("With a menu"); ok(was_kept(12), "a page with 300 links in a menu that isn't open"); address(A + "/third"); shows("A third page"); LATE["/menu"] = 4; address(A + "/menu"); time.sleep(.3); at(470, 125); time.sleep(.6); ok(now()["look"], "in its picture they don't do anything"); at(170, 125); ok(until(lambda: title() == "Another page", 3), "and the one that's seen does"); end()
+
     print("-- never kept", flush=True); start(A + "/news"); was_kept(); n = len(kept())
     for path, name, why in (("/secret", "Not to be stored", "its server says no-store"), ("/password", "Log in", "a field for a password"), ("/card", "Pay", "a field for a card's number"), ("/frame", "Log in, in a frame", "a password's field in a frame"), ("/nowhere", "not there", "a page that isn't there")): address(A + path); shows(name); time.sleep(6.5); ok(len(kept()) == n and not now()["keeping"], why)
     address(A + "/form"); shows("A form"); was_kept(); n = len(kept()); at(170, 185); ok(shows("The answer"), "(a form is sent)"); time.sleep(6.5); ok(len(kept()) == n, "the answer to a form"); address(A + "/form2"); shows("Another form"); was_kept(); n = len(kept()); at(170, 185); ok(shows("Where it moved to"), "(another form, that leads to another address)"); time.sleep(6.5); ok(len(kept()) == n, "where a form leads to"); address(A + "/third"); shows("A third page"); do("private"); time.sleep(.5); ok("private: 1 1 0" in open(T + "/log", errors="replace").read(), "a private window's page, if there were one"); at(770, 122); key("a", "b"); time.sleep(7); ok(title() == "typed ab" and len(kept()) == n, "a page that somebody has typed into")
@@ -185,6 +198,7 @@ try:
     for d in (H + "/.cache", H + "/.config", T + "/share/themes"): os.makedirs(d)
     shutil.copytree(ROOT + "/branding/desktop/theme", T + "/share/themes/G4"); open(T + "/spy.c", "w").write(SPY); os.makedirs(T + "/part")
     flags = lambda p: shlex.split(subprocess.run("pkg-config --cflags --libs " + p, shell=True, capture_output=True, text=True).stdout)
+    subprocess.run(["cc", "-O1", "-w", "-shared", "-fPIC", "-o", T + "/part/g4-page.so", ROOT + "/browser/page-part.c", *flags("webkit2gtk-4.1")], check=True)
     subprocess.run(["cc", "-O1", "-std=gnu11", "-w", f'-DANSWER="{ANSWER}"', f'-DFILTERS="{T}/none"', f'-DPAGE_PART="{T}/part"', "-I", ROOT + "/browser", "-o", T + "/g4-browser", T + "/spy.c", ROOT + "/browser/reader.c", *flags("webkit2gtk-4.1 libxml-2.0"), "-lm"], check=True)
     shutil.copytree(ROOT + "/apps/wm", T + "/wm"); subprocess.run("make -s clean; make -s -j2 CFLAGS=-O1", shell=True, cwd=T + "/wm", check=True, capture_output=True)
     open(T + "/fonts.conf", "w").write(f'<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>{SHARE}/fonts/inter</dir><cachedir>{T}/fccache</cachedir></fontconfig>')

@@ -1,0 +1,213 @@
+G4 Linux: a film's colours by AltiVec (gst-plugins-base 1.26.11)
+
+A film in a web page is decoded as brightness and colour (4:2:0) and drawn as xRGB. On a big-endian Mac
+GStreamer turns one into the other with ORC's plain C code, point by point: ORC's own code for
+the processor writes the bytes the wrong way round here (patch 0001). For a picture of 640x360 that
+took a 1 GHz PowerBook G4 12.5 ms, at 24 pictures a second 30 % of the processor.
+
+Now 16 points are done at once, with the same sums and so the same bytes. The processor is asked
+once whether it has AltiVec, and whether its cache lines have 32 bytes: what's written as a whole
+isn't fetched from memory first (dcbz). Otherwise it's the C code as before.
+
+Only I420 and YV12 to xRGB, ARGB, BGRx and BGRA, and the first step to the other RGB formats
+that go the same way.
+
+Test: scripts/tests/gst-film-colours.sh. Under GStreamer's own licence (LGPL 2 or later).
+
+--- a/gst-libs/gst/video/video-altivec.h
++++ b/gst-libs/gst/video/video-altivec.h
+@@ -0,0 +1,139 @@
++/* The way of every film in a web page to the screen, on a PowerPC with AltiVec:
++ * planar 4:2:0 to 32 bits a pixel. The same sums as video_orc_convert_I420_ARGB
++ * and _BGRA in video-orc-dist.c, to the bit; ORC itself has no code for a
++ * big-endian machine that writes the bytes in the right order.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Library General Public
++ * License as published by the Free Software Foundation; either
++ * version 2 of the License, or (at your option) any later version.
++ */
++#ifndef __GST_VIDEO_ALTIVEC_H__
++#define __GST_VIDEO_ALTIVEC_H__
++
++#if defined (__ALTIVEC__) && defined (__BIG_ENDIAN__) && defined (DISABLE_ORC) \
++    && defined (__linux__)
++#include <altivec.h>
++#include <string.h>
++#include <sys/auxv.h>
++#define HAVE_VIDEO_ALTIVEC 1
++
++/* What this processor has: PPC_FEATURE_HAS_ALTIVEC of the kernel's
++ * asm/cputable.h, and cache lines of 32 bytes for dcbz, as every G4's. */
++static inline gboolean
++gst_altivec_is_there (void)
++{
++  static int there = -1;
++
++  if (G_UNLIKELY (there < 0))
++    there = (getauxval (AT_HWCAP) & 0x10000000) != 0
++        && getauxval (AT_DCACHEBSIZE) == 32;
++  return there;
++}
++
++typedef __vector unsigned char gst_vu8;
++typedef __vector signed short gst_vs16;
++typedef __vector signed char gst_vs8;
++
++/* (a * b) >> 16, as mulhsw */
++static inline __attribute__ ((always_inline)) gst_vs16
++gst_altivec_mulhs (gst_vs16 a, gst_vs16 b)
++{
++  const gst_vu8 high = { 0, 1, 16, 17, 4, 5, 20, 21, 8, 9, 24, 25, 12, 13, 28,
++      29 };
++  return (gst_vs16) vec_perm (vec_mule (a, b), vec_mulo (a, b), high);
++}
++
++/* 16 pixels: y has 16 values, u and v 8 each in their first halves */
++static inline __attribute__ ((always_inline)) void
++gst_altivec_i420_16 (guint8 * d, gst_vu8 y, gst_vu8 u, gst_vu8 v,
++    const gst_vs16 * p, int bgra)
++{
++  const gst_vu8 half = vec_sl (vec_splat_u8 (1), vec_splat_u8 (7));
++  gst_vs16 y0, y1, uu, vv, ub, uvg, vr;
++  gst_vu8 r, g, b, a, h0, h1, l0, l1;
++
++  y = vec_sub (y, half);
++  u = vec_sub (u, half);
++  v = vec_sub (v, half);
++  y0 = gst_altivec_mulhs ((gst_vs16) vec_mergeh (y, y), p[0]);
++  y1 = gst_altivec_mulhs ((gst_vs16) vec_mergel (y, y), p[0]);
++  uu = (gst_vs16) vec_mergeh (u, u);
++  vv = (gst_vs16) vec_mergeh (v, v);
++  vr = gst_altivec_mulhs (vv, p[1]);
++  ub = gst_altivec_mulhs (uu, p[2]);
++  uvg = vec_add (gst_altivec_mulhs (uu, p[3]), gst_altivec_mulhs (vv, p[4]));
++
++  r = vec_add ((gst_vu8) vec_packs (vec_add (y0, vec_mergeh (vr, vr)),
++          vec_add (y1, vec_mergel (vr, vr))), half);
++  g = vec_add ((gst_vu8) vec_packs (vec_add (y0, vec_mergeh (uvg, uvg)),
++          vec_add (y1, vec_mergel (uvg, uvg))), half);
++  b = vec_add ((gst_vu8) vec_packs (vec_add (y0, vec_mergeh (ub, ub)),
++          vec_add (y1, vec_mergel (ub, ub))), half);
++  a = (gst_vu8) vec_splat_s8 (-1);
++
++  if (bgra) {
++    gst_vu8 t = a;
++    a = b;
++    b = t;
++    t = r;
++    r = g;
++    g = t;
++  }
++  h0 = vec_mergeh (a, r);
++  l0 = vec_mergel (a, r);
++  h1 = vec_mergeh (g, b);
++  l1 = vec_mergel (g, b);
++  vec_st ((gst_vu8) vec_mergeh ((gst_vs16) h0, (gst_vs16) h1), 0, d);
++  vec_st ((gst_vu8) vec_mergel ((gst_vs16) h0, (gst_vs16) h1), 16, d);
++  vec_st ((gst_vu8) vec_mergeh ((gst_vs16) l0, (gst_vs16) l1), 32, d);
++  vec_st ((gst_vu8) vec_mergel ((gst_vs16) l0, (gst_vs16) l1), 48, d);
++}
++
++static inline __attribute__ ((always_inline)) gst_vu8
++gst_altivec_load (const guint8 * s, int last)
++{
++  return vec_perm (vec_ld (0, s), vec_ld (last, s), vec_lvsl (0, s));
++}
++
++static inline __attribute__ ((always_inline)) void
++gst_altivec_i420_line (guint8 * d, const guint8 * sy, const guint8 * su,
++    const guint8 * sv, int p1, int p2, int p3, int p4, int p5, int n, int bgra)
++{
++  const union
++  {
++    gint16 s[8];
++    gst_vs16 v;
++  } in = { {p1, p2, p3, p4, p5, 0, 0, 0} };
++  const gst_vs16 p[5] = { vec_splat (in.v, 0), vec_splat (in.v, 1),
++    vec_splat (in.v, 2), vec_splat (in.v, 3), vec_splat (in.v, 4)
++  };
++  /* Pixels until a cache line begins; a G4's have 32 bytes. Two of them share
++   * their colours: from an odd one on it can't be reached. */
++  const int head = ((32 - ((gsize) d & 31)) & 31) >> 2;
++  const int direct = !((gsize) d & 7);
++  int m;
++
++  for (m = direct && head ? head : 16; n > 0; n -= m, d += m * 4, sy += m, su +=
++      m >> 1, sv += m >> 1, m = 16) {
++    if (direct && m == 16 && n >= 16) {
++      /* What's written as a whole needn't be fetched first. */
++      __asm__ __volatile__ ("dcbz 0,%0\n\tdcbz %1,%0"::"b" (d),
++          "r" (32):"memory");
++      gst_altivec_i420_16 (d, gst_altivec_load (sy, 15),
++          gst_altivec_load (su, 7), gst_altivec_load (sv, 7), p, bgra);
++    } else {
++      /* both ends of a row, and a row that begins off the grid */
++      guint8 t[64 + 32] __attribute__ ((aligned (16)));
++      const int k = n < m ? n : m;
++      memcpy (t + 64, sy, k);
++      memcpy (t + 80, su, (k + 1) >> 1);
++      memcpy (t + 88, sv, (k + 1) >> 1);
++      gst_altivec_i420_16 (t, vec_ld (64, t), vec_ld (80, t),
++          vec_sld (vec_ld (80, t), vec_ld (80, t), 8), p, bgra);
++      memcpy (d, t, k * 4);
++    }
++  }
++}
++#endif
++#endif
+--- a/gst-libs/gst/video/video-converter.c
++++ b/gst-libs/gst/video/video-converter.c
+@@ -37,6 +37,7 @@
+ #include <gst/base/base.h>
+ 
+ #include "video-orc.h"
++#include "video-altivec.h"
+ 
+ /**
+  * SECTION:videoconverter
+@@ -6774,6 +6775,14 @@
+ 
+     /* ORC's own code writes these the other way round on a big-endian machine. Its C
+      * versions, used without ORC, write them in the same order on every machine. */
++#ifdef HAVE_VIDEO_ALTIVEC
++    if (gst_altivec_is_there ())
++      gst_altivec_i420_line (d, sy, su, sv,
++          task->data->im[0][0], task->data->im[0][2],
++          task->data->im[2][1], task->data->im[1][1], task->data->im[1][2],
++          task->width, 1);
++    else
++#endif
+ #if G_BYTE_ORDER == G_LITTLE_ENDIAN || defined (DISABLE_ORC)
+     video_orc_convert_I420_BGRA (d, sy, su, sv,
+         task->data->im[0][0], task->data->im[0][2],
+@@ -6850,6 +6859,14 @@
+     sv = FRAME_GET_V_LINE (task->src, (i + task->in_y) >> 1);
+     sv += (task->in_x >> 1);
+ 
++#ifdef HAVE_VIDEO_ALTIVEC
++    if (gst_altivec_is_there ())
++      gst_altivec_i420_line (d, sy, su, sv,
++          task->data->im[0][0], task->data->im[0][2],
++          task->data->im[2][1], task->data->im[1][1], task->data->im[1][2],
++          task->width, 0);
++    else
++#endif
+ #if G_BYTE_ORDER == G_LITTLE_ENDIAN || defined (DISABLE_ORC)
+     video_orc_convert_I420_ARGB (d, sy, su, sv,
+         task->data->im[0][0], task->data->im[0][2],
+@@ -6930,6 +6947,14 @@
+     sv = FRAME_GET_V_LINE (task->src, (i + task->in_y) >> 1);
+     sv += (task->in_x >> 1);
+ 
++#ifdef HAVE_VIDEO_ALTIVEC
++    if (gst_altivec_is_there ())
++      gst_altivec_i420_line ((guint8 *) task->tmpline, sy, su, sv,
++          task->data->im[0][0], task->data->im[0][2],
++          task->data->im[2][1], task->data->im[1][1], task->data->im[1][2],
++          task->width, 0);
++    else
++#endif
+ #if G_BYTE_ORDER == G_LITTLE_ENDIAN || defined (DISABLE_ORC)
+     video_orc_convert_I420_ARGB (task->tmpline, sy, su, sv,
+         task->data->im[0][0], task->data->im[0][2],

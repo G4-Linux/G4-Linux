@@ -6,19 +6,22 @@
  * and the next time the page is opened the picture is there at once, drawn by the Browser itself in the page's place, until the page
  * has something to show. A line at the top says from when it is. Its links work; nothing else does, and nothing can be typed in.
  *
- * KEEPING. LOOK_AFTER seconds after a page has loaded, once nobody has scrolled, clicked or typed for a moment: what WebKit has
- * drawn for the window is copied from there (the page paints nothing for it), with its place on the page, and a question to
- * the page gives where its links are. A thread at the lowest priority packs it and writes it. Never kept: a page with a password
- * field, or a field for a card's number; one whose server says "no-store"; the answer to a sent form, or where that leads; one that somebody has typed
- * into; one in a private window (the Browser has none yet); one with its scripts off (nobody can ask it then); whatever isn't http or https.
- * If a page isn't to be kept any more, what there was of it goes. ~/.cache/g4-browser/looks, for its owner alone, LOOKS_MOST bytes in all, the
- * longest unused go first. An address that led to another one is kept as that, so that a typed one finds its picture too. "Clear history" and "Clear cookies and website data" take them along, and so does switching this off.
+ * KEEPING. LOOK_AFTER seconds after a page has loaded, once nobody has scrolled, clicked or typed for a moment and the page itself
+ * has nothing more to do (many are still building themselves up when they say that they've loaded): what WebKit has drawn for the
+ * window is copied from there (the page paints nothing for it), with its place on the page, and a question to the page gives where
+ * its links are. A thread at the lowest priority packs it and writes it. Never kept: a page with a password field, or a field for a
+ * card's number; one whose server says "no-store"; the answer to a sent form, or where that leads; one that somebody has typed
+ * into; one in a private window (the Browser has none yet); one with its scripts off (nobody can ask it then); whatever isn't http
+ * or https. If a page isn't to be kept any more, what there was of it goes. ~/.cache/g4-browser/looks, for its owner alone,
+ * LOOKS_MOST bytes in all, the longest unused go first. An address that led to another one is kept as that, so that a typed one
+ * finds its picture too. "Clear history" and "Clear cookies and website data" take them along, and so does switching this off.
  *
- * SHOWING. The picture must fit: the same width, zoom, and Light or Dark. While it's shown WebKit's own drawing is left out, and the
- * page gets no clicks and no keys. What the page has drawn is looked at now and then, coarsely: which patches of the window have
- * something in them. When it has as much as the picture, in much the same places, it takes the picture's place, at the same spot on the page;
- * not within LOOK_HANDS_OFF seconds of a click, and it gets no click for as long afterwards. While it's laid out very differently, or
- * has less to show even when it has loaded, a click on the line at the top brings it. Never does it take over with less by itself.
+ * SHOWING. The picture must fit: the same width, zoom, and Light or Dark. It's painted once. While it's shown WebKit's own drawing
+ * is left out, and the page gets no clicks and no keys. Once the page has drawn the whole window, and then whenever it has drawn a
+ * good part of it again, that is looked at, coarsely: which patches of the window have something in them. When it has as much as
+ * the picture, in much the same places, it takes the picture's place, at the same spot on the page; not within LOOK_HANDS_OFF
+ * seconds of a click, and it gets no click for as long afterwards. While it's laid out very differently, or has less to show even
+ * when it has loaded, a click on the line at the top brings it. Never does it take over with less by itself.
  */
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -37,6 +40,9 @@
 #define LOOK_STILL 2                     /* seconds without a hand on the page */
 #define LOOK_HANDS_OFF 0.3
 #define LOOK_EVERY 400                   /* milliseconds from one look at the page to the next; each later one a little later */
+#define LOOK_WORTH 10                    /* ... if it has drawn a tenth of the window since */
+#define LOOK_BUSY .15                    /* a page that takes more of a processor than this is still at work */
+#define LOOK_RESTLESS 20                 /* seconds; one that still is by then never rests, and is taken as it is */
 #define LOOK_PATCH_W 32
 #define LOOK_PATCH_H 16
 #define LOOK_LINE 28                     /* the line at the top */
@@ -71,30 +77,55 @@ static const char *const LOOK_WORDS[] = {
 	"Another page is loading.",
 };
 
+/* Whether a page has nothing to do: what its process had taken at the last question. */
+typedef struct { clockid_t clock; double taken, at; gboolean unknown, rests; } PageRest;
+
 /* What a view shows instead of its page. */
 typedef struct {
 	LastLook *look;
 	LookState state;
 	gboolean committed, drew, loaded, placed, asking;
-	gboolean half;                   /* it has half as much to show as the picture, at least */
+	gboolean half, alike;            /* it has half as much to show as the picture, at least; and in much the same places */
 	gboolean peeks;                  /* the page's own drawing is wanted just now */
 	double came, loaded_at, whole_at, touched;      /* the page's first words; all of it; as much as the picture */
 	int pressed;                     /* the link that a button went down on, or -1 */
-	guint32 before;                  /* look_patches() of the page that was there until now: that one may be drawn for a while yet; or 0 */
-	guint soon, looks;               /* the next look at it, and how many there were */
+	cairo_region_t *news;            /* what the page has drawn since the last look at it, or since it came */
+	gboolean seen;                   /* it has drawn the whole window: the page that was there before is gone */
+	PageRest rest;
+	guint soon, looks, pull;         /* the next look at it, how many there were, and look_pull() */
 	cairo_surface_t *page;           /* the page's own drawing, to compare */
 	gulong draws, events, dialogs, asks;
 } Shown;
 
 /* A page that may be kept. */
-typedef struct { guint soon; double touched; gulong events; char *uri; } Keeping;
+typedef struct { guint soon; double touched, since; gulong events; char *uri; PageRest rest; } Keeping;
 
 static gboolean looks_on;
 static GMutex looks_lock;                /* for the folder; and with it: */
 static int looks_cleared;                /* so often: what was on its way then isn't written any more */
 
-static void look_line_changed(WebKitWebView *v) { gtk_widget_queue_draw_area(GTK_WIDGET(v), 0, 0, gtk_widget_get_allocated_width(GTK_WIDGET(v)), LOOK_LINE); }
 static Shown *shown_on(WebKitWebView *v) { return g_object_get_data(G_OBJECT(v), "look"); }
+
+/* Asked again and again, a second or more apart. (If there's no telling, it rests.) */
+static gboolean page_rests(WebKitWebView *v, PageRest *p)
+{
+	double now = tabs_now();
+	struct timespec t;
+	if (p->unknown || (p->at && now - p->at < .9))
+		return p->unknown || p->rests;
+	if (!p->at) {
+		Rest *r = rest_of(v);
+		int pid = r->number ? process_numbered(r->number) : r->pid;
+		p->unknown = !pid || clock_getcpuclockid(pid, &p->clock);
+	}
+	if (p->unknown || clock_gettime(p->clock, &t))
+		return p->unknown = TRUE;
+	double taken = t.tv_sec + t.tv_nsec / 1e9;
+	p->rests = p->at && taken - p->taken < LOOK_BUSY * (now - p->at);
+	p->taken = taken;
+	p->at = now;
+	return p->rests;
+}
 
 /* ---- The folder ---- */
 
@@ -300,11 +331,9 @@ static LastLook *look_read(const char *uri)
 
 /* ---- Which patches of a picture have something in them ---- */
 
-/* In each patch the lines 4 to 11 are looked at, every second point. (Its green: of the three, the one that the eye goes by.) The answer is a
- * number that's another one if any of them is. */
-static guint32 look_patches(cairo_surface_t *s, int width, int height, guint8 *to)
+/* In each patch the lines 4 to 11 are looked at, every second point. (Its green: of the three, the one that the eye goes by.) */
+static void look_patches(cairo_surface_t *s, int width, int height, guint8 *to)
 {
-	guint32 sum = 1;
 	int stride = cairo_image_surface_get_stride(s), across = width / LOOK_PATCH_W;
 	cairo_surface_flush(s);
 	const guint8 *data = cairo_image_surface_get_data(s);
@@ -317,21 +346,73 @@ static guint32 look_patches(cairo_surface_t *s, int width, int height, guint8 *t
 					int green = line[x] >> 8 & 0xff;
 					least = MIN(least, green);
 					most = MAX(most, green);
-					sum = sum * 31 + green;
 				}
 			}
 			to[row * across + col] = most - least > 32;
 		}
-	return sum;
 }
 
 /* ---- Showing ---- */
+
+/* Whatever WebKit has drawn it asks GTK to paint, and that would be the picture again each time, many times a second while a page builds itself up.
+ * So its askings end here while there's a picture. (What GTK itself wants painted, as when the window was covered, doesn't come this way.) */
+static void (*look_asks)(GtkWidget *w, const cairo_region_t *r);
+
+static void look_paint(WebKitWebView *v, int height)
+{
+	cairo_region_t *r = cairo_region_create_rectangle(&(GdkRectangle){0, 0, gtk_widget_get_allocated_width(GTK_WIDGET(v)), height});
+	look_asks(GTK_WIDGET(v), r);
+	cairo_region_destroy(r);
+}
+
+/* With a page that's put together from layers, WebKit sends for the next drawing only when the last one has been painted. So one point of it is, on nothing. */
+static gboolean look_pull(gpointer v)
+{
+	static cairo_surface_t *nothing;
+	Shown *s = shown_on(v);
+	if (!nothing)
+		nothing = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1, 1);
+	cairo_t *cr = cairo_create(nothing);
+	s->pull = 0;
+	s->peeks = TRUE;
+	gtk_widget_draw(v, cr);
+	s->peeks = FALSE;
+	cairo_destroy(cr);
+	return G_SOURCE_REMOVE;
+}
+
+static void on_look_asks(GtkWidget *w, const cairo_region_t *r)
+{
+	Shown *s = shown_on(WEBKIT_WEB_VIEW(w));
+	if (!s) {
+		look_asks(w, r);
+		return;
+	}
+	s->drew = TRUE;
+	cairo_region_union(s->news, r);
+	if (!s->pull)
+		s->pull = g_idle_add(look_pull, w);
+}
+
+static double region_size(const cairo_region_t *r)
+{
+	double sum = 0;
+	for (int i = cairo_region_num_rectangles(r); i-- > 0;) {
+		GdkRectangle a;
+		cairo_region_get_rectangle(r, i, &a);
+		sum += (double)a.width * a.height;
+	}
+	return sum;
+}
 
 static void shown_free(gpointer p)
 {
 	Shown *s = p;
 	if (s->soon)
 		g_source_remove(s->soon);
+	if (s->pull)
+		g_source_remove(s->pull);
+	cairo_region_destroy(s->news);
 	if (s->page)
 		cairo_surface_destroy(s->page);
 	last_free(s->look);
@@ -391,26 +472,16 @@ static gboolean look_misfit(gpointer v)
 	return G_SOURCE_REMOVE;
 }
 
-static gboolean on_look_draws(WebKitWebView *v, cairo_t *cr, Shown *s)
+static gboolean look_draw(WebKitWebView *v, cairo_t *cr, Shown *s)
 {
-	if (s->peeks)
-		return FALSE;
 	int width = gtk_widget_get_allocated_width(GTK_WIDGET(v)), height = gtk_widget_get_allocated_height(GTK_WIDGET(v)), tall = s->look->head.height;
 	GdkRectangle part;
-	s->drew = TRUE;
 	if (width != (int)s->look->head.width) {      /* the window has changed: it doesn't fit any more */
 		g_idle_add(look_misfit, g_object_ref(v));
 		return FALSE;
 	}
 	if (!gdk_cairo_get_clip_rectangle(cr, &part))
 		return TRUE;
-	/* One point of the page is drawn all the same, under the picture: with a page that's put together from layers, WebKit sends for the next drawing
-	 * only when the last one has been on the screen. */
-	cairo_save(cr);
-	cairo_rectangle(cr, part.x, part.y, 1, 1);
-	cairo_clip(cr);
-	GTK_WIDGET_GET_CLASS(v)->draw(GTK_WIDGET(v), cr);
-	cairo_restore(cr);
 	if (part.y + part.height > LOOK_LINE) {
 		cairo_save(cr);
 		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -428,6 +499,11 @@ static gboolean on_look_draws(WebKitWebView *v, cairo_t *cr, Shown *s)
 	if (part.y < LOOK_LINE)
 		look_line(GTK_WIDGET(v), cr, s);
 	return TRUE;
+}
+
+static gboolean on_look_draws(WebKitWebView *v, cairo_t *cr, Shown *s)
+{
+	return !s->peeks && look_draw(v, cr, s);
 }
 
 /* The page itself is to be seen from now on. */
@@ -481,7 +557,7 @@ static void look_says(WebKitWebView *v, Shown *s, LookState state)
 	g_debug("last look: %s", LOOK_WORDS[state]);
 	if (state == LOOK_FAILED || state == LOOK_LEAVES)
 		g_clear_handle_id(&s->soon, g_source_remove);
-	look_line_changed(v);
+	look_paint(v, LOOK_LINE);
 }
 
 static LookLink *look_link_at(Shown *s, double x, double y)
@@ -576,13 +652,12 @@ static void on_look_placed(GObject *o, GAsyncResult *res, gpointer unused)
 	s->asking = FALSE;
 	int y = a && jsc_value_is_number(a) ? jsc_value_to_int32(a) : -1;
 	if (y >= 0 && ABS(y - (int)s->look->head.y) < 4) {
-		s->placed = TRUE;
-		s->drew = FALSE;      /* (what it draws there is what counts) */
+		s->placed = s->drew = TRUE;      /* (what it draws there is what counts: at the next look) */
 	}
 }
 
 /* What the page has drawn, by patches: how many have something, and how many of those had it in the picture. */
-static guint32 look_compare(WebKitWebView *v, Shown *s, int *was, int *is, int *both)
+static void look_compare(WebKitWebView *v, Shown *s, int *was, int *is, int *both)
 {
 	LookHead *h = &s->look->head;
 	int width = h->width, height = MIN((int)h->height, gtk_widget_get_allocated_height(GTK_WIDGET(v))), n = LOOK_PATCHES(width, height);
@@ -597,7 +672,7 @@ static guint32 look_compare(WebKitWebView *v, Shown *s, int *was, int *is, int *
 	s->peeks = FALSE;
 	cairo_destroy(cr);
 	g_autofree guint8 *page = g_malloc(n + 1);
-	guint32 sum = look_patches(s->page, width, height, page);
+	look_patches(s->page, width, height, page);
 	*was = *is = *both = 0;
 	for (int i = 0; i < n; i++) {
 		*was += s->look->patches[i];
@@ -605,7 +680,6 @@ static guint32 look_compare(WebKitWebView *v, Shown *s, int *was, int *is, int *
 		*both += page[i] & s->look->patches[i];
 	}
 	g_debug("last look: %d patches then, %d now, %d in the same places", *was, *is, *both);
-	return sum;
 }
 
 static gboolean look_look(gpointer data)
@@ -613,34 +687,39 @@ static gboolean look_look(gpointer data)
 	WebKitWebView *v = data;
 	Shown *s = shown_on(v);
 	LookHead *h = &s->look->head;
-	double now = tabs_now();
-	gboolean settled = s->loaded && now - s->loaded_at > LOOK_STILL;
-	s->soon = g_timeout_add(MIN(LOOK_EVERY + 50 * s->looks++, 1500), look_look, v);
+	double now = tabs_now(), window = (double)gtk_widget_get_allocated_width(GTK_WIDGET(v)) * gtk_widget_get_allocated_height(GTK_WIDGET(v)), news = region_size(s->news);
+	/* It says that it has loaded, and has nothing more to do. */
+	gboolean settled = s->loaded && now - s->loaded_at > LOOK_STILL && (page_rests(v, &s->rest) || now - s->loaded_at > LOOK_RESTLESS);
+	s->soon = g_timeout_add(MIN(LOOK_EVERY + 100 * s->looks, 1500), look_look, v);
 	if (!in_front(v))
 		return G_SOURCE_REMOVE;
-	if (h->y && !s->placed && !s->asking && !settled) {
+	if (!s->seen && news >= window * .9) {
+		s->seen = TRUE;
+		s->drew = !h->y;      /* (what it draws at the right place is what counts) */
+	}
+	if (h->y && s->seen && !s->placed && !s->asking && !settled) {
 		g_autofree char *to = g_strdup_printf("(function () { var d = document.scrollingElement; if (!d || d.scrollHeight < %u + innerHeight) return -1; scrollTo({left: %u, top: %u, behavior: 'instant'}); return Math.round(scrollY); })()", h->y, h->x, h->y);
 		s->asking = TRUE;
 		webkit_web_view_evaluate_javascript(v, to, -1, "g4-looks", NULL, NULL, on_look_placed, NULL);
 	}
-	if ((s->drew || settled) && (s->placed || !h->y)) {
+	if (s->drew && s->seen && (s->placed || !h->y) && (settled || news * LOOK_WORTH >= window)) {
 		int was, is, both;
 		s->drew = FALSE;
-		guint32 sum = look_compare(v, s, &was, &is, &both);
-		s->half = is * 2 > was && sum != s->before;
-		if (is * 100 < was * 85 || sum == s->before)
+		s->looks++;
+		cairo_region_subtract(s->news, s->news);
+		look_compare(v, s, &was, &is, &both);
+		s->half = is * 2 > was;
+		if (is * 100 < was * 85)
 			s->whole_at = 0;
 		else if (!s->whole_at)
 			s->whole_at = now;
-		if (s->whole_at && both * 100 >= was * 65) {
-			if (now - s->touched < LOOK_HANDS_OFF)
-				s->drew = TRUE;      /* (at the next look) */
-			else
-				look_end(v);
-			return G_SOURCE_REMOVE;
-		}
+		s->alike = both * 100 >= was * 65;
 	}
-	if (s->whole_at ? now - s->whole_at > LOOK_AFTER : settled && (s->half || (h->y && !s->placed)))
+	if (s->whole_at && s->alike && now - s->touched >= LOOK_HANDS_OFF) {
+		look_end(v);
+		return G_SOURCE_REMOVE;
+	}
+	if (s->whole_at && !s->alike ? now - s->whole_at > LOOK_AFTER : settled && (s->half || (h->y && !s->placed)))
 		look_says(v, s, LOOK_DIFFERS);
 	else if (!s->whole_at && (settled || now - s->came > LOOK_LONGEST))
 		look_says(v, s, LOOK_SLOW);
@@ -679,6 +758,12 @@ static void look_show(WebKitWebView *v, const char *uri)
 	s = g_new0(Shown, 1);
 	s->look = l;
 	s->pressed = -1;
+	s->news = cairo_region_create();
+	if (!look_asks) {
+		GtkWidgetClass *all = GTK_WIDGET_GET_CLASS(v);
+		look_asks = all->queue_draw_region;
+		all->queue_draw_region = on_look_asks;
+	}
 	g_object_set_data_full(G_OBJECT(v), "look", s, shown_free);
 	s->draws = g_signal_connect(v, "draw", G_CALLBACK(on_look_draws), s);
 	s->events = g_signal_connect(v, "event", G_CALLBACK(on_look_event), s);
@@ -686,7 +771,7 @@ static void look_show(WebKitWebView *v, const char *uri)
 	s->asks = g_signal_connect(v, "authenticate", G_CALLBACK(on_look_asked), s);
 	/* Drawn before the page begins to load: that keeps a single processor busy at once. */
 	GdkWindow *win = gtk_widget_get_window(w);
-	gtk_widget_queue_draw(w);
+	look_paint(v, gtk_widget_get_allocated_height(w));
 	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 	gdk_window_process_updates(gdk_window_get_toplevel(win), TRUE);
 	G_GNUC_END_IGNORE_DEPRECATIONS
@@ -777,7 +862,10 @@ static void keeping_over(WebKitWebView *v)
 	g_object_set_data(G_OBJECT(v), "keeping", NULL);
 }
 
-/* Asked in the page: "never", or its place, its height, and the links in the window that are really where they seem to be, one to a line. */
+/* (What costs is elementFromPoint. A news page has 234 links in the window and shows 11 of them: the others are in menus that aren't open, and
+ * with a point for each, all of this took a G4 541 ms. So whether a link is visible at all is asked first, and after 0.1 s it's enough.)
+ *
+ * Asked in the page: "never", or its place, its height, and the links in the window that are really where they seem to be, one to a line. */
 static const char look_question[] =
 	"(function () {"
 	"	function secret(w) {"
@@ -789,10 +877,11 @@ static const char look_question[] =
 	"		return false;"
 	"	}"
 	"	if (secret(window)) return 'never';"
-	"	var d = document, W = innerWidth, H = innerHeight, z = %f, o = [], n = 0;"
+	"	var d = document, W = innerWidth, H = innerHeight, z = %f, o = [], n = 0, seen = {opacityProperty: true, visibilityProperty: true}, t = performance.now();"
 	"	for (var a of d.links) {"
 	"		var r = a.getBoundingClientRect();"
 	"		if (r.bottom <= 0 || r.top >= H || r.right <= 0 || r.left >= W) continue;"
+	"		if (a.checkVisibility && !a.checkVisibility(seen)) continue;"
 	"		if (!/^https?:/.test(a.href) || a.href.length > 2000) continue;"
 	"		for (r of a.getClientRects()) {"
 	"			var x = r.left + r.width / 2, y = r.top + r.height / 2;"
@@ -800,9 +889,9 @@ static const char look_question[] =
 	"			var e = d.elementFromPoint(x, y);"
 	"			if (!e || !(a.contains(e) || e.contains(a) && e.tagName == 'A')) continue;"
 	"			o.push([r.left, r.top, r.width, r.height].map(p => Math.round(p * z)).join(' ') + ' ' + a.href);"
-	"			if (++n >= 300) break;"
+	"			n++;"
 	"		}"
-	"		if (n >= 300) break;"
+	"		if (n >= 300 || performance.now() - t > 100) break;"
 	"	}"
 	"	return Math.round(scrollX) + ' ' + Math.round(scrollY) + ' ' + d.documentElement.scrollHeight + '\\n' + o.join('\\n');"
 	"})()";
@@ -882,6 +971,8 @@ static gboolean look_keep(gpointer data)
 		keeping_over(v);
 	} else if (wait > 0) {
 		k->soon = g_timeout_add(wait * 1000 + 50, look_keep, v);
+	} else if (!page_rests(v, &k->rest) && tabs_now() - k->since < LOOK_RESTLESS) {
+		k->soon = g_timeout_add(1000, look_keep, v);
 	} else {
 		char z[G_ASCII_DTOSTR_BUF_SIZE];
 		g_ascii_dtostr(z, sizeof z, webkit_web_view_get_zoom_level(v));
@@ -911,6 +1002,8 @@ static void look_keep_soon(WebKitWebView *v)
 	Keeping *k = g_new0(Keeping, 1);
 	k->uri = g_strdup(uri);
 	k->events = g_signal_connect(v, "event", G_CALLBACK(on_page_touched), k);
+	k->since = tabs_now();
+	page_rests(v, &k->rest);
 	k->soon = g_timeout_add(LOOK_AFTER * 1000, look_keep, v);
 	g_object_set_data_full(G_OBJECT(v), "keeping", k, keeping_free);
 }
@@ -947,7 +1040,6 @@ static void look_tells(WebKitWebView *v, WebKitLoadEvent ev)
 	    !g_object_get_data(G_OBJECT(v), "by-form"))
 		look_show(v, uri);
 	if (ev == WEBKIT_LOAD_COMMITTED) {
-		gboolean other = g_object_get_data(G_OBJECT(v), "there") != NULL;
 		g_object_set_data(G_OBJECT(v), "came", GINT_TO_POINTER(TRUE));
 		g_object_set_data_full(G_OBJECT(v), "there", g_strdup(uri), g_free);
 		if (!s)
@@ -956,10 +1048,10 @@ static void look_tells(WebKitWebView *v, WebKitLoadEvent ev)
 			look_end(v);
 			return;
 		}
-		int was, is, both;
-		s->before = other ? look_compare(v, s, &was, &is, &both) : 0;
 		s->committed = TRUE;
-		s->drew = FALSE;
+		s->drew = s->seen = FALSE;
+		s->looks = 0;
+		cairo_region_subtract(s->news, s->news);
 		s->came = tabs_now();
 		if (s->state == LOOK_FAILED && !rest_of(v)->ours)
 			look_says(v, s, LOOK_LOADS);      /* (it came after all) */
@@ -967,8 +1059,10 @@ static void look_tells(WebKitWebView *v, WebKitLoadEvent ev)
 			s->soon = g_timeout_add(LOOK_EVERY, look_look, v);
 	}
 	if (ev == WEBKIT_LOAD_FINISHED && s) {
-		s->loaded = TRUE;
+		s->loaded = s->drew = TRUE;      /* (one look more, however little it has drawn since) */
 		s->loaded_at = tabs_now();
+		s->rest = (PageRest){0};
+		page_rests(v, &s->rest);
 	} else if (ev == WEBKIT_LOAD_FINISHED) {
 		look_keep_soon(v);
 	}

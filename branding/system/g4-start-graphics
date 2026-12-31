@@ -53,6 +53,8 @@ on_nouveau() { local d; d=$(geforce) && [ "$(basename "$(readlink "$d/driver" 2>
 
 # Our line's words now, and in their place WORDS (none: no line). The file whole, and readable to a shell, or as it was.
 words() { sed -n "s/^GRUB_CMDLINE_LINUX_DEFAULT=\"\\\$GRUB_CMDLINE_LINUX_DEFAULT \\(.*\\)\" *$MARK\$/\\1/p" "$DEFAULTS" 2>/dev/null | tail -n 1; }
+# All that was written on FILE's file system is where GRUB finds it.
+on_disk() { /usr/libexec/g4linux/g4-on-disk "$1" 2>/dev/null || sync -f "$1"; }
 keep() {
 	local new was
 	[ -f "$DEFAULTS" ] || return 1
@@ -65,8 +67,10 @@ keep() {
 	# The menu beside the one there is, so that a Mac switched off in the middle still has one. Without a new one the
 	# line goes again, too, and the next start tries once more. (No menu yet: g4-install makes it.)
 	[ -f "$MENU" ] || return 0
-	grub-mkconfig -o "$MENU.graphics" > /dev/null 2>&1 && grep -q '^[[:space:]]*linux[[:space:]].* root=' "$MENU.graphics" &&
-		sync "$MENU.graphics" && mv "$MENU.graphics" "$MENU" || { rm -f "$MENU.graphics"; printf %s "${was%x}" > "$DEFAULTS"; return 1; }
+	# (All of it in its place on the disk before and after: g4-on-disk. Till then the old one has another name, so that nothing else is written where it is.)
+	grub-mkconfig -o "$MENU.graphics" > /dev/null 2>&1 && grep -q '^[[:space:]]*linux[[:space:]].* root=' "$MENU.graphics" && on_disk "$MENU.graphics" &&
+		ln -f "$MENU" "$MENU.g4-old" && mv "$MENU.graphics" "$MENU" || { rm -f "$MENU.graphics" "$MENU.g4-old"; printf %s "${was%x}" > "$DEFAULTS"; return 1; }
+	on_disk "$MENU"; rm -f "$MENU.g4-old"
 }
 
 # What this start says should stay, now that somebody uses its desktop.

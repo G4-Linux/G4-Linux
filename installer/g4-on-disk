@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""g4-on-disk FILE: all that was changed on FILE's file system is in its own place on the disk, where GRUB looks for it, when this ends.
+
+GRUB reads ext4 as it lies there, and not its journal, in which the last changes may be only so far. "sync -f" writes nearly all of it to its place too, but
+leaves out a block that somebody else is changing again at that very moment, such as the one with the new menu's place in it. This asks ext4 to empty its
+journal, for which it holds everybody up for a moment. (Another file system doesn't know that question: then it's as "sync -f" leaves it.)
+For whoever puts a new menu or a new kernel where an older one was: grub-mkconfig, g4-major, g4-start-graphics."""
+import ctypes
+import errno
+import fcntl
+import os
+import struct
+import sys
+
+EXT4_IOC_CHECKPOINT = 0x8004662B if os.uname().machine.startswith("ppc") else 0x4004662B     # _IOW('f', 43, __u32)
+
+if len(sys.argv) != 2:
+    sys.exit(__doc__)
+fd = os.open(sys.argv[1], os.O_RDONLY)
+if ctypes.CDLL(None, use_errno=True).syncfs(fd):
+    sys.exit(f"g4-on-disk: {os.strerror(ctypes.get_errno())}")
+try:
+    fcntl.ioctl(fd, EXT4_IOC_CHECKPOINT, struct.pack("I", 0))
+except OSError as e:
+    if e.errno not in (errno.ENOTTY, errno.EOPNOTSUPP, errno.ENOSYS, errno.ENODEV):
+        sys.exit(f"g4-on-disk: {e.strerror}")

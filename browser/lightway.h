@@ -263,6 +263,33 @@ static void offer_look(Browser *b)
 	gtk_widget_show_all(b->offer_bar);
 }
 
+/* Some sites have every visitor checked first, by a page of Cloudflare's that asks the browser
+ * what it is. While the site is asked for as a phone ("Request lighter version") the answers
+ * don't fit the name, and the check comes round again for ever. Such a page says what it is in
+ * its header: the site gets the browser's own name from then on, and is asked for again.
+ * TRUE: that's on its way. (A form's reply stays: asking again would lose what was typed.) */
+static gboolean check_wants_own_name(Browser *b, WebKitWebView *v, WebKitURIResponse *resp)
+{
+	SoupMessageHeaders *h = webkit_uri_response_get_http_headers(resp);
+	const char *is = h ? soup_message_headers_get_one(h, "cf-mitigated") : NULL, *uri = webkit_uri_response_get_uri(resp);
+	g_autofree char *site = site_of(uri);
+	if (!is || g_ascii_strcasecmp(is, "challenge") || !site_says(site, "lighter", FALSE))
+		return FALSE;
+	site_set(site, "lighter", FALSE, FALSE);
+	if (v == current_view(b)) {
+		offer_close(b);
+		b->offer_site = g_strdup(site);
+		b->offer_bar = bar_below(b, "This site checks its visitors, and doesn’t let the lighter version in. It’s the full version again.");
+		gtk_info_bar_add_button(GTK_INFO_BAR(b->offer_bar), "OK", GTK_RESPONSE_OK);
+		g_signal_connect(b->offer_bar, "response", G_CALLBACK(on_offer), b);
+		gtk_widget_show_all(b->offer_bar);
+	}
+	if (!g_strcmp0(uri, g_object_get_data(G_OBJECT(v), "posted")))
+		return FALSE;
+	load_soon(v, uri, TRUE);
+	return TRUE;
+}
+
 /* ---- In the menu ---- */
 
 static void on_always_light(GtkCheckMenuItem *item, Browser *b)

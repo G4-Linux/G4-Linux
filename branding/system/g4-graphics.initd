@@ -14,10 +14,11 @@ start() {
 	ebegin "Choosing the graphics driver"
 	/usr/libexec/g4linux/g4-graphics
 	eend $? || return
+	# (Both of these end by themselves. start-stop-daemon would have OpenRC look for them for good, and call this service crashed.)
 	# (Apple's GeForce 4 MX or Go, or a Mac installed from Safe graphics: the way it was started stays, once it's used)
 	! grep -qsE '^pci:v000010DEd000001[78]|# g4-start-graphics$' /sys/bus/pci/devices/*/modalias /etc/default/grub ||
-		start-stop-daemon --start --background --exec /usr/libexec/g4linux/g4-start-graphics -- used
+		setsid -f /usr/libexec/g4linux/g4-start-graphics used > /dev/null 2>&1 < /dev/null
 	# (a Rage 128 on the chip's own driver, as its owner chose: what puts the usual one back if no desktop comes)
-	[ ! -e /run/rage128-trial/booted ] || start-stop-daemon --start --background --exec /usr/bin/g4-rage128 -- guard
+	[ ! -e /run/rage128-trial/booted ] || setsid -f /usr/bin/g4-rage128 guard > /dev/null 2>&1 < /dev/null
 	return 0
 }

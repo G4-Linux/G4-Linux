@@ -61,6 +61,13 @@ static GHashTable *badge_pics;
 
 static void badge_pic_free(gpointer p) { BadgePic *k = p; cairo_surface_destroy(k->pic); g_free(k); }
 
+/* (In a Dock at the right it ends at the screen's edge, however wide.) */
+static double badge_x(double x, double size, int w)
+{
+	double bx = x + size - w * .78;
+	return dock_side == SIDE_RIGHT ? MIN(bx, DOCK_H - 2 - w) : bx;
+}
+
 static void badge_draw(cairo_t *cr, Item *it, double x, double y, double size)
 {
 	Badge *b = badge_for(it);
@@ -112,7 +119,7 @@ static void badge_draw(cairo_t *cr, Item *it, double x, double y, double size)
 		kept->w = w;
 		g_hash_table_insert(badge_pics, g_strdup(key), kept);
 	}
-	double bx = x + size - w * .78, by = y - d * .18;
+	double bx = badge_x(x, size, w), by = y - d * .18;
 	cairo_set_source_surface(cr, pic, round(bx) - 1, round(by) - 1);
 	cairo_paint(cr);
 }
@@ -126,7 +133,7 @@ static gboolean badge_box(Item *it, double x, double y, double size, cairo_recta
 		return FALSE;
 	int d = (int)lround(MAX(14, size * .40)), chars = b->count > 99999 ? 6 : snprintf(NULL, 0, "%" G_GINT64_FORMAT, b->count);
 	int w = (int)ceil(MAX(d, d * (chars * .42 + .55)));
-	*q = (cairo_rectangle_int_t){(int)round(x + size - w * .78), (int)round(y - d * .18), w, d + 1};
+	*q = (cairo_rectangle_int_t){(int)round(badge_x(x, size, w)), (int)round(y - d * .18), w, d + 1};
 	return TRUE;
 }
 

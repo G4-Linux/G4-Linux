@@ -408,6 +408,45 @@ Tools: overlay/.shchk/jsperf (not published).
              after 5 seconds without use. No switch. scripts/tests/browser-blurred-picture.py.
 0296         ours: a film's picture that's drawn into a canvas has its memory as long as it's there. Before, it was given back
              too early, and a page could end when a film changed its size. No switch. scripts/tests/browser-film-changes-size.py.
+0297         from WebKit's main (4b6b2cdc9092, 50462876c161 and 74c21985bc90, September and December 2026): when something inside a
+             blur or a shadow changed, or its picture came late, the rim around it wasn't painted again, and a glow ended in a hard
+             edge. No switch. scripts/tests/browser-blur-rim.py.
+0298         ours: a text that comes in pieces, as an answer that's shown while it's written, is given to the page as often as the page
+             can take it: gathered for eight times as long as the last piece took, 250 ms at most, all of it and in its order. The
+             first piece, a quick page's and those a page asks for one by one go at once. fetch() read as a stream, and EventSource.
+             On a 1 GHz G4 a text of 8 s takes 2.3 s of the processor, not 5.2. Off with WEBKIT_STREAM_PIECES_AT_ONCE=1
+             And after a break within a message EventSource no longer puts its first half before the next one (WebKitGTK 2.54.5
+             still does). scripts/tests/browser-streams.py
+0299         ours: a film's picture is painted as it comes. Without a compositor each one went through a GStreamer pipeline of its own
+             first, started and ended for it, to become the format it had already: about a fifth of what a shown picture cost on a
+             1 GHz G4. One in another format still goes that way. Needs 0296, by which the picture keeps its memory. No switch.
+             scripts/tests/browser-film-shown.py.
+0300         ours: on a Mac with one processor FFmpeg decodes a film with one thread, not two, and leaves out the last smoothing in
+             pictures that no other is built on. The smoothing needs our patch 0001 for gst-plugins-libav (its property
+             skip-loop-filter); without it that part does nothing. Two processors: as before. No switch.
+             scripts/tests/browser-film-shown.py.
+0301         from WebKit 2.54 (89f18277fe74, June 2026; WebKit bug 314863): with a service worker or a shared worker in the page's
+             process the window ended that process when a frame from another site went that had looked at navigator.locks, or asked
+             for a lock: it took the message for one a page may not send. Now it looks first at what the process has loaded.
+             The function is the same as in 2.54.5. No switch.
+0302         ours: a short film that goes round in a page (<video loop>) is shown to its end each time and no longer stands still
+             after its first round. WebKit's way without a gap took the last byte's arrival for the end. The picture stands 0.1 to
+             0.3 s at the turn on a 1 GHz G4. Can go once WebKit's own mends (bug 336421 and three before) are in and hold. No switch.
+             scripts/tests/browser-film-loops.py.
+0303         ours: with 0292 and 0293 a page still made three or four steps now and then after an arrow or deleting key had been let
+             go: the key's end came while the window took in a picture, and lay unread when the waiting repeats went off. The window
+             looks for it first now, on X11. Needs 0292 and 0293. No switch. scripts/tests/browser-held-keys.py (ONLY=moment)
+0304         ours: when an arrow, page or deleting key is let go, the page's process hears of it at once, past the main thread's work,
+             and leaves out the repeats that it hasn't come to, which mostly cost one more picture. A key pressed and a key let go
+             still get to the page's scripts, once and in their order. Needs 0292 and 0293. No switch.
+             scripts/tests/browser-held-keys.py (ONLY=moment, ONLY=turns)
+0305         ours: a key that's held goes on counting as held when another is let go or pressed meanwhile. The window forgot it, and
+             its next repeat came to a page as a new press. And one that has taken the focus elsewhere counts as new when it's
+             pressed again. No switch. scripts/tests/browser-held-keys.py (ONLY=other)
+0306         ours: Option with Left or Right goes to the page before or after only if the page has no use for it, as where nothing is
+             written. WebKit's window counts each arrow key as handled; this one it now gives back to the program when the page has
+             left it over. And a page doesn't scroll sideways with it, or change a slider, a radio button, a menu or a date. The
+             Browser needs it for going back with that key. No switch. scripts/tests/browser-option-arrows.py
 
 Styles, tested
 --------------

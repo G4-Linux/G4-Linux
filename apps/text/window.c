@@ -2008,6 +2008,16 @@ static gboolean on_first_draw(GtkWidget *w, cairo_t *cr, gpointer data)
 	return FALSE;
 }
 
+/* Option with Left and Right goes word by word here too, as in every other text (apps/settings/appearance-module.c). GtkSourceView has
+ * keys of its own for the two, which carry the word itself along, and a class's own keys come before those of GtkTextView. */
+static void option_goes_by_word(void)
+{
+	static const guint keys[] = {GDK_KEY_Left, GDK_KEY_Right, GDK_KEY_KP_Left, GDK_KEY_KP_Right};
+	GtkBindingSet *b = gtk_binding_set_by_class(g_type_class_ref(GTK_SOURCE_TYPE_VIEW));
+	for (guint i = 0; i < G_N_ELEMENTS(keys); i++)
+		gtk_binding_entry_remove(b, keys[i], GDK_MOD1_MASK);
+}
+
 static Doc *doc_new(void)
 {
 	Doc *d = g_new0(Doc, 1);
@@ -2027,6 +2037,7 @@ static Doc *doc_new(void)
 	if (scheme)
 		gtk_source_buffer_set_style_scheme(d->buf, scheme);
 	gtk_source_buffer_set_highlight_matching_brackets(d->buf, FALSE);
+	option_goes_by_word();
 	d->view = GTK_SOURCE_VIEW(gtk_source_view_new_with_buffer(d->buf));
 	GtkTextView *tv = GTK_TEXT_VIEW(d->view);
 	gtk_style_context_add_class(gtk_widget_get_style_context(GTK_WIDGET(d->view)), "g4text-view");

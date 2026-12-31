@@ -252,8 +252,9 @@ static void copy_note(GtkButton *b, gpointer what)
 	gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), what, -1);
 }
 
-/* What the team found and fixed, and what its owner wrote back, newest last. The words can be selected and copied: an
- * address or a command is easily mistyped. */
+/* What the team found and fixed, and what its owner wrote back, newest last: who says it, and below it the words, with their
+ * lines as they were written (the agent puts U+2028 between them). They can be selected and copied: an address or a command is
+ * easily mistyped. */
 static void show_notes(gboolean *arrived)
 {
 	g_autofree char *text = NULL, *f = state_file("notes");
@@ -281,16 +282,18 @@ static void show_notes(gboolean *arrived)
 		if (!**l || old-- > 0)
 			continue;
 		char *tab = strchr(*l, '\t');
-		const char *kind = tab ? (*tab = 0, *l) : "info", *what = tab ? tab + 1 : *l;
-		const char *word = "Note", *colour = "#3b6fb6";
+		const char *kind = tab ? (*tab = 0, *l) : "info", *said = tab ? tab + 1 : *l;
+		const char *word = "G4 Linux team", *colour = "#3b6fb6";
 		if (!strcmp(kind, "found"))
-			word = "Found", colour = "#b8730a";
+			word = "G4 Linux team \u00b7 Found", colour = "#b8730a";
 		else if (!strcmp(kind, "fixed"))
-			word = "Fixed", colour = "#2e8b3e";
+			word = "G4 Linux team \u00b7 Fixed", colour = "#2e8b3e";
 		else if (!strcmp(kind, "you"))
 			word = "You", colour = "#8a56ac";
+		g_auto(GStrv) parts = g_strsplit(said, "\u2028", -1);
+		g_autofree char *what = g_strjoinv("\n", parts);
 		GtkWidget *row = gtk_label_new(NULL);
-		markup(row, "<span foreground='%s' weight='bold'>%s</span>   %s", colour, word, what);
+		markup(row, "<span foreground='%s' weight='bold'>%s</span>\n%s", colour, word, what);
 		gtk_label_set_xalign(GTK_LABEL(row), 0);
 		gtk_label_set_line_wrap(GTK_LABEL(row), TRUE);
 		gtk_label_set_line_wrap_mode(GTK_LABEL(row), PANGO_WRAP_WORD_CHAR);     /* (a long address would widen the window) */
@@ -314,14 +317,20 @@ static void show_notes(gboolean *arrived)
 		gtk_stack_set_visible_child(GTK_STACK(views), notes_page);
 }
 
-/* The newest line in sight, whenever there is more than there was. */
+/* The newest one in sight, whenever there is more than there was; from its start, if it has more lines than fit. */
 static void notes_to_end(GtkAdjustment *v, gpointer u)
 {
 	static double was;
 	(void)u;
 	double upper = gtk_adjustment_get_upper(v);
-	if (upper > was)
-		gtk_adjustment_set_value(v, upper - gtk_adjustment_get_page_size(v));
+	if (upper > was) {
+		g_autoptr(GList) kids = gtk_container_get_children(GTK_CONTAINER(notes_box));
+		GtkWidget *last = kids ? g_list_last(kids)->data : NULL;
+		int high = 0;
+		if (last)
+			gtk_widget_get_preferred_height_for_width(last, gtk_widget_get_allocated_width(notes_box), NULL, &high);
+		gtk_adjustment_set_value(v, upper - MAX(gtk_adjustment_get_page_size(v), high + 8));
+	}
 	was = upper;
 }
 
@@ -944,7 +953,8 @@ static void show_check(void)
 	markup(rep.title, "<span size='15000' weight='600'>Anything else?</span>");
 	gtk_label_set_text(GTK_LABEL(rep.text), "Anything else that doesn't work as it should, in your own words "
 			   "(you can leave this empty). Then Send: the report holds this Mac's hardware, disks, drivers and "
-			   "error messages, without your name, files, passwords, network names, addresses or serial numbers.");
+			   "error messages, and where in the Browser's engine a page stopped by itself, without which page that was, your name, files, "
+			   "passwords, network names, addresses or serial numbers.");
 	gtk_widget_hide(rep.action);
 	gtk_widget_show(rep.other_scroll);
 	gtk_widget_show(rep.send);
@@ -1586,7 +1596,8 @@ static void activate(GtkApplication *app, gpointer u)
 
 	GtkWidget *r = section(mac, "Send a Report");
 	gtk_box_pack_start(GTK_BOX(r), wrapped("A few quick checks, then a report of this Mac's hardware, disks, drivers and "
-		"error messages. It leaves out your name, files, passwords, network names, addresses and serial numbers."), FALSE, FALSE, 0);
+		"error messages, and of where in the Browser's engine a page stopped by itself. It leaves out which page that was, your name, "
+		"files, passwords, network names, addresses and serial numbers."), FALSE, FALSE, 0);
 	GtkWidget *rrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	report_result = gtk_label_new(NULL);
 	gtk_label_set_line_wrap(GTK_LABEL(report_result), TRUE);

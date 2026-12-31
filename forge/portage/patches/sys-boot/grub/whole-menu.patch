@@ -1,0 +1,81 @@
+grub-mkconfig puts a new menu in the old one's place at once, or not at all.
+
+It wrote the new menu over the old one ("cat grub.cfg.new > grub.cfg"). With the disk full or the
+power gone in the middle of that, GRUB found half a menu or none at the next start, and ext4 may
+write a file some time after it was written to. (GRUB doesn't read ext4's journal, so for it a file
+is there only once it's in its own place on the disk.) Now the new one is looked at, written to the
+disk, and given the old one's name. If anything goes wrong before, the old one stays as it was; so it
+does if the new one doesn't say where the system is.
+
+--- a/util/grub-mkconfig.in
++++ b/util/grub-mkconfig.in
+@@ -280,8 +280,19 @@
+   GRUB_RECOVERY_ACCESS_LEVEL \
+   GRUB_BOOTNEXT_OMIT_INACTIVE
+ 
++# Usage: on_disk FILE
++# All that was changed on its file system is where GRUB finds it, which doesn't
++# read ext4's journal. (g4-on-disk does it to the last block.)
++on_disk () {
++  /usr/libexec/g4linux/g4-on-disk "$1" 2> /dev/null || sync -f "$1"
++}
++
+ if test "x${grub_cfg}" != "x"; then
+-  rm -f "${grub_cfg}.new"
++  # A link to a menu that's elsewhere stays one.
++  if test -L "${grub_cfg}" && { test -f "${grub_cfg}" || test ! -e "${grub_cfg}"; }; then
++    grub_cfg="`readlink -f "${grub_cfg}"`"
++  fi
++  rm -f "${grub_cfg}.new" "${grub_cfg}.g4-old"
+   oldumask=$(umask); umask 077
+   exec > "${grub_cfg}.new"
+   umask $oldumask
+@@ -310,7 +321,8 @@
+         echo
+         echo "### BEGIN $i ###"
+         "$i"
+-        echo "### END $i ###"
++        last="### END $i ###"
++        echo "$last"
+       fi
+     ;;
+   esac
+@@ -325,13 +337,32 @@
+ %s file attached." "${grub_cfg}.new" >&2
+     echo >&2
+     exit 1
++  elif test "x`tail -n 1 "${grub_cfg}.new"`" != "x${last}"; then
++    gettext_printf "%s isn't whole. Is the disk full?\n" "${grub_cfg}.new" >&2
++    exit 1
++  elif grep -q '^[[:space:]]*linux[[:space:]].*[[:space:]]root=\([[:space:]]\|$\)' "${grub_cfg}.new"; then
++    gettext_printf "%s doesn't say where the system is (root=).\n" "${grub_cfg}.new" >&2
++    exit 1
++  elif test -e "${grub_cfg}" && test ! -f "${grub_cfg}"; then
++    # (/dev/stdout, or the like)
++    cat "${grub_cfg}.new" > "${grub_cfg}"
++    rm -f "${grub_cfg}.new"
+   else
+-    # none of the children aborted with error, install the new grub.cfg
+-    oldumask=$(umask)
+-    umask 077
+-    cat ${grub_cfg}.new > ${grub_cfg}
+-    umask $oldumask
+-    rm -f ${grub_cfg}.new
++    # none of the children aborted with error, install the new grub.cfg:
++    # first all of it is in its place on the disk (and the kernels it names),
++    # then it takes the old one's name. Until that is on the disk too, the old
++    # menu has a second one, so that nothing else is written where it is.
++    if test -f "${grub_cfg}"; then
++      chown --reference="${grub_cfg}" "${grub_cfg}.new" || true
++      chmod --reference="${grub_cfg}" "${grub_cfg}.new" || true
++    fi
++    on_disk "${grub_cfg}.new"
++    if test -f "${grub_cfg}"; then
++      ln "${grub_cfg}" "${grub_cfg}.g4-old" 2> /dev/null || true
++    fi
++    mv -f "${grub_cfg}.new" "${grub_cfg}"
++    on_disk "${grub_cfg}"
++    rm -f "${grub_cfg}.g4-old"
+   fi
+ fi
+ 

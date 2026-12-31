@@ -1,0 +1,130 @@
+A key that's held is still held when another is let go (G4 Linux).
+The window tells a key's repeats from a new press by the last key that was pressed, and forgot it when any key was let go. With an arrow
+held and Shift let go, or in fast typing with the key before, the next repeat came to the page as a new press (repeat false in its
+scripts), and so did one after Shift had been pressed meanwhile. And when a key took the focus elsewhere, its end went there too: back on
+the page the next press of the same key counted as a repeat, which some pages leave out.
+
+Now the window remembers each key that's down until that key is let go, and none when the focus goes. That comes with a menu too, or when
+another program takes the keyboard.
+
+In WebKitGTK 2.54.5 and WebKit's main branch of 31 December 2026 it's as it was here. No switch.
+Test: scripts/tests/browser-held-keys.py (ONLY=other)
+
+--- a/Source/WebKit/UIProcess/API/glib/KeyAutoRepeatHandler.cpp
++++ b/Source/WebKit/UIProcess/API/glib/KeyAutoRepeatHandler.cpp
+@@ -24,25 +24,21 @@
+ 
+ bool KeyAutoRepeatHandler::keyPress(unsigned keyCode)
+ {
+-    if (!m_pressedKey.keyCode) {
+-        m_pressedKey.keyCode = keyCode;
+-        return false;
+-    }
+-
+-    if (m_pressedKey.keyCode.value() == keyCode) {
+-        m_pressedKey.isRepeat = true;
++    if (m_pressedKeys.contains(keyCode))
+         return true;
+-    }
+ 
+-    m_pressedKey.keyCode = keyCode;
+-    m_pressedKey.isRepeat = false;
++    m_pressedKeys.append(keyCode);
+     return false;
+ }
+ 
+-void KeyAutoRepeatHandler::keyRelease()
++void KeyAutoRepeatHandler::keyRelease(unsigned keyCode)
+ {
+-    m_pressedKey.keyCode = std::nullopt;
+-    m_pressedKey.isRepeat = false;
++    m_pressedKeys.removeFirst(keyCode);
++}
++
++void KeyAutoRepeatHandler::reset()
++{
++    m_pressedKeys.clear();
+ }
+ 
+ } // namespace WebKit
+--- a/Source/WebKit/UIProcess/API/glib/KeyAutoRepeatHandler.h
++++ b/Source/WebKit/UIProcess/API/glib/KeyAutoRepeatHandler.h
+@@ -19,8 +19,8 @@
+ 
+ #pragma once
+ 
+-#include <optional>
+ #include <wtf/Noncopyable.h>
++#include <wtf/Vector.h>
+ 
+ namespace WebKit {
+ 
+@@ -30,13 +30,13 @@
+     KeyAutoRepeatHandler() = default;
+ 
+     bool keyPress(unsigned);
+-    void keyRelease();
++    void keyRelease(unsigned);
+ 
++    // For when the keys go elsewhere, and with them the end of those that are down now.
++    void reset();
++
+ private:
+-    struct {
+-        std::optional<unsigned> keyCode;
+-        bool isRepeat { false };
+-    } m_pressedKey;
++    Vector<unsigned, 4> m_pressedKeys;
+ };
+ 
+ } // namespace WebKit
+--- a/Source/WebKit/UIProcess/API/gtk/WebKitWebViewBase.cpp
++++ b/Source/WebKit/UIProcess/API/gtk/WebKitWebViewBase.cpp
+@@ -1176,6 +1176,7 @@
+ {
+     WebKitWebViewBase* webViewBase = WEBKIT_WEB_VIEW_BASE(widget);
+     webkitWebViewBaseSetFocus(webViewBase, false);
++    webViewBase->priv->keyAutoRepeatHandler.reset();
+     webViewBase->priv->inputMethodFilter.notifyFocusedOut();
+ 
+     return GTK_WIDGET_CLASS(webkit_web_view_base_parent_class)->focus_out_event(widget, event);
+@@ -1241,7 +1242,9 @@
+     WebKitWebViewBase* webViewBase = WEBKIT_WEB_VIEW_BASE(widget);
+     WebKitWebViewBasePrivate* priv = webViewBase->priv;
+ 
+-    priv->keyAutoRepeatHandler.keyRelease();
++    guint16 keyCode;
++    gdk_event_get_keycode(reinterpret_cast<GdkEvent*>(keyEvent), &keyCode);
++    priv->keyAutoRepeatHandler.keyRelease(keyCode);
+ 
+     if (!priv->inputMethodFilter.filterKeyEvent(reinterpret_cast<GdkEvent*>(keyEvent)).handled)
+         priv->pageProxy->handleKeyboardEvent(NativeWebKeyboardEvent(reinterpret_cast<GdkEvent*>(keyEvent), { }, false, { }));
+@@ -1260,6 +1263,7 @@
+ static void webkitWebViewBaseFocusLeave(WebKitWebViewBase* webViewBase, GtkEventController*)
+ {
+     webkitWebViewBaseSetFocus(webViewBase, false);
++    webViewBase->priv->keyAutoRepeatHandler.reset();
+     webViewBase->priv->inputMethodFilter.notifyFocusedOut();
+ }
+ 
+@@ -1315,9 +1319,9 @@
+ {
+     WebKitWebViewBasePrivate* priv = webViewBase->priv;
+ 
+-    priv->keyAutoRepeatHandler.keyRelease();
+-
+     auto* event = gtk_event_controller_get_current_event(controller);
++    priv->keyAutoRepeatHandler.keyRelease(gdk_key_event_get_keycode(event));
++
+     if (!priv->inputMethodFilter.filterKeyEvent(event).handled)
+         priv->pageProxy->handleKeyboardEvent(NativeWebKeyboardEvent(event, { }, false, { }));
+ }
+@@ -3408,7 +3412,7 @@
+     }
+ 
+     if (type == KeyEventType::Release)
+-        priv->keyAutoRepeatHandler.keyRelease();
++        priv->keyAutoRepeatHandler.keyRelease(keycode);
+ }
+ 
+ static inline WebWheelEvent::Phase toWebKitWheelEventPhase(WheelEventPhase phase)

@@ -39,7 +39,9 @@ tree PowerBook5,4
 sensors pci@f2000000/mac-io@17/via-pmu@16000 pmu BATTERY
 sensors uni-n@f8000000/i2c@f8001000/fan@15c adt7460 "CPU/INTREPID BOTTOMSIDE" "CPU BOTTOMSIDE" "PWR SUPPLY BOTTOMSIDE"
 mkdir -p "$T/dt/uni-n@f8000000/i2c@f8001000/lmu-controller@84"
+printf '\0\320\200\014' > "$T/dt/pci@f2000000/mac-io@17/via-pmu@16000/pmu-version"
 facts
+want "5,4: the power manager's firmware" "pmu-version: 00d0800c"
 want "5,4: the battery's sensor" "sensors at pci@f2000000/mac-io@17/via-pmu@16000, compatible pmu: BATTERY"
 want "5,4: the fan controller's, after it" "sensors at uni-n@f8000000/i2c@f8001000/fan@15c, compatible adt7460: CPU/INTREPID BOTTOMSIDE CPU BOTTOMSIDE PWR SUPPLY BOTTOMSIDE"
 want "5,4: the keyboard light" "keyboard light controller (LMU): uni-n@f8000000/i2c@f8001000/lmu-controller@84"

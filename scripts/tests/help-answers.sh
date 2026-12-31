@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# What a Mac's owner writes back to the team in a help session: from Help's window to g4-remote answers. Everything on
+# What a Mac's owner writes back to the team in a help session: from Help's window to g4-remote answers; and the lines of
+# what the team writes, from g4-remote to the notes that Help's window shows (help-app.sh has the window). Everything on
 # 127.0.0.1, with throwaway keys and stand-ins for the database and the files (help-server.mjs), as in help-sessions.sh.
 #   [OLD=FOLDER] scripts/tests/help-answers.sh      (FOLDER: a g4-help-agent and a g4-remote.mjs from before answers)
 set -u
@@ -107,15 +108,27 @@ sleep 2; kill $gate; wait $gate 2>/dev/null; write b "written without a network"
 within 15 '[ "$(status b)" = reconnecting ]'; gate
 check "it arrives once the network is back" '[ "$(remote answers "$b" --wait 40 | words)" = "written without a network" ]'
 
+echo "== The lines of what the team writes"
+newest() { tail -1 "$T/$1/notes" | sed "s/$(printf '\342\200\250')/|/g"; }      # (as the agent keeps it: | where a new line begins)
+remote note "$code" info $'\n  1. Open it\r\n2. Close   it\n\n\n3. "Done" <b> \n\n'; within 12 'newest a | grep -q Done'
+check "they arrive as they were written, without what's empty around them" '[ "$(newest a)" = "info	1. Open it|2. Close it||3. \"Done\" <b>" ]'
+remote note "$code" fixed "$(seq 12)"; within 12 'newest a | grep -q fixed'
+check "...twelve of them" '[ "$(newest a)" = "fixed	1|2|3|4|5|6|7|8|9|10|11|12" ]'
+check "thirteen, or 581 characters, aren't sent, and it says why" '! remote note $code info "$(seq 13)" 2>$T/err && grep -q "12 lines at most, this one has 13" $T/err && ! remote note $code info "$(printf "x%.0s" $(seq 290); echo; printf "y%.0s" $(seq 290))" 2>$T/err && grep -q "this one has 581" $T/err && sleep 6 && [ "$(newest a | cut -f1)" = fixed ]'
+
 echo "== Older ones"
 if [ -n "${OLD:-}" ]; then
   o=$(AGENT=$OLD/g4-help-agent mac o "$PORT" start | tail -1)
   check "an older Help: commands and notes as ever" '[ "$(remote run $o "echo still")" = still ] && remote note $o info Hello && within 12 "grep -q Hello $T/o/notes"'
+  remote note $o found $'1. Open it\n2. Close it'; within 12 'newest o | grep -q Close'
+  check "...several lines as one, with nothing odd between them" '[ "$(newest o)" = "found	1. Open it 2. Close it" ]'
   check "...and the team is told that its owner can't write back" '! remote answers $o 2>$T/err && grep -q "from before answers" $T/err && [ ! -e $T/o/reply ]'
   kill -TERM "$(cat "$T/o/agent.pid")"; within 10 '[ "$(status o)" = paused ]'; mac o "$PORT" resume
   check "...until it's updated: then they can, in the same session" 'remote answers $o 2>/dev/null; [ -S $T/o/reply ] && write o "now I can" && [ "$(remote answers $o --wait 10 | words)" = "now I can" ]'
   n=$(mac n "$PORT" start | tail -1)
   check "an older g4-remote: commands and notes as ever" '[ "$(REMOTE=$OLD/g4-remote.mjs remote run $n "echo still")" = still ] && REMOTE=$OLD/g4-remote.mjs remote note $n info Hello && within 12 "grep -q Hello $T/n/notes"'
+  REMOTE=$OLD/g4-remote.mjs remote note $n found $'1. Open it\n2. Close it'; within 12 'newest n | grep -q Close'
+  check "...several lines as one" '[ "$(newest n)" = "found	1. Open it 2. Close it" ]'
   check "...and nobody writes what wouldn't be read" '[ ! -e $T/n/reply ]'
 else echo "(not tested: OLD=FOLDER, a g4-help-agent and a g4-remote.mjs from before answers)"; left=77; fi
 

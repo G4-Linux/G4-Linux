@@ -95,7 +95,11 @@ partitions you've made yourself.
 - **Today** slides in from the right when you click its picture at the end of the menu bar: your
   events, reminders, the weather, other cities' time, and the notices you've had.
 - **The Dock** opens and switches programs. Right-click an icon for its windows and more. Documents
-  and Downloads, near the Trash, open in place to show what's new in them.
+  and Downloads, near the Trash, open in place to show what's new in them. It can stand at the left
+  or the right of the screen too: **System Settings ▸ Desktop & Dock ▸ Position on screen**. And it
+  can hide: **Hide the Dock automatically** gives windows the whole screen, and the Dock comes back
+  when you hold the pointer at its edge for a moment. With a second display right beyond that edge,
+  the Dock stays where it is.
 - **Launchpad**, in the Dock, shows every program you have. **Search** (⌘ Space) finds programs,
   files and settings, does sums and converts units.
 - **Windows** close, minimise and fill the screen with the three buttons at their top left. Drag
@@ -107,7 +111,8 @@ partitions you've made yourself.
 **Smooth effects** are windows that pour into the Dock, a desktop that turns as a cube, and every
 window at a glance. They're on from the start on Macs with a GeForce FX and enough memory. On other
 Macs you can turn them on in **System Settings ▸ Desktop & Dock**. If the graphics chip can't draw
-them properly they turn themselves off.
+them properly they turn themselves off. If you'd rather have windows shrink straight into the Dock,
+choose **Scale effect** beside **Minimise windows using** there.
 
 **Shutting down** and restarting show the G4 losing its colour. If it takes more than ten seconds, a
 line says the Mac is still at work. Press **Esc** for the text console, where anything that goes wrong is
@@ -248,8 +253,12 @@ These are on the disc, and in Launchpad:
   **Show pages as they were while they load**, in its Settings, is off until you choose it: a page you've
   had before is there at once as a picture, with working links, until the new one has loaded.
   Middle-click a link to open it in a new tab. Downloads go to your Downloads folder.
-  Its Settings choose what the first window shows, and whether there's a bar with your bookmarks. When a page doesn't
-  answer for 15 seconds, a bar offers to wait or to stop it.
+  Its Settings choose what the first window shows, and whether there's a bar with your bookmarks. Right-click a bookmark,
+  there or in the menu, to rename or remove it. **Import bookmarks…** in the menu reads the file another browser exports,
+  icons included; if you imported yours before there were icons, import the same file again and they're added.
+  **All bookmarks…** in the menu opens a window with all of them: choose several with Shift or Command, or all with
+  Command-A, and remove them together. **Undo** brings back what you removed last, until you close that window.
+  When a page doesn't answer for 15 seconds, a bar offers to wait or to stop it.
 - **Mail**, **Calendar** and **Contacts**, with your own accounts: see [Mail and calendar
   accounts](#mail-and-calendar-accounts).
 - **Files**, for your folders and disks. Press the space bar to look at a file without opening it.
@@ -387,6 +396,8 @@ yours help:
   Mac's hardware, disks, drivers and error messages. Your files, passwords and network names aren't in
   it, and neither are your name, your addresses on the network or your devices' serial numbers.
   With two processors it also says how often each driver was called, and on which of them.
+  When a page in the Browser stopped by itself, it says when, and where in the Browser's engine that
+  was, but never which page.
 - **A help session**: the G4 Linux team works on your Mac over the internet
   while you watch. The window shows whether they're connected, what they found
   and fixed, and every command they ran; a lifebuoy in the menu bar shows while

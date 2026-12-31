@@ -1,0 +1,57 @@
+hid-apple: the ISO keyboards of the 2005 PowerBooks
+
+An ISO keyboard has a key left of 1 and one beside the left Shift that send each other's codes on some Apple keyboards. The
+driver swaps them back where it knows of it. It doesn't for the built-in USB keyboards of the 2005 PowerBooks, 05ac:020f
+(February) and 05ac:0215 (October): on a British one the key marked with the section sign types a grave accent, and the
+other way round; on a German one < and ^ change places.
+
+Both swap:
+- 0215 did in Linux from 2.6.19 on (bb7eef6eea53, "correct keymapping on Powerbook built-in USB ISO keyboards"). The flag was
+  later taken from every keyboard, and given back only to those that somebody had at hand to try, from 0218 on.
+- 020f does in Apple's own driver (IOHIDFamily, IOHIDKeyboard::deviceType): it names the ISO keyboards that send the two codes
+  as the USB standard has them, and Fountain ISO (020f) isn't one of them. For the keyboards that were tried for Linux since,
+  that list is right each time: 020c and 0221 are on it and don't swap, 0218 isn't and does.
+
+These two numbers are given to ISO keyboards alone (ANSI and JIS have their own), so the country code isn't asked for: what
+these keyboards say there isn't known. iso_layout=0 still turns it off.
+
+ADB keyboards (the PowerBooks to 2004, the iBooks) are swapped by adbhid already.
+
+Tested: the drivers' own code fed with raw USB and ADB codes, scripts/tests/iso-keys/run.sh. Not yet on a Mac.
+
+--- a/drivers/hid/hid-apple.c	2026-12-31 07:08:19.723588617 +1300
++++ b/drivers/hid/hid-apple.c	2026-12-31 07:08:19.739738753 +1300
+@@ -43,6 +43,7 @@
+ #define APPLE_IS_NON_APPLE	BIT(11)
+ #define APPLE_MAGIC_BACKLIGHT	BIT(12)
+ #define APPLE_DISABLE_FKEYS	BIT(13)
++#define APPLE_ISO_BY_PRODUCT	BIT(14)	/* only ISO keyboards have this product ID */
+ 
+ #define APPLE_FLAG_FKEY		BIT(0)
+ #define APPLE_FLAG_TB_FKEY	BIT(1)
+@@ -454,7 +455,8 @@
+ 	}
+ 
+ 	if (iso_layout > 0 || (iso_layout < 0 && (asc->quirks & APPLE_ISO_TILDE_QUIRK) &&
+-			hid->country == HID_COUNTRY_INTERNATIONAL_ISO)) {
++			(hid->country == HID_COUNTRY_INTERNATIONAL_ISO ||
++			 (asc->quirks & APPLE_ISO_BY_PRODUCT)))) {
+ 		trans = apple_find_translation(apple_iso_keyboard, code);
+ 
+ 		if (trans)
+@@ -1026,11 +1028,13 @@
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, USB_DEVICE_ID_APPLE_FOUNTAIN_ANSI),
+ 		.driver_data = APPLE_NUMLOCK_EMULATION | APPLE_HAS_FN },
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, USB_DEVICE_ID_APPLE_FOUNTAIN_ISO),
+-		.driver_data = APPLE_NUMLOCK_EMULATION | APPLE_HAS_FN },
++		.driver_data = APPLE_NUMLOCK_EMULATION | APPLE_HAS_FN |
++			APPLE_ISO_TILDE_QUIRK | APPLE_ISO_BY_PRODUCT },
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, USB_DEVICE_ID_APPLE_GEYSER_ANSI),
+ 		.driver_data = APPLE_NUMLOCK_EMULATION | APPLE_HAS_FN },
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, USB_DEVICE_ID_APPLE_GEYSER_ISO),
+-		.driver_data = APPLE_NUMLOCK_EMULATION | APPLE_HAS_FN },
++		.driver_data = APPLE_NUMLOCK_EMULATION | APPLE_HAS_FN |
++			APPLE_ISO_TILDE_QUIRK | APPLE_ISO_BY_PRODUCT },
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, USB_DEVICE_ID_APPLE_GEYSER_JIS),
+ 		.driver_data = APPLE_NUMLOCK_EMULATION | APPLE_HAS_FN },
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, USB_DEVICE_ID_APPLE_GEYSER3_ANSI),

@@ -27,6 +27,7 @@ extern gint64 timing_from;
 /* ---- The engine (engine.c) ---- */
 
 typedef struct Engine Engine;
+struct mpv_handle;
 typedef struct {
 	void (*ready)(gpointer u, int w, int h, gboolean audio_only);   /* the file's open */
 	void (*state)(gpointer u);                                       /* paused, ended, volume... */
@@ -36,6 +37,8 @@ typedef struct {
 Engine *engine_new(const char *path, double start, const EngineCalls *calls, gpointer u);
 GtkWidget *engine_widget(Engine *e);         /* the video, drawn */
 void engine_free(Engine *e);
+void engine_go(Engine *e);                   /* the window has its size: the film may play */
+void engine_no_scripts(struct mpv_handle *m);   /* none of mpv's own Lua scripts */
 void engine_toggle(Engine *e);
 void engine_set_paused(Engine *e, gboolean paused);
 gboolean engine_paused(Engine *e);
@@ -95,6 +98,7 @@ void player_open(const char *path);         /* a file, folder, playlist, DVD, cd
 void open_location_dialog(GtkWindow *parent);
 void open_folder_dialog(GtkWindow *parent);
 int players_open(void);
+void player_window_size(int w, int h, double most_w, double most_h, int *W, int *H);   /* the window for a film of w x h */
 
 /* ---- The library (library.c) ---- */
 

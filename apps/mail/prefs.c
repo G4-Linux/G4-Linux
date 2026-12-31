@@ -1684,6 +1684,22 @@ static void on_provider_activated(GtkListBox *l, GtkListBoxRow *r, Setup *s)
 	on_setup_response(GTK_DIALOG(s->dlg), 2, s);
 }
 
+/* Command-W and Command-Q, as in Mail's other windows (it's the only one there is at the first start). Not while it signs in: Cancel
+ * doesn't close it then either. */
+static gboolean on_setup_key(GtkWidget *w, GdkEventKey *e, Setup *s)
+{
+	(void)w;
+	guint k = gdk_keyval_to_lower(e->keyval);
+	if ((e->state & gtk_accelerator_get_default_mod_mask()) != GDK_CONTROL_MASK || (k != GDK_KEY_w && k != GDK_KEY_q))
+		return FALSE;
+	if (s->busy)
+		return TRUE;
+	on_setup_response(GTK_DIALOG(s->dlg), GTK_RESPONSE_CANCEL, s);   /* (and s is gone) */
+	if (k == GDK_KEY_q)
+		mail_quit();
+	return TRUE;
+}
+
 void setup_account_sheet(GtkWindow *parent)
 {
 	Setup *s = g_new0(Setup, 1);
@@ -1801,6 +1817,7 @@ void setup_account_sheet(GtkWindow *parent)
 	gtk_dialog_set_default_response(GTK_DIALOG(s->dlg), 2);
 	g_signal_connect(s->dlg, "response", G_CALLBACK(on_setup_response), s);
 	g_signal_connect(s->dlg, "delete-event", G_CALLBACK(gtk_true), NULL);   /* (Esc: the response closes it, or not) */
+	g_signal_connect(s->dlg, "key-press-event", G_CALLBACK(on_setup_key), s);
 	gtk_widget_show_all(s->dlg);
 	gtk_widget_hide(s->manual);
 	gtk_widget_hide(s->signin);

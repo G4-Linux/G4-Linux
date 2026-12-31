@@ -7,6 +7,9 @@
 # system tools, unless G4 Linux's own launchers there already open it. Launchers this
 # tool made are listed in /var/lib/g4linux/applications.list, and only those are taken
 # away again when their program is removed: G4 Linux's own are never touched.
+# When a program's new version brings another launcher (another command, icon, name), the one here is renewed, if it is still as this
+# tool put it there: one that its owner has changed stays. What it put there is in applications.put: the text's MD5 sum, which
+# launcher in /usr/share/applications it came from, and which here it is.
 # Run by Portage after each install and removal (/etc/portage/bashrc).
 #   g4-applications-sync [-n]     -n: only say what it would do
 #   G4_ROOT=/folder               look after the folders in there (for its test)
@@ -15,10 +18,13 @@ APPS=${G4_ROOT:-}/Applications
 SRC=${G4_ROOT:-}/usr/share/applications
 LIST=${G4_ROOT:-}/var/lib/g4linux/applications.list
 SAME=${G4_ROOT:-}/var/lib/g4linux/applications.same
+PUT=${LIST%.list}.put
 dry=0; [ "${1:-}" = -n ] && dry=1
 [ -d "$APPS" ] && [ -d "$SRC" ] || exit 0
 mkdir -p "$(dirname "$LIST")" "$APPS/Utilities"
 [ -e "$LIST" ] || : > "$LIST"
+[ -e "$PUT" ] || : > "$PUT"
+TAB=$(printf '\t')
 
 # Most packages have no launcher, and a pass over all of them starts some six hundred programs, twice for each
 # package of an update. So a pass that changed nothing notes the folders' (and this
@@ -51,6 +57,11 @@ have=$(for f in "$APPS"/*.desktop "$APPS"/Utilities/*.desktop; do
 	prog "$(key Exec "$f")"
 done | sort -u)
 
+# Putting one there, whole or not at all, and what's known of one that was put there before: its line of applications.put.
+put() { install -m 755 "$1" "$APPS/.g4-new" && mv -f "$APPS/.g4-new" "$2" && { grep -qxF "$2" "$LIST" || echo "$2" >> "$LIST"; } && known "$1" "$2"; }
+known() { { of_others "$2"; printf '%s\t%s\t%s\n' "$(sum "$1")" "$1" "$2"; } | LC_ALL=C sort -t "$TAB" -k 3 > "$PUT.new" && mv "$PUT.new" "$PUT"; }
+of_others() { L=$1 awk -F'\t' '$3 != ENVIRON["L"]' "$PUT"; }
+sum() { md5sum < "$1" | cut -d' ' -f1; }
 want=""
 for d in "$SRC"/*.desktop; do
 	[ -f "$d" ] || continue
@@ -78,7 +89,19 @@ for d in "$SRC"/*.desktop; do
 "
 	if [ ! -e "$dest" ]; then
 		echo "add $dest ($p)"
-		[ $dry = 1 ] || { install -m 755 "$d" "$dest" && echo "$dest" >> "$LIST"; }
+		[ $dry = 1 ] || put "$d" "$dest"
+	elif grep -qxF "$dest" "$LIST"; then
+		line=$(L=$dest awk -F'\t' '$3 == ENVIRON["L"]' "$PUT" | tail -n 1); from=${line#*"$TAB"}; from=${from%%"$TAB"*}
+		if [ -z "$line" ]; then                              # put there before this was written down
+			[ $dry = 1 ] || ! cmp -s "$d" "$dest" || known "$d" "$dest"
+		elif [ "$from" != "$d" ] && [ -e "$from" ]; then     # another program's, of the same name
+			:
+		elif cmp -s "$d" "$dest"; then
+			[ $dry = 1 ] || [ "$line" = "$(sum "$d")$TAB$d$TAB$dest" ] || known "$d" "$dest"
+		elif [ "${line%%"$TAB"*}" = "$(sum "$dest")" ]; then
+			echo "renew $dest ($p)"
+			[ $dry = 1 ] || put "$d" "$dest"
+		fi
 	fi
 done
 
@@ -87,7 +110,7 @@ sort -u "$LIST" | while read -r f; do
 	[ -n "$f" ] || continue
 	printf '%s' "$want" | grep -qxF "$f" && continue
 	echo "remove $f"
-	[ $dry = 1 ] || { rm -f "$f"; grep -vxF "$f" "$LIST" > "$LIST.new"; mv "$LIST.new" "$LIST"; }
+	[ $dry = 1 ] || { rm -f "$f"; grep -vxF "$f" "$LIST" > "$LIST.new"; mv "$LIST.new" "$LIST"; of_others "$f" > "$PUT.new"; mv "$PUT.new" "$PUT"; }
 done
 # (Changed by this pass, or by a package beside it: the next one looks again.)
 [ $dry = 1 ] || [ "$(state)" != "$now" ] || printf '%s\n' "$now" > "$SAME"

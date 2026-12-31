@@ -79,6 +79,11 @@ static int screen_home_w, screen_home_h;   /* the screen's size at login (screen
 /* The Dock's size and magnification (Dock Preferences: ~/.config/g4linux/dock-size).
  * At first a small Dock that magnifies the icon under the pointer to 75. */
 static int icon_px = 37, mag_px = 75;
+static int icon_want = 37;             /* the size chosen: icon_px is less where a Dock at the side has more icons than fit */
+/* Which edge of the main display the Dock is at, and whether it's out of the way until the pointer comes there
+ * (~/.config/g4linux/dock-place: Side=bottom, left or right; Hide=yes; without the file, at the bottom, and it stays). */
+enum { SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT };
+static int dock_side = SIDE_BOTTOM;
 static int dock_bx, dock_head;         /* the room either side and above the bar, for magnifying */
 static double dock_px = -1, dock_last = -1, mag_amount; /* the pointer along the bar (and where it last was); how far magnified (0..1) */
 static gboolean dock_still;
@@ -322,13 +327,15 @@ static gboolean still_open(Window w)
 	return yes;
 }
 
-static void reserve(GtkWidget *w, long top, long bottom)
+static void reserve(GtkWidget *w, long left, long right, long top, long bottom)
 {
 	/* (A strut counts from the whole screen's edge, along a range of it: on two displays
 	 * the main one's top or foot can be inside the screen, so the room reaches in that
 	 * much further, and along the main display only.) */
+	long l = left ? MX + left : 0, r = right ? RW - (MX + SW) + right : 0;
 	long t = top ? MY + top : 0, b = bottom ? RH - (MY + SH) + bottom : 0;
-	long s[12] = {0, 0, t, b, 0, 0, 0, 0, top ? MX : 0, top ? MX + SW - 1 : 0, bottom ? MX : 0, bottom ? MX + SW - 1 : 0};
+	long s[12] = {l, r, t, b, left ? MY : 0, left ? MY + SH - 1 : 0, right ? MY : 0, right ? MY + SH - 1 : 0,
+		      top ? MX : 0, top ? MX + SW - 1 : 0, bottom ? MX : 0, bottom ? MX + SW - 1 : 0};
 	Window x = GDK_WINDOW_XID(gtk_widget_get_window(w));
 	XChangeProperty(dpy, x, atom("_NET_WM_STRUT"), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)s, 4);
 	XChangeProperty(dpy, x, atom("_NET_WM_STRUT_PARTIAL"), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)s, 12);
@@ -469,7 +476,7 @@ typedef struct {
 	GArray *wins;           /* Window */
 	char *bus, *path;       /* a GTK program's place on the session bus, while it runs (item_note_bus) */
 	guint watch;
-	int x;                  /* its left edge in the Dock */
+	int x;                  /* its left edge in the Dock (its top, in a Dock at the side) */
 	int hop;                /* frames left of its launch hop */
 	guint number;           /* its own, never given twice: what an open menu keeps of it (app_add) */
 	char *launcher;         /* the .desktop file it came from, if it did (keep.h) */
@@ -1090,19 +1097,102 @@ static Item *item_for(Window w)
 	return NULL;
 }
 
-/* The Dock window: the bar's width plus room each side, its height plus room above. */
+/* The Dock window: the bar's width plus room each side, its height plus room above.
+ *
+ * At the left or right edge of the screen it's a column instead, in the middle between the menu bar and the
+ * screen's foot, and its window is as high as that, with the room for magnified icons and their names beside the
+ * bar. Everything of the Dock is measured along the bar (from its left, or its top) and across it (from the side
+ * that looks into the screen, 0, to the screen's edge, DOCK_H; less than 0 is over the bar), the same for all three
+ * edges; dock_box says where that is in the window. */
+#define TAG_SIDE 196           /* beside the magnified icons of a Dock at the side, for the names: a long one is shortened */
+
+/* A box, a along the bar and b across it, la long and lb deep: where its top left corner is, from the bar's own. */
+static void dock_box(double a, double b, double la, double lb, double *x, double *y)
+{
+	(void)la;
+	*x = dock_side == SIDE_BOTTOM ? a : dock_side == SIDE_RIGHT ? b : DOCK_H - b - lb;
+	*y = dock_side == SIDE_BOTTOM ? b : a;
+}
+/* The bar's corner in the window. */
+static int dock_ox(void) { return dock_side == SIDE_BOTTOM ? dock_bx : dock_side == SIDE_RIGHT ? dock_head : 0; }
+static int dock_oy(void) { return dock_side == SIDE_BOTTOM ? dock_head : dock_bx; }
+/* The same box on whole pixels, in the window. */
+static cairo_rectangle_int_t dock_rect(int a, int b, int la, int lb)
+{
+	if (dock_side == SIDE_BOTTOM)
+		return (cairo_rectangle_int_t){dock_bx + a, dock_head + b, la, lb};
+	return (cairo_rectangle_int_t){dock_ox() + (dock_side == SIDE_RIGHT ? b : DOCK_H - b - lb), dock_oy() + a, lb, la};
+}
+/* A point of the window, along the window's length: what item_at, dock_follow and the drops go by. */
+static double dock_along(double x, double y) { return dock_side == SIDE_BOTTOM ? x : y; }
+
 /* The Dock's window is as wide as the screen (or as the Dock, if that's wider), the bar in
  * the middle of it: a program's icon coming or going changes what's drawn in it, never its
  * size. (Resized, X gives a window a new picture, and the compositor must take it up as
  * an effect plays: a window closing on the 12-inch PowerBook lost a frame to it, 81 ms.) */
-static int dock_win_x(void) { return MX + (dock_w > SW ? (SW - dock_w) / 2 : 0); }
-static int dock_win_y(void) { return MY + SH - DOCK_H - DOCK_UP - dock_head; }
-static int dock_win_w(void) { return dock_w > SW ? dock_w : SW; }
-static int dock_win_h(void) { return DOCK_H + dock_head; }
+static int dock_win_x(void)
+{
+	if (dock_side == SIDE_LEFT)
+		return MX + DOCK_UP;
+	if (dock_side == SIDE_RIGHT)
+		return MX + SW - DOCK_UP - DOCK_H - dock_head;
+	return MX + (dock_w > SW ? (SW - dock_w) / 2 : 0);
+}
+static int dock_win_y(void) { return dock_side == SIDE_BOTTOM ? MY + SH - DOCK_H - DOCK_UP - dock_head : MY + BAR; }
+static int dock_win_w(void) { return dock_side == SIDE_BOTTOM ? (dock_w > SW ? dock_w : SW) : DOCK_H + dock_head; }
+static int dock_win_h(void) { return dock_side == SIDE_BOTTOM ? DOCK_H + dock_head : SH - BAR; }
+
+/* Where the bar is on the main display, at rest: its corner. */
+static int dock_bar_x(void)
+{
+	return dock_side == SIDE_LEFT ? DOCK_UP : dock_side == SIDE_RIGHT ? SW - DOCK_H - DOCK_UP : (SW - dock_w) / 2;
+}
+static int dock_bar_y(void) { return dock_side == SIDE_BOTTOM ? SH - DOCK_H - DOCK_UP : dock_win_y() - MY + dock_bx; }
+
+/* How far the Dock reaches into the main display at this edge, for what's laid out beside it: 0 at the others. And
+ * for what's there when a Dock that hides isn't. */
+static int dock_deep(int side) { return dock_side == side ? DOCK_H + DOCK_UP : 0; }
+
+/* A Dock that hides (dockhide.h). */
+static gboolean dock_may_hide;  /* as chosen */
+static gboolean dock_hides;     /* it does (dock_hides_here) */
+static gboolean dock_away;      /* it's out of sight, or on its way: what of it's drawn isn't the window's */
+static gboolean dock_reshape;   /* its window's shape isn't what shape_dock last made it */
+static double dock_l, dock_r;   /* the bar's ends as last shaped, along it */
+static void dockhide_front(Window w);
+static gboolean dh_fills(Window top);
+static void dockhide_let_go(void);
+static void dockhide_gone(void);
+static gboolean dockhide_over(double at);
+static void dockhide_settle(void);
+static void dockhide_composited(void);
+static void dockhide_menu(GtkWidget *menu);
+static void dockhide_shaped(void);
+
+static void dockhide_show(void);
+static int dock_room(int side) { return dock_hides ? 0 : dock_deep(side); }
+
+/* The room at its edge that windows leave it: none for one that hides. */
+static void dock_reserve(void)
+{
+	int room = dock_hides ? 0 : DOCK_H + DOCK_UP + 3;
+	reserve(dock, dock_side == SIDE_LEFT ? room : 0, dock_side == SIDE_RIGHT ? room : 0, 0, dock_side == SIDE_BOTTOM ? room : 0);
+}
 
 static cairo_surface_t *dock_back;   /* the wallpaper behind the whole Dock window */
 static double dock_light;
-static int dock_glass_w, dock_glass_h;
+static int dock_glass_w, dock_glass_h, dock_glass_side;
+
+/* The glass is made for the whole of its edge: how much that is, and where it goes, from the bar's corner. */
+static int glass_want_w(void) { return dock_side == SIDE_BOTTOM ? SW : DOCK_H; }
+static int glass_want_h(void) { return dock_side == SIDE_BOTTOM ? DOCK_H : SH - BAR; }
+static void glass_source(cairo_t *cr)
+{
+	if (dock_side == SIDE_BOTTOM)
+		cairo_set_source_surface(cr, dock_glass, MX - dock_win_x() - dock_bx, 0);
+	else
+		cairo_set_source_surface(cr, dock_glass, 0, -dock_bx);
+}
 
 /* The frosted glass, the screen's width (so the Dock growing or shrinking by an icon
  * needn't blur it again: that cost the 12-inch a stall each time a program opened or
@@ -1110,12 +1200,14 @@ static int dock_glass_w, dock_glass_h;
  * or the wallpaper changes. */
 static void paint_dock_glass(void)
 {
-	int x = 0, y = SH - DOCK_H - DOCK_UP, w = SW;
+	int x = dock_side == SIDE_BOTTOM ? 0 : dock_bar_x(), y = dock_side == SIDE_BOTTOM ? SH - DOCK_H - DOCK_UP : BAR;
+	int w = glass_want_w(), h = glass_want_h();
 	/* Modern is blurred much harder: no detail left, just the colour behind (made once). */
-	cairo_surface_t *f = frost(x, y, w, DOCK_H, dock_classic ? 13 : 28, &dock_light);
+	cairo_surface_t *f = frost(x, y, w, h, dock_classic ? 13 : 28, &dock_light);
 	if (dock_glass)
 		cairo_surface_destroy(dock_glass);
-	dock_glass = cairo_image_surface_create(CAIRO_FORMAT_RGB24, dock_glass_w = w, dock_glass_h = DOCK_H);
+	dock_glass = cairo_image_surface_create(CAIRO_FORMAT_RGB24, dock_glass_w = w, dock_glass_h = h);
+	dock_glass_side = dock_side;
 	cairo_t *cr = cairo_create(dock_glass);
 	cairo_set_source_surface(cr, f, 0, 0);
 	cairo_paint(cr);
@@ -1135,7 +1227,7 @@ static void paint_dock_glass(void)
 		cairo_surface_flush(dock_glass);
 		unsigned char *px = cairo_image_surface_get_data(dock_glass);
 		int stride = cairo_image_surface_get_stride(dock_glass);
-		for (int yy = 0; yy < DOCK_H; yy++) {
+		for (int yy = 0; yy < h; yy++) {
 			guint32 *row = (guint32 *)(px + yy * stride);
 			for (int xx = 0; xx < w; xx++) {
 				guint32 c = row[xx];
@@ -1147,8 +1239,9 @@ static void paint_dock_glass(void)
 		cairo_surface_mark_dirty(dock_glass);
 	}
 	if (dock_classic) {
-		/* A little lighter along its top, as the early Dock's. */
-		cairo_pattern_t *g = cairo_pattern_create_linear(0, 0, 0, DOCK_H);
+		/* A little lighter along its top, as the early Dock's (at the side: along the edge that looks into the screen). */
+		cairo_pattern_t *g = dock_side == SIDE_BOTTOM ? cairo_pattern_create_linear(0, 0, 0, DOCK_H)
+			: cairo_pattern_create_linear(dock_side == SIDE_RIGHT ? 0 : DOCK_H, 0, dock_side == SIDE_RIGHT ? DOCK_H : 0, 0);
 		cairo_pattern_add_color_stop_rgba(g, 0, 1, 1, 1, .16);
 		cairo_pattern_add_color_stop_rgba(g, .5, 1, 1, 1, .05);
 		cairo_pattern_add_color_stop_rgba(g, 1, 1, 1, 1, 0);
@@ -1160,13 +1253,32 @@ static void paint_dock_glass(void)
 	cairo_surface_destroy(f);
 	if (dock_back)
 		cairo_surface_destroy(dock_back);
-	dock_back = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, dock_win_h());
+	dock_back = cairo_image_surface_create(CAIRO_FORMAT_RGB24, dock_side == SIDE_BOTTOM ? w : dock_win_w(), dock_win_h());
 	cr = cairo_create(dock_back);
 	if (wall) {
-		cairo_set_source_surface(cr, wall, 0, -dock_win_y());
+		cairo_set_source_surface(cr, wall, dock_side == SIDE_BOTTOM ? 0 : MX - dock_win_x(), MY - dock_win_y());
 		cairo_paint(cr);
 	}
 	cairo_destroy(cr);
+}
+
+/* A Dock at the side soon fills its edge, and magnified it would reach past both ends, the first icons under the menu
+ * bar. So what's either side of the pointer (at px, on icon k) is drawn as much smaller as it takes to stay in the window:
+ * nearer the middle, where there's room, not at all. */
+static void dock_squeeze(double *x, double *size, guint k, double px)
+{
+	guint n = items->len;
+	double before = px - x[0], after = x[n - 1] + size[n - 1] - px;
+	double room_b = px + dock_bx - ((Item *)items->pdata[0])->x;
+	double room_a = dock_w + dock_bx - PAD - 2 - px;
+	double fb = before > room_b && room_b > 0 ? room_b / before : 1, fa = after > room_a && room_a > 0 ? room_a / after : 1;
+	for (guint i = 0; i < n; i++) {
+		double from = x[i], to = x[i] + size[i];
+		from = px + (from - px) * (i <= k ? fb : fa);
+		to = px + (to - px) * (i < k ? fb : fa);
+		x[i] = from;
+		size[i] = to - from;
+	}
 }
 
 /* Where each icon is, and how big, with the pointer at dock_px (bar coordinates):
@@ -1194,14 +1306,16 @@ static void dock_geometry(double *x, double *size, double *left, double *right)
 	}
 	/* The point under the pointer stays put. */
 	double shift = 0;
+	guint k = 0;
 	if (grow > 0 && px >= 0 && n) {
-		guint k = 0;
 		while (k + 1 < n && px >= ((Item *)items->pdata[k + 1])->x) k++;
 		Item *it = items->pdata[k];
 		double t = CLAMP((px - it->x) / ICON, 0, 1);
 		shift = px - (x[k] + t * size[k]);
 	}
 	for (guint i = 0; i < n; i++) x[i] += shift;
+	if (dock_side != SIDE_BOTTOM && grow > 0 && px >= 0 && n)
+		dock_squeeze(x, size, k, px);
 	*left = n ? x[0] - (((Item *)items->pdata[0])->x) : 0;
 	*right = n ? x[n - 1] + size[n - 1] + (dock_w - ((Item *)items->pdata[n - 1])->x - ICON) : dock_w;
 	if (*left < -dock_bx) *left = -dock_bx;
@@ -1251,6 +1365,12 @@ static Tag *tag_get(const char *name)
 	pango_font_description_free(fd);
 	int tw = 0, th = 0;
 	pango_layout_get_pixel_size(pl, &tw, &th);
+	if (dock_side != SIDE_BOTTOM && tw + 24 > TAG_SIDE - 8) {
+		/* (Beside the icons there's only so much room: a long name ends in dots.) */
+		pango_layout_set_width(pl, (TAG_SIDE - 8 - 24) * PANGO_SCALE);
+		pango_layout_set_ellipsize(pl, PANGO_ELLIPSIZE_END);
+		pango_layout_get_pixel_size(pl, &tw, &th);
+	}
 	t = g_new0(Tag, 1);
 	t->w = tw + 24;
 	t->h = th + 9;
@@ -1282,10 +1402,17 @@ static void tag_keep(Tag *t, cairo_surface_t *like)
 	cairo_destroy(c);
 }
 
-/* Where item i's name goes (Dock window, bar coordinates as drawn), size[] and x[]
- * as dock_geometry gives them. */
+/* Where item i's name goes (Dock window, from the bar's corner), size[] and x[] as dock_geometry
+ * gives them: over its icon, or beside it in a Dock at the side. */
 static void tag_place(Tag *t, int i, const double *x, const double *size, int *tx, int *ty)
 {
+	if (dock_side != SIDE_BOTTOM) {
+		int a = CLAMP((int)lround(x[i] + size[i] / 2 - t->h / 2.), 2 - dock_bx, MAX(2, dock_win_h() - 2 - t->h) - dock_bx);
+		cairo_rectangle_int_t q = dock_rect(a, -(int)(size[i] - ICON) - 7 - t->w, t->h, t->w);
+		*tx = q.x - dock_ox();
+		*ty = q.y - dock_oy();
+		return;
+	}
 	*tx = (int)lround(x[i] + size[i] / 2 - t->w / 2.);
 	/* (Kept on the screen, and in the window.) */
 	int lo = MAX(4 - dock_win_x(), 0) - dock_bx, hi = MIN(SW - 4 - dock_win_x(), dock_win_w()) - dock_bx - t->w;
@@ -1304,6 +1431,28 @@ static void redraw_dock(void)
 	dock_geometry(x, size, &l, &r);
 	double a = MIN(l, last_l), b = MAX(r, last_r);
 	last_l = l; last_r = r;
+	if (dock_side != SIDE_BOTTOM) {
+		/* At the side the window's room is mostly the names': the bar with what's magnified over it, and the
+		 * name beside its icon where it is and where it was. */
+		static GdkRectangle was;
+		GdkRectangle now = {0};
+		int y0 = MAX(0, dock_bx + (int)floor(a) - 2), y1 = MIN(dock_win_h(), dock_bx + (int)ceil(b) + 2);
+		int over = dock_head - TAG_SIDE + 12;   /* (and a wide count on an icon) */
+		if (y1 > y0)
+			gtk_widget_queue_draw_area(dock, dock_side == SIDE_RIGHT ? dock_head - over : 0, y0, DOCK_H + over, y1 - y0);
+		if (tag_item >= 0 && tag_item < (int)n) {
+			Tag *t = tag_get(item_says(items->pdata[tag_item]));
+			int tx, ty;
+			tag_place(t, tag_item, x, size, &tx, &ty);
+			now = (GdkRectangle){dock_ox() + tx, dock_oy() + ty, t->w, t->h};
+		}
+		if (was.width)
+			gtk_widget_queue_draw_area(dock, was.x, was.y, was.width, was.height);
+		if (now.width)
+			gtk_widget_queue_draw_area(dock, now.x, now.y, now.width, now.height);
+		was = now;
+		return;
+	}
 	/* (And the name over the icon under the pointer, where it is and where it was: at
 	 * either end it can reach past the bar.) */
 	static int tag_l = 1 << 30, tag_r = -(1 << 30);
@@ -1328,15 +1477,22 @@ static void on_composited_changed(GdkScreen *s, gpointer u)
 {
 	(void)s; (void)u;
 	shape_dock();
+	dockhide_composited();
 	gtk_widget_queue_draw(dock);
 }
 
-/* An icon as it's drawn at this size: the picture in whole pixels (in twos when magnified), its foot where it was,
- * a launch's hop above it. */
+/* The whole pixels an icon of this size is drawn at: in twos when magnified (or squeezed: dock_squeeze), to keep few. */
+static int icon_pixels(double size)
+{
+	return size > ICON + .5 || (dock_side != SIDE_BOTTOM && size < ICON - .5) ? MAX(ICON + 2 * (int)lround((size - ICON) / 2), 2) : (int)lround(size);
+}
+
+/* An icon as it's drawn at this size: the picture in whole pixels, its foot where it was,
+ * a launch's hop above it. (Along the bar and across it.) */
 static void icon_place(Item *it, double x, double size, int *px, int *ix, int *iy)
 {
 	double hop = it->hop > 0 ? 7 * fabs(sin(it->hop * G_PI / 13.5)) * size / ICON : 0;
-	*px = size > ICON + .5 ? ICON + 2 * (int)lround((size - ICON) / 2) : (int)lround(size);
+	*px = icon_pixels(size);
 	*ix = (int)round(x + (size - *px) / 2);
 	*iy = (int)round(PAD - 1 + ICON - hop - *px);
 }
@@ -1397,12 +1553,29 @@ static void region_add_rounded(cairo_region_t *reg, int x, int y, int w, int h, 
 static void region_add_icons(cairo_region_t *reg, guint n, const double *x, const double *size)
 {
 	int px, ix, iy, most = 0, m = 0;
+	gboolean side = dock_side != SIDE_BOTTOM;
 	for (guint i = 0; i < n; i++) {
 		icon_place(items->pdata[i], x[i], size[i], &px, &ix, &iy);
-		most += MAX(0, -iy);
+		most += iy >= 0 ? 0 : side ? px : -iy;
 	}
 	cairo_rectangle_int_t *rows = g_new(cairo_rectangle_int_t, most + 1), q;
-	for (guint i = 0; i < n; i++) {
+	for (guint i = 0; side && i < n; i++) {
+		/* (Beside the bar: of each row of the icon, what's over the bar's edge.) */
+		Item *it = items->pdata[i];
+		icon_place(it, x[i], size[i], &px, &ix, &iy);
+		const Outline *o = it->icon && iy < 0 ? icon_outline(it->icon) : NULL;
+		q = dock_rect(ix, iy, px, px);
+		int left = dock_side == SIDE_LEFT ? DOCK_H - q.x : 0, right = dock_side == SIDE_RIGHT ? dock_head - q.x : px;
+		for (int k = 0; o && k < px; k++) {
+			int s = (2 * k + 1) * o->side / (2 * px);
+			int from = MAX(left, (o->from[s] * px + o->side / 2) / o->side), to = MIN(right, (o->to[s] * px + o->side / 2) / o->side);
+			if (to > from)
+				rows[m++] = (cairo_rectangle_int_t){q.x + from, q.y + k, to - from, 1};
+		}
+		if (badge_box(it, q.x - dock_ox(), q.y - dock_oy(), size[i], &q))
+			region_add_rounded(reg, dock_ox() + q.x, dock_oy() + q.y, q.width, q.height, q.height / 2);
+	}
+	for (guint i = 0; !side && i < n; i++) {
 		Item *it = items->pdata[i];
 		icon_place(it, x[i], size[i], &px, &ix, &iy);
 		const Outline *o = it->icon && iy < 0 ? icon_outline(it->icon) : NULL;
@@ -1412,7 +1585,7 @@ static void region_add_icons(cairo_region_t *reg, guint n, const double *x, cons
 			if (to > from)
 				rows[m++] = (cairo_rectangle_int_t){dock_bx + ix + from, dock_head + iy + k, to - from, 1};
 		}
-		if (badge_box(it, x[i], iy, size[i], &q))
+		if (dock_side == SIDE_BOTTOM && badge_box(it, x[i], iy, size[i], &q))
 			region_add_rounded(reg, dock_bx + q.x, dock_head + q.y, q.width, q.height, q.height / 2);
 	}
 	cairo_region_t *cut = cairo_region_create_rectangles(rows, m);
@@ -1420,14 +1593,15 @@ static void region_add_icons(cairo_region_t *reg, guint n, const double *x, cons
 	cairo_region_destroy(cut);
 	g_free(rows);
 	if (kn_dock_item >= 0 && kn_dock_item < (int)n) {
-		int k = kn_dock_item, side = (int)ceil(size[k]) + 6;
-		region_add_rounded(reg, dock_bx + (int)floor(x[k]) - 3, dock_head + PAD - 1 + ICON - (int)ceil(size[k]) - 3, side, side, 9);
+		int k = kn_dock_item, ring = (int)ceil(size[k]) + 6;
+		q = dock_rect((int)floor(x[k]) - 3, PAD - 1 + ICON - (int)ceil(size[k]) - 3, ring, ring);
+		region_add_rounded(reg, q.x, q.y, ring, ring, 9);
 	}
 	if (tag_item >= 0 && tag_item < (int)n) {
 		Tag *t = tag_get(item_says(items->pdata[tag_item]));
 		int tx, ty;
 		tag_place(t, tag_item, x, size, &tx, &ty);
-		region_add_rounded(reg, dock_bx + tx, dock_head + ty, t->w, t->h, 7);
+		region_add_rounded(reg, dock_ox() + tx, dock_oy() + ty, t->w, t->h, 7);
 	}
 }
 
@@ -1454,37 +1628,53 @@ static void cut_dock(const cairo_region_t *shape)
 
 static void launchpad_dock_changed(void);
 
-/* The Dock window is cut to the bar and the magnified icons above it. */
-static void shape_dock(void)
+/* Where the Dock takes clicks (REG: the bar, and the magnified icons above it), and what of it shows when it's cut to
+ * shape (VIS: what is drawn). */
+static void dock_shapes(cairo_region_t **reg_out, cairo_region_t **vis_out)
 {
-	if (!gtk_widget_get_realized(dock))
-		return;
 	guint n = items->len;
 	double x[n ? n : 1], size[n ? n : 1], l, r;
 	dock_geometry(x, size, &l, &r);
 	cairo_region_t *reg = cairo_region_create();
 	int bw = (int)(r - l), h = DOCK_H, rad = RADIUS;
-	for (int y = 0; y < h; y++) {
+	for (int y = 0; dock_side != SIDE_BOTTOM && y < bw; y++) {
+		/* (At the side: from its top to its foot, both ends round; what's between them is one box.) */
+		double dy = y < rad ? rad - y - .5 : y >= bw - rad ? y - (bw - rad) + .5 : 0;
+		int in = dy > 0 ? (int)floor(rad - sqrt(rad * rad - dy * dy)) : 0, tall = y == rad && bw > 2 * rad ? bw - 2 * rad : 1;
+		cairo_rectangle_int_t q = dock_rect((int)l + y, in, tall, h - in - (dock_classic ? in : 0));
+		cairo_region_union_rectangle(reg, &q);
+		y += tall - 1;
+	}
+	for (int y = 0; dock_side == SIDE_BOTTOM && y < h; y++) {
 		double dy = y < rad ? rad - y - .5 : y >= h - rad && dock_classic ? y - (h - rad) + .5 : 0;
 		int in = dy > 0 ? (int)floor(rad - sqrt(rad * rad - dy * dy)) : 0;
 		cairo_rectangle_int_t q = {dock_bx + (int)l + in, dock_head + y, bw - 2 * in, 1};
 		cairo_region_union_rectangle(reg, &q);
 	}
-	/* Cut to shape (without a compositor), it's what is drawn that shows (vis); clicks are
-	 * taken only on the bar and icons (reg). */
-	gboolean through = dock_see_through();
 	cairo_region_t *vis = cairo_region_copy(reg);
-	if (!through)
+	if (!dock_see_through())
 		region_add_icons(vis, n, x, size);
 	for (guint i = 0; i < n; i++)
 		if (size[i] > ICON + 0.5) {
-			cairo_rectangle_int_t q = {dock_bx + (int)x[i], dock_head + PAD - 1 + ICON - (int)size[i], (int)ceil(size[i]), (int)size[i] - ICON + PAD};
+			cairo_rectangle_int_t q = dock_rect((int)x[i], PAD - 1 + ICON - (int)size[i], (int)ceil(size[i]), (int)size[i] - ICON + PAD);
 			cairo_region_union_rectangle(reg, &q);
 		}
+	dock_l = l; dock_r = r;
+	*reg_out = reg; *vis_out = vis;
+}
+
+/* The Dock window is cut to the bar and the magnified icons above it. */
+static void shape_dock(void)
+{
+	if (!gtk_widget_get_realized(dock) || dock_away)
+		return;
+	cairo_region_t *reg, *vis;
+	gboolean through = dock_see_through();
+	dock_shapes(&reg, &vis);
 	/* (Sent to the X server only when it's changed.) */
 	static cairo_region_t *last, *last_vis;
 	static gboolean last_through;
-	if (last && through == last_through && cairo_region_equal(reg, last) && cairo_region_equal(vis, last_vis)) {
+	if (last && !dock_reshape && through == last_through && cairo_region_equal(reg, last) && cairo_region_equal(vis, last_vis)) {
 		cairo_region_destroy(reg);
 		cairo_region_destroy(vis);
 		return;
@@ -1496,7 +1686,9 @@ static void shape_dock(void)
 	last = cairo_region_copy(reg);
 	last_vis = cairo_region_copy(vis);
 	last_through = through;
+	dock_reshape = FALSE;
 	GdkWindow *gw = gtk_widget_get_window(dock);
+	/* (Cut to shape, without a compositor, it's what is drawn that shows; clicks are taken only on the bar and icons.) */
 	if (through) {
 		/* Drawn see-through and blended by the compositor: the window keeps its
 		 * shape (none), and only where it takes clicks follows the icons. */
@@ -1508,37 +1700,74 @@ static void shape_dock(void)
 	}
 	cairo_region_destroy(reg);
 	cairo_region_destroy(vis);
+	dockhide_shaped();
 	launchpad_dock_changed();
 }
 
-static void layout_dock(void)
+/* The Dock's icons one after the other along the bar, ICON large: how long it is with them. */
+static int line_up_icons(void)
 {
-	int x = PAD + 2, rules = 0;
+	int x = PAD + 2;
 	for (guint i = 0; i < items->len; i++) {
 		Item *it = items->pdata[i], *before = i ? items->pdata[i - 1] : NULL;
 		/* A rule sets off the programs that are only visiting, and the right-hand end:
 		 * the folders and the Trash. */
 		gboolean right = it->stack || it->trash, was_right = before && (before->stack || before->trash);
 		if (before && ((!right && it->pinned != before->pinned) || (right && !was_right)))
-			rules = 1, x += 9;
+			x += 9;
 		it->x = x;
 		x += ICON + GAP;
 	}
-	(void)rules;
-	int w = x - GAP + PAD + 2;
+	return x - GAP + PAD + 2;
+}
+
+static void layout_dock(void)
+{
+	static int side_was = SIDE_BOTTOM, icon_was = 37;
+	gboolean side = dock_side != SIDE_BOTTOM;
+	int length = side ? SH - BAR : SW;      /* (what there is of it) */
+	icon_px = icon_want;
+	int w = line_up_icons();
+	/* A column is soon as long as a small screen is high: its icons get smaller till they're all on it, with a little
+	 * left at both ends. */
+	while (side && w > length - 8 && icon_px > 12) {
+		icon_px = CLAMP(icon_px - (w - length + 8) / (int)MAX(items->len, 1), 12, icon_px - 1);
+		w = line_up_icons();
+	}
 	/* (The room either side, for magnifying and the names: the rest of the screen's width.) */
-	int bx = w > SW ? 0 : (SW - w) / 2, head = (mag_px > ICON ? mag_px - ICON + 4 : 0) + TAG_ROOM;
-	gboolean resized = w != dock_w || bx != dock_bx || head != dock_head;
+	int bx = w > length ? 0 : (length - w) / 2, head = (mag_px > ICON ? mag_px - ICON + 4 : 0) + (side ? TAG_SIDE : TAG_ROOM);
+	gboolean resized = w != dock_w || bx != dock_bx || head != dock_head || dock_side != side_was;
 	dock_w = w; dock_bx = bx; dock_head = head;
-	if (!dock_glass || !dock_back || dock_glass_w != SW || dock_glass_h != DOCK_H ||
+	if (dock_side != side_was) {
+		if (tags)
+			g_hash_table_remove_all(tags);  /* (as long as there's room for: tag_get) */
+		tag_item = hover = -1;
+		dock_px = dock_last = -1;
+		mag_amount = 0;
+		side_was = dock_side;
+	}
+	if (icon_px != icon_was) {
+		icon_was = icon_px;
+		if (gtk_widget_get_realized(dock))
+			dock_reserve();                 /* (and the bar isn't as deep now) */
+	}
+	if (!dock_glass || !dock_back || dock_glass_side != dock_side || dock_glass_w != glass_want_w() || dock_glass_h != glass_want_h() ||
 	    cairo_image_surface_get_height(dock_back) != dock_win_h())
 		paint_dock_glass();
 	if (resized) {
-		gtk_widget_set_size_request(dock, dock_win_w(), dock_win_h());
-		gtk_window_resize(GTK_WINDOW(dock), dock_win_w(), dock_win_h());
-		gtk_window_move(GTK_WINDOW(dock), dock_win_x(), dock_win_y());
-		if (gtk_widget_get_realized(dock))
-			gdk_window_move_resize(gtk_widget_get_window(dock), dock_win_x(), dock_win_y(), dock_win_w(), dock_win_h());
+		dockhide_settle();
+		int x = dock_win_x(), y = dock_win_y(), ww = dock_win_w(), wh = dock_win_h();
+		if (gtk_widget_get_realized(dock)) {
+			/* (All of it at once, and how small it may be before that. GTK would say the place now and the rest
+			 * later: g4-wm's answer to that has the old size in it, which GTK then keeps, and a Dock back from
+			 * the side was a window as high as the screen, most of it below the edge.) */
+			GdkGeometry least = {.min_width = ww, .min_height = wh};
+			gdk_window_set_geometry_hints(gtk_widget_get_window(dock), &least, GDK_HINT_MIN_SIZE);
+			gdk_window_move_resize(gtk_widget_get_window(dock), x, y, ww, wh);
+		}
+		gtk_widget_set_size_request(dock, ww, wh);
+		gtk_window_resize(GTK_WINDOW(dock), ww, wh);
+		gtk_window_move(GTK_WINDOW(dock), x, y);
 	}
 	shape_dock();
 	gtk_widget_queue_draw(dock);
@@ -1590,6 +1819,7 @@ static cairo_surface_t *icon_kept(cairo_surface_t *icon, cairo_surface_t *like, 
  * second and a half after the Dock last changed (not while a window is opening), one
  * size every 40 ms, and none while it's magnifying. */
 static guint prewarm_id;
+static int prewarm_from;        /* (the smallest size: less than ICON only where dock_squeeze makes them so) */
 
 static gboolean prewarm_step(gpointer u)
 {
@@ -1616,7 +1846,7 @@ static gboolean prewarm_step(gpointer u)
 		Item *it = items->pdata[i];
 		if (!it->icon)
 			continue;
-		for (int px = ICON; px <= top && px < KEPT_SIZES && made < 1; px += 2) {
+		for (int px = prewarm_from; px <= top && px < KEPT_SIZES && made < 1; px += 2) {
 			cairo_surface_t **k = cairo_surface_get_user_data(it->icon, &kept_key);
 			if (!k || !k[px]) {
 				icon_kept(it->icon, like, px);
@@ -1633,6 +1863,20 @@ static gboolean prewarm_step(gpointer u)
 static gboolean prewarm_begin(gpointer u)
 {
 	(void)u;
+	guint n = items->len;
+	prewarm_from = ICON;
+	if (dock_side != SIDE_BOTTOM && mag_px > ICON && mag_amount == 0 && n) {
+		/* (As with the pointer on the first and on the last icon.) */
+		double x[n], size[n], l, r, was = dock_px;
+		mag_amount = 1;
+		for (int end = 0; end < 2; end++) {
+			dock_px = end ? ((Item *)items->pdata[n - 1])->x + ICON / 2.0 : ((Item *)items->pdata[0])->x + ICON / 2.0;
+			dock_geometry(x, size, &l, &r);
+			prewarm_from = MIN(prewarm_from, icon_pixels(size[end ? 0 : n - 1]));
+		}
+		dock_px = was;
+		mag_amount = 0;
+	}
 	prewarm_id = g_timeout_add(40, prewarm_step, NULL);
 	return FALSE;
 }
@@ -1645,17 +1889,18 @@ static void prewarm_icons(void)
 }
 
 /* Kept on the X server, so a frame of the Dock is only copies: the rounded top corners of
- * the Modern bar's glass, as masks, and the dot under a running program. Drawn each
+ * the Modern bar's glass (the two that look into the screen), as masks, and the dot under a running program. Drawn each
  * frame as paths (a clip round the bar, an arc for each dot), they were filled by the
  * X server on the processor, and one such fill in a frame moved the Dock's pixmap out
  * of video memory and back: on the 12-inch PowerBook a frame of magnification cost
  * 8.3 ms, at most 27; kept, 4.3, at most 6.3 (scripts/tests/dockbench.c). */
-static cairo_surface_t *dock_corner[2], *dock_dot[2];
+static cairo_surface_t *dock_corner[4], *dock_dot[2];
 
-static cairo_surface_t *dock_corner_mask(cairo_surface_t *like, int right)
+static cairo_surface_t *dock_corner_mask(cairo_surface_t *like, int right, int foot)
 {
-	if (dock_corner[right])
-		return dock_corner[right];
+	int k = right + 2 * foot;
+	if (dock_corner[k])
+		return dock_corner[k];
 	int rad = RADIUS;
 	cairo_surface_t *m = cairo_surface_create_similar(like, CAIRO_CONTENT_ALPHA, rad, rad);
 	cairo_t *c = cairo_create(m);
@@ -1663,10 +1908,10 @@ static cairo_surface_t *dock_corner_mask(cairo_surface_t *like, int right)
 	cairo_set_source_rgba(c, 0, 0, 0, 0);
 	cairo_paint(c);
 	cairo_set_source_rgba(c, 0, 0, 0, 1);
-	cairo_arc(c, right ? 0 : rad, rad, rad, 0, 2 * G_PI);
+	cairo_arc(c, right ? 0 : rad, foot ? 0 : rad, rad, 0, 2 * G_PI);
 	cairo_fill(c);
 	cairo_destroy(c);
-	return dock_corner[right] = m;
+	return dock_corner[k] = m;
 }
 
 /* The dot under a running program (5 pixels square, its middle at 2.5, 2.5): dark, or
@@ -1721,18 +1966,38 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	} else if (dock_back) {
 		if (cairo_surface_get_type(dock_glass) != CAIRO_SURFACE_TYPE_IMAGE)
 			paint_dock_glass();     /* (the compositor has gone) */
-		cairo_set_source_surface(cr, dock_back, -dock_win_x(), 0);
+		cairo_set_source_surface(cr, dock_back, dock_side == SIDE_BOTTOM ? MX - dock_win_x() : 0, 0);
 		cairo_paint(cr);
 	}
-	cairo_translate(cr, dock_bx, dock_head);
+	cairo_translate(cr, dock_ox(), dock_oy());
+	gboolean side = dock_side != SIDE_BOTTOM;
+	double bx, by;                  /* (where dock_box says) */
 	/* The bar: frosted glass, a dark rim, and a lit edge inside it. */
 	if (dock_classic) {
 		cairo_save(cr);
-		rounded(cr, l, 0, r - l, DOCK_H, RADIUS);
+		if (side)
+			rounded(cr, 0, l, DOCK_H, r - l, RADIUS);
+		else
+			rounded(cr, l, 0, r - l, DOCK_H, RADIUS);
 		cairo_clip(cr);
-		cairo_set_source_surface(cr, dock_glass, -dock_win_x() - dock_bx, 0);
+		glass_source(cr);
 		cairo_paint(cr);
 		cairo_restore(cr);
+	} else if (side) {
+		/* The same at the side: the two corners that look into the screen rounded. */
+		int il = (int)floor(l), ir = (int)ceil(r), rr = RADIUS, in = dock_side == SIDE_RIGHT ? 0 : DOCK_H - rr;
+		cairo_save(cr);
+		cairo_rectangle(cr, in ? 0 : rr, il, DOCK_H - rr, ir - il);
+		cairo_rectangle(cr, in, il + rr, rr, ir - il - 2 * rr);
+		cairo_clip(cr);
+		glass_source(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+		cairo_paint(cr);
+		cairo_restore(cr);
+		for (int foot = 0; foot < 2; foot++) {
+			glass_source(cr);
+			cairo_mask_surface(cr, dock_corner_mask(cairo_get_target(cr), in > 0, foot), in, foot ? ir - rr : il);
+		}
 	} else {
 		/* On the screen's edge, the top corners rounded, no rim: the glass through
 		 * rectangles on whole pixels, and through the kept corner masks. */
@@ -1742,21 +2007,22 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		cairo_rectangle(cr, il, rr, rr, DOCK_H - rr);
 		cairo_rectangle(cr, ir - rr, rr, rr, DOCK_H - rr);
 		cairo_clip(cr);
-		cairo_set_source_surface(cr, dock_glass, -dock_win_x() - dock_bx, 0);
+		glass_source(cr);
 		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);      /* (nothing shows through it: a plain copy) */
 		cairo_paint(cr);
 		cairo_restore(cr);
-		cairo_set_source_surface(cr, dock_glass, -dock_win_x() - dock_bx, 0);
-		cairo_mask_surface(cr, dock_corner_mask(cairo_get_target(cr), 0), il, 0);
-		cairo_set_source_surface(cr, dock_glass, -dock_win_x() - dock_bx, 0);
-		cairo_mask_surface(cr, dock_corner_mask(cairo_get_target(cr), 1), ir - rr, 0);
+		glass_source(cr);
+		cairo_mask_surface(cr, dock_corner_mask(cairo_get_target(cr), 0, 0), il, 0);
+		glass_source(cr);
+		cairo_mask_surface(cr, dock_corner_mask(cairo_get_target(cr), 1, 0), ir - rr, 0);
 	}
 	if (dock_classic) {
 		cairo_set_line_width(cr, 1);
-		rounded(cr, l + .5, .5, r - l - 1, DOCK_H - 1, RADIUS - .5);
+		double long_x = side ? DOCK_H : r - l, long_y = side ? r - l : DOCK_H, cx = side ? 0 : l, cy = side ? l : 0;
+		rounded(cr, cx + .5, cy + .5, long_x - 1, long_y - 1, RADIUS - .5);
 		cairo_set_source_rgba(cr, 0, 0, 0, .45);
 		cairo_stroke(cr);
-		rounded(cr, l + 1.5, 1.5, r - l - 3, DOCK_H - 3, RADIUS - 1.5);
+		rounded(cr, cx + 1.5, cy + 1.5, long_x - 3, long_y - 3, RADIUS - 1.5);
 		cairo_set_source_rgba(cr, 1, 1, 1, .22);
 		cairo_stroke(cr);
 	}
@@ -1767,39 +2033,42 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			y -= 7 * fabs(sin(it->hop * G_PI / 13.5)) * size[i] / ICON;
 		if (i > 0 && it->x - ((Item *)items->pdata[i - 1])->x > ICON + GAP) {
 			double rx = x[i] - (it->x - ((Item *)items->pdata[i - 1])->x - ICON) / 2;
+			/* (Lying, in a Dock at the side.) */
 			if (dock_classic) {
 				set_look(cr, 0x000000, 0xffffff, look_dark ? .16 : .18);
-				cairo_rectangle(cr, rx - 1, 12, 1, DOCK_H - 24);
+				cairo_rectangle(cr, side ? 12 : rx - 1, side ? rx - 1 : 12, side ? DOCK_H - 24 : 1, side ? 1 : DOCK_H - 24);
 				cairo_fill(cr);
 				set_look(cr, 0xffffff, 0x000000, look_dark ? .30 : .25);
-				cairo_rectangle(cr, rx, 12, 1, DOCK_H - 24);
+				cairo_rectangle(cr, side ? 12 : rx, side ? rx : 12, side ? DOCK_H - 24 : 1, side ? 1 : DOCK_H - 24);
 				cairo_fill(cr);
 			} else {   /* One thin line, most of the Dock's height (dark; light in Dark) */
 				set_look(cr, 0x000000, 0xffffff, look_dark ? .30 : .42);
-				cairo_rectangle(cr, floor(rx), 6, 1, DOCK_H - 12);   /* (whole pixels: a plain fill) */
+				cairo_rectangle(cr, side ? 6 : floor(rx), side ? floor(rx) : 6, side ? DOCK_H - 12 : 1, side ? 1 : DOCK_H - 12);   /* (whole pixels: a plain fill) */
 				cairo_fill(cr);
 			}
 		}
 		/* Whole pixels (in twos when magnified), its foot where it was: a plain copy of
 		 * a kept icon, or of one made for this frame, if it's larger than its picture and too
 		 * large to keep. (Pressed, darkened: drawn scaled, as before.) */
-		int px = size[i] > ICON + .5 ? ICON + 2 * (int)lround((size[i] - ICON) / 2) : (int)lround(size[i]);
+		int px = icon_pixels(size[i]);
 		cairo_surface_t *kept = it->icon && (int)i != pressed ? icon_kept(it->icon, cairo_get_target(cr), px) : NULL;
 		cairo_surface_t *made = it->icon && !kept && px > icon_side(it->icon) ? icon_image(it->icon, px) : NULL;
 		if (kept || made) {
 			kept = kept ? kept : made;
-			cairo_set_source_surface(cr, kept, round(x[i] + (size[i] - px) / 2), round(y + size[i] - px));
+			dock_box(round(x[i] + (size[i] - px) / 2), round(y + size[i] - px), px, px, &bx, &by);
+			cairo_set_source_surface(cr, kept, bx, by);
 			cairo_paint(cr);
 			if ((int)i == drop_hi || (int)i == pressed) {        /* it will take what's dragged over it (stacks.h) */
 				cairo_set_source_rgba(cr, 0, 0, 0, .35);
-				cairo_mask_surface(cr, kept, round(x[i] + (size[i] - px) / 2), round(y + size[i] - px));
+				cairo_mask_surface(cr, kept, bx, by);
 			}
 			if (made)
 				cairo_surface_destroy(made);
 		} else if (it->icon) {
 			double k = size[i] / icon_side(it->icon);
 			cairo_save(cr);
-			cairo_translate(cr, x[i], y);
+			dock_box(x[i], y, size[i], size[i], &bx, &by);
+			cairo_translate(cr, bx, by);
 			cairo_scale(cr, k, k);
 			cairo_set_source_surface(cr, it->icon, 0, 0);
 			cairo_pattern_set_filter(cairo_get_source(cr), size[i] > ICON + 0.5 ? CAIRO_FILTER_BILINEAR : CAIRO_FILTER_GOOD);
@@ -1810,19 +2079,24 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			}
 			cairo_restore(cr);
 		}
-		badge_draw(cr, it, x[i], y, size[i]);   /* a program's count, as Mail's unread (badges.h) */
+		dock_box(x[i], y, size[i], size[i], &bx, &by);
+		badge_draw(cr, it, bx, by, size[i]);   /* a program's count, as Mail's unread (badges.h) */
 		if (item_running(it) && dock_classic) {
-			/* A small triangle under an open program, pointing up at it. */
+			/* A small triangle under an open program, pointing up at it. (Between the icon and the screen's edge.) */
 			double cx = x[i] + size[i] / 2.;
-			cairo_move_to(cr, cx - 3.5, DOCK_H - 1.5);
-			cairo_line_to(cr, cx + 3.5, DOCK_H - 1.5);
-			cairo_line_to(cr, cx, DOCK_H - 5.5);
+			dock_box(cx - 3.5, DOCK_H - 1.5, 0, 0, &bx, &by);
+			cairo_move_to(cr, bx, by);
+			dock_box(cx + 3.5, DOCK_H - 1.5, 0, 0, &bx, &by);
+			cairo_line_to(cr, bx, by);
+			dock_box(cx, DOCK_H - 5.5, 0, 0, &bx, &by);
+			cairo_line_to(cr, bx, by);
 			cairo_close_path(cr);
 			cairo_set_source_rgba(cr, 1, 1, 1, .85);
 			cairo_fill(cr);
 		} else if (item_running(it)) {
 			/* Small, dark, low (light in Dark): the kept dot, on whole pixels. */
-			cairo_set_source_surface(cr, dock_dot_pic(cairo_get_target(cr)), round(x[i] + size[i] / 2. - 2.5), round(DOCK_H - 2.75 - 2.5));
+			dock_box(round(x[i] + size[i] / 2. - 2.5), round(DOCK_H - 2.75 - 2.5), 5, 5, &bx, &by);
+			cairo_set_source_surface(cr, dock_dot_pic(cairo_get_target(cr)), bx, by);
 			cairo_paint(cr);
 		}
 	}
@@ -1832,7 +2106,8 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		/* The keyboard's: a ring in the accent, white outside it so that it shows on any glass. */
 		int k = kn_dock_item;
 		double ry = PAD - 1 + ICON - size[k];
-		rounded(cr, x[k] - 1, ry - 1, size[k] + 2, size[k] + 2, 7);
+		dock_box(x[k] - 1, ry - 1, size[k] + 2, size[k] + 2, &bx, &by);
+		rounded(cr, bx, by, size[k] + 2, size[k] + 2, 7);
 		cairo_set_source_rgb(cr, 1, 1, 1);
 		cairo_set_line_width(cr, 4);
 		cairo_stroke_preserve(cr);
@@ -1852,7 +2127,7 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	return TRUE;
 }
 
-/* The item at x across the Dock window, as it's drawn now. */
+/* The item at x along the Dock window (dock_along), as it's drawn now. */
 static int item_at(double wx)
 {
 	guint n = items->len;
@@ -1908,7 +2183,7 @@ static void launch(Item *it)
 		return;
 	}
 	run(it->cmd);
-	if (motion_reduced() || ready_at_once(it->cmd))
+	if (motion_reduced() || dock_away || ready_at_once(it->cmd))
 		return;
 	it->hop = 54;                           /* (1.8 s, a hop every 0.45 s, at 30 a second) */
 	g_timeout_add(33, hop, NULL);
@@ -1987,10 +2262,12 @@ static gboolean motion_step(gpointer u)
 	return FALSE;
 }
 
-/* The pointer, or something dragged, at x over the Dock: the icons magnified about it
+/* The pointer, or something dragged, at x along the Dock (dock_along): the icons magnified about it
  * (the same kept sizes either way), its name over the one under it. */
 static void dock_follow(double ex)
 {
+	if (dockhide_over(ex))
+		return;                 /* (not there yet: once it is) */
 	gboolean magnify = mag_px > ICON && !dock_still;
 	if (magnify)
 		dock_px = dock_last = ex - dock_bx;   /* (first: what's under it is then as it's drawn) */
@@ -2019,13 +2296,16 @@ static gboolean on_dock_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 	if (launchpad_dragged(e->x_root - MX, e->y_root - MY, FALSE))
 		return TRUE;
 	if (kn_dock_item < 0)                   /* (the keyboard has the Dock, and the grab sends the pointer here from anywhere) */
-		dock_follow(e->x);
+		dock_follow(dock_along(e->x, e->y));
 	return FALSE;
 }
 
 /* Gone from the Dock (the pointer, or a drag that left or was dropped). */
 static void dock_unfollow(void)
 {
+	dockhide_gone();
+	if (dock_away)
+		return;
 	hover = -1;
 	show_tag(-1);
 	if (mag_px > ICON && dock_px >= 0) {
@@ -2038,8 +2318,19 @@ static void dock_unfollow(void)
 static gboolean on_dock_leave(GtkWidget *w, GdkEventCrossing *e, gpointer u)
 {
 	(void)w; (void)u;
-	if (e->detail == GDK_NOTIFY_INFERIOR || kn_dock_item >= 0) return FALSE;
-	dock_unfollow();
+	if (e->detail == GDK_NOTIFY_INFERIOR) return FALSE;
+	if (kn_dock_item >= 0)
+		dockhide_gone();
+	else
+		dock_unfollow();
+	return FALSE;
+}
+
+static gboolean on_dock_enter(GtkWidget *w, GdkEventCrossing *e, gpointer u)
+{
+	(void)w; (void)u;
+	if (dock_hides && e->detail != GDK_NOTIFY_INFERIOR)
+		dockhide_over(dock_along(e->x, e->y));
 	return FALSE;
 }
 
@@ -2125,15 +2416,30 @@ static void on_item_keep(GtkMenuItem *m, gpointer u);
 static void on_item_remove(GtkMenuItem *m, gpointer u);
 static void on_empty_trash(GtkMenuItem *m, gpointer u) { (void)m; (void)u; run("gio trash --empty"); }
 
-/* Over the middle of a Dock icon (MIDDLE: the screen's, not the icon's item, which may go while the menu is open). */
-static void menu_over_dock(GtkMenu *menu, gint *x, gint *y, gboolean *push, gpointer middle)
+/* A menu over the bar, UP pixels from it, its middle at MIDDLE along the main display; beside it, in a Dock at the side. */
+static void menu_by_dock(GtkMenu *menu, int middle, int up, gint *x, gint *y)
 {
 	GtkRequisition r;
 	gtk_widget_get_preferred_size(GTK_WIDGET(menu), NULL, &r);
-	*x = MX + CLAMP(GPOINTER_TO_INT(middle) - r.width / 2, 4, SW - r.width - 4);
-	*y = MY + SH - DOCK_H - DOCK_UP - (mag_px > ICON ? (int)((mag_px - ICON) * mag_amount) : 0) - r.height - 6;
+	dockhide_menu(GTK_WIDGET(menu));
+	if (dock_side == SIDE_BOTTOM) {
+		*x = MX + CLAMP(middle - r.width / 2, 4, SW - r.width - 4);
+		*y = MY + SH - DOCK_H - DOCK_UP - up - r.height;
+		return;
+	}
+	*x = MX + (dock_side == SIDE_LEFT ? DOCK_UP + DOCK_H + up : SW - DOCK_UP - DOCK_H - up - r.width);
+	*y = MY + CLAMP(middle - r.height / 2, BAR + 4, MAX(BAR + 4, SH - r.height - 4));
+}
+
+/* Over the middle of a Dock icon (MIDDLE: the screen's, not the icon's item, which may go while the menu is open). */
+static void menu_over_dock(GtkMenu *menu, gint *x, gint *y, gboolean *push, gpointer middle)
+{
+	menu_by_dock(menu, GPOINTER_TO_INT(middle), (mag_px > ICON ? (int)((mag_px - ICON) * mag_amount) : 0) + 6, x, y);
 	*push = FALSE;
 }
+
+/* The middle of an icon along the main display, at rest. */
+static int item_middle(const Item *it) { return (dock_side == SIDE_BOTTOM ? dock_bar_x() : dock_bar_y()) + it->x + ICON / 2; }
 
 static void item_menu(Item *it, GdkEventButton *e)
 {
@@ -2164,7 +2470,7 @@ static void item_menu(Item *it, GdkEventButton *e)
 	if (hardware_test)
 		g_printerr("dock: menu of %s: %s\n", it->name, item_running(it) ? "running" : "not running");
 	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-	gtk_menu_popup(GTK_MENU(menu), NULL, NULL, menu_over_dock, GINT_TO_POINTER((SW - dock_w) / 2 + it->x + ICON / 2), e->button, e->time);
+	gtk_menu_popup(GTK_MENU(menu), NULL, NULL, menu_over_dock, GINT_TO_POINTER(item_middle(it)), e->button, e->time);
 	if (!e->button)          /* (by keyboard: its first choice chosen) */
 		gtk_menu_shell_select_first(GTK_MENU_SHELL(menu), TRUE);
 	G_GNUC_END_IGNORE_DEPRECATIONS
@@ -2175,8 +2481,9 @@ static void dock_menu(GdkEventButton *e);
 static gboolean on_dock_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)w; (void)u;
-	int i = item_at(e->x);
-	if (e->type == GDK_BUTTON_PRESS && i < 0 && e->button == 3 && e->x >= dock_bx && e->x < dock_bx + dock_w) {
+	double at = dock_along(e->x, e->y);
+	int i = item_at(at);
+	if (e->type == GDK_BUTTON_PRESS && i < 0 && e->button == 3 && at >= dock_bx && at < dock_bx + dock_w) {
 		dock_menu(e);                     /* (between the icons: the Dock's own menu) */
 		return TRUE;
 	}
@@ -2196,11 +2503,12 @@ static gboolean on_dock_release(GtkWidget *w, GdkEventButton *e, gpointer u)
 	(void)w; (void)u;
 	if (launchpad_dragged(e->x_root - MX, e->y_root - MY, TRUE))
 		return TRUE;
-	int i = item_at(e->x), was = pressed;
+	int i = item_at(dock_along(e->x, e->y)), was = pressed;
 	pressed = -1;
 	gtk_widget_queue_draw(dock);
 	if (e->button == 1 && was >= 0 && i == was)
 		click_item(items->pdata[i]);
+	dockhide_let_go();
 	return TRUE;
 }
 
@@ -2322,6 +2630,10 @@ static gboolean confirm(const char *question, const char *detail, const char *ye
 	gtk_window_set_position(GTK_WINDOW(d), GTK_WIN_POS_CENTER);
 	gtk_window_set_keep_above(GTK_WINDOW(d), TRUE);
 	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(d), TRUE);
+	/* It's asked for now. (Shift-Command-Q is taken before GTK hears of it: GTK would say that this window is from before the
+	 * last click in the program in front, and g4-wm leave the keyboard, and Return, to that program.) */
+	gtk_widget_realize(d);
+	gdk_x11_window_set_user_time(gtk_widget_get_window(d), gdk_x11_get_server_time(gtk_widget_get_window(d)));
 	int r = gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);
 	return r == GTK_RESPONSE_OK;
@@ -3740,6 +4052,8 @@ static void set_effect(const char *key, int on)
 	GString *out = g_string_new("");
 	for (guint i = 0; i < G_N_ELEMENTS(keys); i++)
 		g_string_append_printf(out, "%s=%d\n", keys[i], !strcmp(keys[i], key) ? on : effect_on(keys[i], dflt[i]));
+	if (effect_on("scale", 0))      /* (System Settings: minimised windows shrink, instead of the Genie) */
+		g_string_append(out, "scale=1\n");
 	g_autofree char *f = settings_file("effects"), *dir = g_path_get_dirname(f);
 	g_mkdir_with_parents(dir, 0755);
 	g_file_set_contents(f, out->str, -1, NULL);
@@ -3803,22 +4117,56 @@ static void load_dock_style(void)
 	}
 }
 
+static void load_dock_place(void);
 static void load_dock_size(void)
 {
 	load_dock_style();
+	load_dock_place();
 	g_autoptr(GKeyFile) k = g_key_file_new();
 	g_autofree char *f = settings_file("dock-size");
 	if (!g_key_file_load_from_file(k, f, G_KEY_FILE_NONE, NULL))
 		return;
 	int size = g_key_file_get_integer(k, "Dock", "Size", NULL), mag = g_key_file_get_integer(k, "Dock", "Magnify", NULL);
-	if (size >= 28 && size <= 96) icon_px = size;
-	mag_px = mag > icon_px ? MIN(mag, ICON_SRC) : 0;
+	if (size >= 28 && size <= 96) icon_px = icon_want = size;
+	mag_px = mag > icon_want ? MIN(mag, ICON_SRC) : 0;
+}
+
+/* The edge it's at, and whether it hides (System Settings > Desktop & Dock: Position on screen, Hide the Dock automatically). A file of its own: the size's is
+ * written anew each time. */
+static void load_dock_place(void)
+{
+	g_autoptr(GKeyFile) k = g_key_file_new();
+	g_autofree char *f = settings_file("dock-place");
+	g_key_file_load_from_file(k, f, G_KEY_FILE_NONE, NULL);
+	g_autofree char *side = g_key_file_get_string(k, "Dock", "Side", NULL);
+	dock_side = !g_strcmp0(side, "left") ? SIDE_LEFT : !g_strcmp0(side, "right") ? SIDE_RIGHT : SIDE_BOTTOM;
+	g_autofree char *hide = g_key_file_get_string(k, "Dock", "Hide", NULL);
+	dock_may_hide = !g_strcmp0(hide, "yes");
+}
+
+/* It hides, if it's to and its edge is the end of the screen: where another display goes on beyond it the pointer
+ * can't be held at the edge, so the Dock stays. TRUE if that's something else than before. */
+static gboolean dock_hides_here(void)
+{
+	gboolean hid = dock_hides, more = FALSE;
+	int n = 0, x = MX, y = MY, w = 1, h = 1;                /* (a row or a column just beyond it) */
+	if (dock_side == SIDE_BOTTOM) { y += SH; w = SW; }
+	else { x += dock_side == SIDE_LEFT ? -1 : SW; h = SH; }
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	XRRMonitorInfo *m = dock_may_hide ? XRRGetMonitors(dpy, root, True, &n) : NULL;
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+	for (int i = 0; m && i < n; i++)
+		more |= m[i].x < x + w && x < m[i].x + m[i].width && m[i].y < y + h && y < m[i].y + m[i].height;
+	if (m)
+		XRRFreeMonitors(m);
+	dock_hides = dock_may_hide && !more;
+	return dock_hides != hid;
 }
 
 static void save_dock_size(void)
 {
 	g_autoptr(GKeyFile) k = g_key_file_new();
-	g_key_file_set_integer(k, "Dock", "Size", icon_px);
+	g_key_file_set_integer(k, "Dock", "Size", icon_want);
 	g_key_file_set_integer(k, "Dock", "Magnify", mag_px);
 	g_autofree char *f = settings_file("dock-size"), *dir = g_path_get_dirname(f);
 	g_mkdir_with_parents(dir, 0755);
@@ -3830,20 +4178,20 @@ static int mag_wanted = 128;
 
 static void dock_resized(void)
 {
-	if (mag_px && mag_px <= icon_px) mag_px = MIN(icon_px + 16, ICON_SRC);
+	if (mag_px && mag_px <= icon_want) mag_px = MIN(icon_want + 16, ICON_SRC);
 	layout_dock();
-	reserve(dock, 0, DOCK_H + DOCK_UP + 3);
+	dock_reserve();
 	place_icons();
 	save_dock_size();
 }
-static void on_dock_size(GtkRange *r, gpointer u) { (void)u; icon_px = (int)gtk_range_get_value(r); dock_resized(); }
+static void on_dock_size(GtkRange *r, gpointer u) { (void)u; icon_want = (int)gtk_range_get_value(r); dock_resized(); }
 static void on_dock_mag(GtkWidget *w, gpointer u)
 {
 	(void)w; (void)u;
 	gboolean on = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mag_check));
 	mag_wanted = (int)gtk_range_get_value(GTK_RANGE(mag_scale));
 	gtk_widget_set_sensitive(mag_scale, on);
-	mag_px = on ? MAX(mag_wanted, icon_px + 8) : 0;
+	mag_px = on ? MAX(mag_wanted, icon_want + 8) : 0;
 	dock_resized();
 }
 
@@ -3883,7 +4231,7 @@ static void on_dock_prefs(GtkMenuItem *m, gpointer u)
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 4);
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
 	g_object_set(grid, "margin", 20, NULL);
-	GtkWidget *size = scale_row(grid, 0, _("Size:"), _("Small"), _("Large"), 28, 96, icon_px);
+	GtkWidget *size = scale_row(grid, 0, _("Size:"), _("Small"), _("Large"), 28, 96, icon_want);
 	g_signal_connect(size, "value-changed", G_CALLBACK(on_dock_size), NULL);
 	mag_check = gtk_check_button_new_with_label(_("Magnification:"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mag_check), mag_px > 0);
@@ -3902,14 +4250,9 @@ static void on_dock_prefs(GtkMenuItem *m, gpointer u)
 /* The Dock's own menu (a right click between its icons): the desktop's effects one by
  * one, and Dock Preferences. (They aren't in the G4 menu; System Settings has them
  * too.) */
-static int dock_menu_x;
-static void menu_at_pointer_over_dock(GtkMenu *menu, gint *x, gint *y, gboolean *push, gpointer data)
+static void menu_at_pointer_over_dock(GtkMenu *menu, gint *x, gint *y, gboolean *push, gpointer middle)
 {
-	(void)data;
-	GtkRequisition r;
-	gtk_widget_get_preferred_size(GTK_WIDGET(menu), NULL, &r);
-	*x = CLAMP(dock_menu_x - r.width / 2, MX + 4, MX + SW - r.width - 4);   /* (dock_menu_x: the screen's) */
-	*y = MY + SH - DOCK_H - DOCK_UP - r.height - 6;
+	menu_by_dock(menu, GPOINTER_TO_INT(middle), 6, x, y);
 	*push = FALSE;
 }
 static void dock_menu(GdkEventButton *e)
@@ -3922,7 +4265,7 @@ static void dock_menu(GdkEventButton *e)
 		GtkWidget *e5[5];
 		e5[0] = menu_check(menu, _("Window Shadows"), effect_on("shadows", 1), G_CALLBACK(on_effect), "shadows");
 		e5[1] = menu_check(menu, _("Fade Windows In and Out"), effect_on("fade", 1), G_CALLBACK(on_effect), "fade");
-		e5[2] = menu_check(menu, _("Genie into the Dock"), effect_on("genie", 1), G_CALLBACK(on_effect), "genie");
+		e5[2] = menu_check(menu, _("Shrink Windows into the Dock"), effect_on("genie", 1), G_CALLBACK(on_effect), "genie");
 		e5[3] = menu_check(menu, _("Cube Between Workspaces"), effect_on("cube", 1), G_CALLBACK(on_effect), "cube");
 		e5[4] = menu_check(menu, _("Wobbly Windows"), effect_on("wobbly", 0), G_CALLBACK(on_effect), "wobbly");
 		for (int i = 0; i < 5; i++)
@@ -3938,9 +4281,9 @@ static void dock_menu(GdkEventButton *e)
 	}
 	menu_add(menu, _("Dock Preferences…"), G_CALLBACK(on_dock_prefs), NULL);
 	style_menu(menu);
-	dock_menu_x = (int)e->x_root;
+	int middle = dock_side == SIDE_BOTTOM ? (int)e->x_root - MX : (int)e->y_root - MY;
 	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-	gtk_menu_popup(GTK_MENU(menu), NULL, NULL, menu_at_pointer_over_dock, NULL, e->button, e->time);
+	gtk_menu_popup(GTK_MENU(menu), NULL, NULL, menu_at_pointer_over_dock, GINT_TO_POINTER(middle), e->button, e->time);
 	G_GNUC_END_IGNORE_DEPRECATIONS
 }
 
@@ -5052,9 +5395,17 @@ static void help_note(const char *dir)
 	for (char **l = lines; *l; l++)
 		if (strchr(*l, '\t') && !g_str_has_prefix(*l, "you\t"))
 			news = strchr(*l, '\t') + 1;
-	if (!news)
+	if (!news || !*news)
 		return;
-	g_autofree char *body = g_markup_escape_text(news, -1);
+	/* Its lines (U+2028 between them), as many as a notification has room for: four of some 44 letters. The rest is in the window. */
+	g_auto(GStrv) parts = g_strsplit(news, "\u2028", -1);
+	g_autoptr(GString) begin = g_string_new(parts[0]);
+	int rows = 1 + g_utf8_strlen(parts[0], -1) / 44, k = 1;
+	for (; parts[k] && rows < 4; rows += 1 + g_utf8_strlen(parts[k++], -1) / 44)
+		g_string_append_printf(begin, "\u2028%s", parts[k]);
+	if (parts[k])
+		g_string_append(begin, " …");
+	g_autofree char *body = g_markup_escape_text(begin->str, -1);
 	g_autoptr(GdkPixbuf) icon = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "help-browser", 40, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
 	shown = note_send(shown, "Help Improve G4 Linux", _("The G4 Linux team wrote to you"), body, icon, open_it, -1, 12000, help_open, NULL, NULL);
 	if (!note_dnd() && !note_screen_locked())
@@ -5641,7 +5992,9 @@ static GtkWidget *panel(const char *role)
 #include "controlclick.h"
 #include "bluetooth.h"
 #include "keynav.h"
+#include "dockhide.h"
 #include "backup.h"
+#include "diskcheck.h"
 
 static void make_bar(void)
 {
@@ -5764,10 +6117,12 @@ static void make_bar(void)
  * the window into it (the compositor's Genie). Written only when its slot moves. */
 static void place_icons(void)
 {
-	long dx = MX + (SW - dock_w) / 2, dy = MY + SH - DOCK_H - DOCK_UP;
+	long dx = MX + dock_bar_x(), dy = MY + dock_bar_y();
 	for (guint i = 0; i < items->len; i++) {
 		Item *it = items->pdata[i];
-		long g[4] = {dx + it->x + 5, dy + PAD + 4, ICON - 10, ICON - 10};
+		double x, y;
+		dock_box(it->x + 5, PAD + 4, ICON - 10, ICON - 10, &x, &y);
+		long g[4] = {dx + (long)x, dy + (long)y, ICON - 10, ICON - 10};
 		for (guint j = 0; j < it->wins->len; j++) {
 			Window w = g_array_index(it->wins, Window, j);
 			WinFacts *f = facts_for(w);
@@ -5878,12 +6233,16 @@ static void update_active(void)
 		gtk_widget_show(app_item);
 		gm_front(a);
 		cc_front(a);
+		dockhide_front(a);
+		hotcorners_front(a);
 	} else {
 		/* Nothing in front: only the G4 menu. */
 		last_active = None;
 		gtk_widget_hide(app_item);
 		gm_front(None);
 		cc_front(None);
+		dockhide_front(None);
+		hotcorners_front(None);
 	}
 }
 
@@ -5897,9 +6256,11 @@ static gboolean later(gpointer u)
 	 * in front, and the Dock's windows are as they were */
 	if (list_changed) {
 		list_changed = FALSE;
+		dockhide_raise();
 		update_windows();
 	}
 	update_active();
+	hotcorners_stack();
 	return FALSE;
 }
 
@@ -6049,7 +6410,7 @@ static void bar_place(void)
 	gtk_window_move(GTK_WINDOW(bar), MX, MY);
 	if (gtk_widget_get_realized(bar))
 		gdk_window_move_resize(gtk_widget_get_window(bar), MX, MY, SW, BAR);
-	reserve(bar, BAR, 0);
+	reserve(bar, 0, 0, BAR, 0);
 }
 
 /* Settings > Accessibility > Text size raises the dots an inch that text is drawn for: the bar grows with its
@@ -6069,6 +6430,8 @@ static void on_text_size(GObject *o, GParamSpec *p, gpointer u)
 		return;
 	paint_bar_glass();
 	bar_place();
+	if (dock_side != SIDE_BOTTOM)
+		layout_dock();                  /* (it begins below the menu bar) */
 	place_icons();
 	note_place();
 	gtk_widget_queue_draw(bar);
@@ -6097,6 +6460,8 @@ static gboolean screen_settled(gpointer u)
 	if (wall_file)
 		set_wallpaper(wall_file, FALSE);
 	/* The menu bar, the screen's width again; the Dock centred at its foot; their struts. */
+	dockhide_settle();
+	gboolean another = dock_hides_here();
 	bar_place();
 	layout_dock();
 	gtk_widget_set_size_request(dock, dock_win_w(), dock_win_h());
@@ -6105,9 +6470,12 @@ static gboolean screen_settled(gpointer u)
 	if (gtk_widget_get_realized(dock))
 		gdk_window_move_resize(gtk_widget_get_window(dock), dock_win_x(), dock_win_y(), dock_win_w(), dock_win_h());
 	shape_dock();
-	reserve(dock, 0, DOCK_H + DOCK_UP + 3);
+	dock_reserve();
 	place_icons();
 	hotcorners_moved();
+	dockhide_moved();
+	if (another)
+		dockhide_setting();
 	note_place();
 	gtk_widget_queue_draw(bar);
 	gtk_widget_queue_draw(dock);
@@ -6198,12 +6566,15 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 			else if (!g_strcmp0(what, "wifi"))
 				on_wifi_settings(NULL, NULL);
 			else if (!g_strcmp0(what, "dock")) {
-				/* System Settings changed the Dock's size or magnification. */
+				/* System Settings changed the Dock's size, its magnification or its place, or whether it hides. */
+				dockhide_settle();
 				load_dock_size();
-				if (mag_px && mag_px <= icon_px) mag_px = MIN(icon_px + 16, ICON_SRC);
+				dock_hides_here();
+				if (mag_px && mag_px <= icon_want) mag_px = MIN(icon_want + 16, ICON_SRC);
 				layout_dock();
-				reserve(dock, 0, DOCK_H + DOCK_UP + 3);
+				dock_reserve();
 				place_icons();
+				dockhide_setting();
 			} else if (!g_strcmp0(what, "ready")) {
 				/* ... whether the Dock's programs are kept ready (ready.h). */
 				ready_setting();
@@ -6300,6 +6671,7 @@ static void set_wallpaper(const char *file, gboolean remember)
 static void make_dock(void)
 {
 	load_dock_size();
+	dock_hides_here();
 	items = g_ptr_array_new_with_free_func((GDestroyNotify)item_free);
 	g_autoptr(GKeyFile) k = settings("dock.conf");
 	g_auto(GStrv) groups = g_key_file_get_groups(k, NULL);
@@ -6339,9 +6711,10 @@ static void make_dock(void)
 		dock_rgba = TRUE;
 	}
 	g_signal_connect(gtk_widget_get_screen(dock), "composited-changed", G_CALLBACK(on_composited_changed), NULL);
-	gtk_widget_add_events(dock, GDK_POINTER_MOTION_MASK | GDK_LEAVE_NOTIFY_MASK | GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
+	gtk_widget_add_events(dock, GDK_POINTER_MOTION_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK | GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
 	g_signal_connect(dock, "draw", G_CALLBACK(on_dock_draw), NULL);
 	g_signal_connect(dock, "motion-notify-event", G_CALLBACK(on_dock_motion), NULL);
+	g_signal_connect(dock, "enter-notify-event", G_CALLBACK(on_dock_enter), NULL);
 	g_signal_connect(dock, "leave-notify-event", G_CALLBACK(on_dock_leave), NULL);
 	keynav_start();
 	g_signal_connect(dock, "button-press-event", G_CALLBACK(on_dock_press), NULL);
@@ -6531,14 +6904,15 @@ int main(int argc, char **argv)
 		paint_bar_glass();
 
 	gtk_widget_realize(bar);
-	reserve(bar, BAR, 0);
+	reserve(bar, 0, 0, BAR, 0);
 	gtk_window_move(GTK_WINDOW(bar), MX, MY);
 	gtk_widget_show(bar);
 
 	gtk_widget_realize(dock);
-	reserve(dock, 0, DOCK_H + DOCK_UP + 3);
+	dock_reserve();
 	dock_w = 0;
 	update_windows();
+	dockhide_begin();
 	gtk_widget_show(dock);
 	gdk_window_move(gtk_widget_get_window(dock), dock_win_x(), dock_win_y());
 	shape_dock();
@@ -6557,6 +6931,7 @@ int main(int argc, char **argv)
 	ready_begin();                        /* the Dock's programs started ahead of time, if that's on (ready.h) */
 	tick(NULL);
 	g_timeout_add_seconds(5, tick, NULL);
+	g_timeout_add_seconds(g_getenv("G4_DISK_ERRORS") ? 2 : 20, disk_look, NULL);       /* (diskcheck.h) */
 	g_timeout_add_seconds(2, trust_applications, GINT_TO_POINTER(0));
 	g_timeout_add(1500, welcome_once, NULL);
 	wifi_start();
