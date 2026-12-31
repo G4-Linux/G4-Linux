@@ -1953,7 +1953,7 @@ static OAuthFlow *sign_in(const char *svc, const char *email, Signed *r, int wai
 {
 	signed_clear(r);
 	GError *e = NULL;
-	OAuthFlow *f = oauth_signin(svc, email, on_signed, r, &e);
+	OAuthFlow *f = oauth_signin(svc, email, FALSE, on_signed, r, &e);
 	CHECK(f != NULL, "%s: the sign-in starts (%s)", svc, e ? e->message : "");
 	g_clear_error(&e);
 	if (f && wait_ms)
@@ -2195,7 +2195,7 @@ static int t_oauth_off(void)
 {
 	CHECK(!oauth_configured("google") && !oauth_configured("microsoft"), "no client IDs");
 	GError *e = NULL;
-	OAuthFlow *f = oauth_signin("microsoft", "rangi.test@outlook.com", on_signed, NULL, &e);
+	OAuthFlow *f = oauth_signin("microsoft", "rangi.test@outlook.com", FALSE, on_signed, NULL, &e);
 	CHECK(!f && e && strstr(e->message, "can’t sign in to Microsoft yet"), "no sign-in without one (%s)", e ? e->message : "");
 	g_clear_error(&e);
 	Account *g = fake_account("o9", "gmail", "kiri.test@gmail.com", "localhost", 12993, 12465);

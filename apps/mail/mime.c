@@ -677,6 +677,16 @@ static void split_head(const char *d, gsize len, gsize *head_len, gsize *body_of
 
 static Part *parse_part(const char *d, gsize len, Part *parent, int depth, gboolean digest, Ctx *ctx);
 
+/* What stands between the parts, by a message's Content-Type (NULL: it has none). */
+char *mime_boundary(const char *type)
+{
+	GHashTable *params = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+	char *is = parse_params(type, params), *b = g_ascii_strncasecmp(is, "multipart/", 10) ? NULL : g_strdup(g_hash_table_lookup(params, "boundary"));
+	g_hash_table_unref(params);
+	g_free(is);
+	return b;
+}
+
 static void split_multipart(Part *p, const char *boundary, Ctx *ctx)
 {
 	gsize bl = strlen(boundary);

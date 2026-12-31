@@ -25,7 +25,7 @@ Apps=g4-files
 [mail]
 Title=Mail and accounts
 Section=Your things
-Words=email e-mail message inbox account password imap smtp spelling attachment
+Words=email e-mail message inbox account password imap pop pop3 smtp spelling attachment
 Apps=g4-mail
 
 [calendar]
