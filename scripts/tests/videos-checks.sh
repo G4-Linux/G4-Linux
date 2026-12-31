@@ -33,6 +33,16 @@ gone() {        # the last one quite closed (else the next would be handed to it
 	until_true "! running" 60 || { echo "      (it didn't close)"; . scripts/tests/own-procs.sh; group_stop "$($S pid)"; }
 }
 in_front() { [ "$($S x xdotool getactivewindow getwindowpid 2> /dev/null)" = "$($S pid)" ]; }
+on_glass() {    # is there a film to be seen: the middle of the window in front as the screen shows it, with a film's colours, and moving? (The controls over a black one have a few dozen, and move as they go.)
+	local X Y WIDTH HEIGHT i
+	eval "$($S x xdotool getactivewindow getwindowgeometry --shell 2> /dev/null | grep -E '^(X|Y|WIDTH|HEIGHT)=[0-9]+$')"
+	[ -n "${HEIGHT:-}" ] || return 1
+	for i in 1 2; do G4VIDEOS_SHOTS=$T/glass $S shot $i $((X + WIDTH / 4)) $((Y + HEIGHT / 4)) $((WIDTH / 2)) $((HEIGHT / 2)) > /dev/null; sleep .4; done
+	python3 -c "
+from PIL import Image; import sys
+a, b = (Image.open('$T/glass/%d.png' % i).convert('RGB') for i in (1, 2)); n = len(a.getcolors(1 << 24)); print('%d colours, %s' % (n, 'moving' if a.tobytes() != b.tobytes() else 'standing still'))
+sys.exit(0 if n > 1000 and a.tobytes() != b.tobytes() else 1)" > $T/glass.txt
+}
 play() {        # FILE: opened, playing, and with the keyboard (not "settled": what plays never is, where the processor is slow or busy)
 	gone; : > $T/play.log
 	setsid $S videos "$1" > $T/play.log 2>&1 < /dev/null &
@@ -195,6 +205,16 @@ check "...and sound alone, as a radio station's" 'grep -aq "(sound only)" $T/pla
 key ctrl+w
 group_stop $SERVER; SERVER=
 
+# What the screen shows, not what Videos says: a film as Videos starts, in full screen and back.
+play "$H/Videos/Holiday in Nelson.mp4"
+until_true on_glass 10
+check "a film's picture is on the screen, and moves ($(cat $T/glass.txt))" on_glass
+$S x xdotool key f; sleep 1; until_true on_glass 5
+check "...in full screen ($(cat $T/glass.txt))" on_glass
+$S x xdotool key f; sleep 1; until_true on_glass 5
+check "...and back in its window ($(cat $T/glass.txt))" on_glass
+key ctrl+w
+
 # mpv makes its window within Videos' own over a connection to X of its own. Whoever is quicker: here Videos' thread stands
 # still for a second and a half as soon as mpv has the film, and what it hasn't sent to X by then comes too late.
 printf '%s\n' '#define _GNU_SOURCE' '#include <dlfcn.h>' '#include <string.h>' '#include <unistd.h>' \
@@ -206,6 +226,23 @@ gone; : > $T/play.log
 LD_PRELOAD=$T/late.so setsid $S videos "$H/Videos/Holiday in Nelson.mp4" > $T/play.log 2>&1 < /dev/null &
 until_true 'said ": open, [1-9]" || said "X Error"' 30
 check "X has Videos' window before mpv is told of it, however slow Videos is$(grep -a -o "X Error[^(]*(BadWindow" $T/play.log | sed 's/^/: /')" 'said ": open, [1-9]" && running'
+key ctrl+w
+# mpv takes the news that Videos' window is shown for its own window's, if it asked for news of it before: it never shows its
+# own then, and the film is black. Here Videos goes on once mpv has asked, and mpv has its first picture long after that, as on a G4.
+# (vo=x11: this screen has no XVideo, and mpv trying that first would only ask the second time, too late.)
+printf '%s\n' '#define _GNU_SOURCE' '#include <X11/Xlib.h>' '#include <dlfcn.h>' '#include <string.h>' '#include <unistd.h>' 'static volatile int asked;' \
+	'int XSelectInput(Display *d, Window w, long m) { int (*f)(Display *, Window, long) = dlsym(RTLD_NEXT, "XSelectInput"); int r = f(d, w, m);' \
+	'if (m == StructureNotifyMask && w != DefaultRootWindow(d) && gettid() != getpid()) { XSync(d, False); asked = 1; } return r; }' \
+	'int avcodec_open2(void *c, const void *k, void **o) { int (*f)(void *, const void *, void **) = dlsym(RTLD_NEXT, "avcodec_open2");' \
+	'usleep(700000); return f(c, k, o); }' \
+	'int mpv_command_async(void *m, unsigned long long id, const char **a) {' \
+	'int (*f)(void *, unsigned long long, const char **) = dlsym(RTLD_NEXT, "mpv_command_async"); int r = f(m, id, a);' \
+	'if (a[0] && !strcmp(a[0], "loadfile")) for (int i = 0; i < 300 && !asked; i++) usleep(10000); return r; }' > $T/between.c
+cc -shared -fPIC -o $T/between.so $T/between.c -ldl
+gone; : > $T/play.log
+LD_PRELOAD=$T/between.so G4_VIDEOS_MPV=vo=x11 setsid $S videos "$H/Videos/Holiday in Nelson.mp4" > $T/play.log 2>&1 < /dev/null &
+until_true 'said "off it goes"' 30; until_true in_front; until_true on_glass 5
+check "a film is to be seen, not only heard, though mpv was there before Videos' window was shown ($(cat $T/glass.txt))" on_glass
 key ctrl+w
 
 # A DVD in the drive, not mounted (a disc's image stands in for the drive).
