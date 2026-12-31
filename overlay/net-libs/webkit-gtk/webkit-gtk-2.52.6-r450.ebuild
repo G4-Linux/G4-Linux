@@ -39,6 +39,8 @@
 # What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
 # r449 is r448 with 0307 (a key that's held over a page's menu is still held when the menu has gone), 0308 (a film in full screen by its own
 # button is seen), 0309 (a film beside a page on the disk plays) and 0312 (a page that crashes in full screen gives the screen back).
+# r450 is r449 with 0313 and 0314 (a film's controls cost less while they're shown, and rest while they're hidden), 0315 (a film that's put to its very end
+# is there) and 0316 (a long film in one load costs the same to its end). 0310 and 0311 are kept for later.
 
 EAPI=8
 PYTHON_REQ_USE="xml(+)"
