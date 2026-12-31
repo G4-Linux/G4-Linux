@@ -10,7 +10,7 @@ web   a page from this program asks for a film on the disk by its address and by
 disk  page and film are in one folder of a home folder: the film plays, jumps forward and back, goes round twice and ends. Three small films (those of browser-film-loops.py), one of 3 MB whose index comes last, and a sound of 5 MB.
       A film that isn't there is an error, and what's drawn from a film can't be read by the page's script. And the page's own process hasn't had a film open: in WebKit's sandbox it couldn't."""
 import ast, ctypes, http.server, json, os, shutil, struct, subprocess, sys, tempfile, threading, time, zlib, base64
-B = os.environ.get("BROWSER"); LONG = float(os.environ.get("LONG", 1)); T = tempfile.mkdtemp(prefix="film-disk-", dir=os.environ.get("TMPDIR", "/var/tmp")); go = 0; state = {}; bad = 0; holders = {}
+B = os.environ.get("BROWSER"); LONG = float(os.environ.get("LONG", 1)); T = tempfile.mkdtemp(prefix="film-disk-", dir=os.environ.get("TMPDIR", "/var/tmp")); go = 0; state = {}; bad = looked = 0; holders = {}
 if not B: print("left out: it needs BROWSER=PATH with our engine"); raise SystemExit(77)
 loops = ast.parse(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "browser-film-loops.py")).read())
 FILMS = eval(compile(ast.Expression(next(n.value.body for n in loops.body if isinstance(n, ast.Assign) and n.targets[0].id == "FILMS")), "films", "eval"))
@@ -127,9 +127,9 @@ for way in ("web", "disk"):   # a page from the web can't go on to one from the 
             until(lambda: state.get("done"), 300); s = dict(state); steps = s.get("steps", []); n = opened(); short = name.replace(f"file://{T}", "file://…")
             if how == "error": good = s.get("done") and s.get("error") == 4 and not s.get("wide") and s.get("ready", 0) < 2 and not n and (name[1:] in asked or name[0] != "/")
             else: good = s.get("done") and not s.get("error") and any(t.startswith("the end") for t in steps) and (way == "web" or "read by the script: yes" not in steps and "WebKitWebProcess" not in holders.get(name, ()))
-            bad += not good; print(("   ok: " if good else "   BAD: ") + f"from the {way}, {short}: " + (f"error {s.get('error')}, state {s.get('ready')}, {s.get('wide')} dots wide, the file on the disk opened {n} times" if how == "error" else ", ".join(steps) + ("; " + (" and ".join(sorted(holders[name])) + " had it open" if name in holders else "nobody was seen with it open") if way == "disk" else "")), flush=True)
+            bad += not good; looked += 1; print(("   ok: " if good else "   BAD: ") + f"from the {way}, {short}: " + (f"error {s.get('error')}, state {s.get('ready')}, {s.get('wide')} dots wide, the file on the disk opened {n} times" if how == "error" else ", ".join(steps) + ("; " + (" and ".join(sorted(holders[name])) + " had it open" if name in holders else "nobody was seen with it open") if way == "disk" else "")), flush=True)
     finally:
         p.terminate()
         try: p.wait(20 * LONG)
         except subprocess.TimeoutExpired: p.kill()
-shutil.rmtree(T, ignore_errors=True); print("ALL PASSED" if not bad else f"{bad} FAILED"); sys.exit(bool(bad))
+shutil.rmtree(T, ignore_errors=True); print("NOTHING TESTED: no case has that name" if not looked else "ALL PASSED" if not bad else f"{bad} FAILED"); sys.exit(bool(bad) if looked else 2)

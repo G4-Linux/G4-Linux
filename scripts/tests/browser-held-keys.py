@@ -16,7 +16,7 @@ import ctypes, http.server, json, os, shutil, signal, subprocess, sys, tempfile,
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")); B = os.environ.get("BROWSER"); LONG = float(os.environ.get("LONG", 1)); HOLD = float(os.environ.get("HOLD", 2)); EVERY = .04
 if not B and not os.environ.get("HELD_TEST"):
     sys.exit(subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1024x768x24", "dbus-run-session", sys.executable, *sys.argv], env=dict(os.environ, HELD_TEST="1")).returncode)
-T = tempfile.mkdtemp(prefix="held-", dir=os.environ.get("TMPDIR", "/var/tmp")); H = T + "/home"; os.makedirs(H); state = {}; bad = 0; pages = 0; to = ""
+T = tempfile.mkdtemp(prefix="held-", dir=os.environ.get("TMPDIR", "/var/tmp")); H = T + "/home"; os.makedirs(H); state = {}; bad = looked = 0; pages = 0; to = ""
 
 PAGE = """<!DOCTYPE html><html><head><title>held</title><style>body { margin: 0; font: 16px/20px serif } #top { position: fixed; top: 0; left: 0; right: 0; height: 90px; background: #fff } #f, #e { font: 16px/30px monospace; width: 900px; height: 30px; border: 0; padding: 0;
 margin: 0; display: block; outline: none; white-space: pre } #all { padding: 100px 40px } #all.dear p { margin: 12px; padding: 12px; border-radius: 9px; box-shadow: 0 3px 14px #0006; background: linear-gradient(#fff, #dde6f4); text-shadow: 0 1px 2px #9ab }
@@ -57,8 +57,8 @@ class Pages(http.server.BaseHTTPRequestHandler):
 
 
 def ok(good, what):
-    global bad
-    print(("   ok: " if good else "   BAD: ") + what, flush=True); bad += not good
+    global bad, looked
+    print(("   ok: " if good else "   BAD: ") + what, flush=True); bad += not good; looked += 1
 
 
 def until(what, seconds=30):
@@ -163,6 +163,7 @@ try:
     env = dict(os.environ, HOME=H, XDG_CONFIG_HOME=H + "/.config", XDG_CACHE_HOME=H + "/.cache", XDG_DATA_HOME=H + "/.local/share")
     p = subprocess.Popen([B, f"http://127.0.0.1:{server.server_port}/0"], env=env, stdout=subprocess.DEVNULL, stderr=open(os.environ.get("ERR", "/dev/null"), "w"))
     ok(until(lambda: state, 120), "the page came"); time.sleep(1.5 * LONG); w, h = x.XDisplayWidth(d, 0) // 2, x.XDisplayHeight(d, 0) // 2
+    looked = 0   # (that alone is no test of a key)
     click(w, h); pressed = lambda: [e for e in state["log"] if e[0] == "mousedown"]
     if not until(pressed): ok(False, "a click arrives"); raise SystemExit(1)
     at = [w - pressed()[0][4][0], h - pressed()[0][4][1]]; body, field, editor = [w, h], [at[0] + 300, at[1] + 15], [at[0] + 300, at[1] + 45]
@@ -198,4 +199,4 @@ finally:
     try: p.kill()
     except NameError: pass
     for n in range(3): shutil.rmtree(T, ignore_errors=True); time.sleep(1)   # (WebKit's network process outlives the window for a moment, and still writes)
-print("ALL PASSED" if not bad else f"{bad} FAILED"); sys.exit(bool(bad))
+print("NOTHING TESTED: no case has that name" if not looked else "ALL PASSED" if not bad else f"{bad} FAILED"); sys.exit(bool(bad) if looked else 2)

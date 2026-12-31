@@ -14,7 +14,7 @@ import ctypes, http.server, json, os, shutil, signal, struct, subprocess, sys, t
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")); GIVEN = B = os.environ.get("BROWSER"); LONG = float(os.environ.get("LONG", 1)); ONLY = os.environ.get("ONLY", "")
 if not B and not os.environ.get("BLUR_TEST"):
     sys.exit(subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1024x768x24", "dbus-run-session", sys.executable, *sys.argv], env=dict(os.environ, BLUR_TEST="1")).returncode)
-T = tempfile.mkdtemp(prefix="blurred-", dir=os.environ.get("TMPDIR", "/var/tmp")); H = T + "/home"; os.makedirs(H); bad = 0; state = {}; orders = []
+T = tempfile.mkdtemp(prefix="blurred-", dir=os.environ.get("TMPDIR", "/var/tmp")); H = T + "/home"; os.makedirs(H); bad = looked = 0; state = {}; orders = []
 WIDE, HIGH = 760, 420
 
 # (what happens, and how)
@@ -106,8 +106,8 @@ class Pages(http.server.BaseHTTPRequestHandler):
 
 
 def ok(good, what):
-    global bad
-    print(("   ok: " if good else "   BAD: ") + what, flush=True); bad += not good
+    global bad, looked
+    print(("   ok: " if good else "   BAD: ") + what, flush=True); bad += not good; looked += 1
 
 
 def until(what, seconds=30):
@@ -161,7 +161,7 @@ try:
 
     if ONLY != "times":
         rounds = [k for k, (what, _) in enumerate(STEPS) if ONLY in what]; seen = {}; go(0, "steps"); wait(1); tell("run", "")
-        for k in range(rounds[-1] + 1):
+        for k in range(max(rounds, default=-1) + 1):
             wait(.6); tell("step", k); wait(1.6)
             if k in rounds: tell("stop"); seen[k] = look(); tell("run", "")
         tell("stop"); before = None
@@ -178,4 +178,4 @@ finally:
     try: p.kill()
     except NameError: pass
     shutil.rmtree(T, ignore_errors=True)
-print("ALL PASSED" if not bad else f"{bad} FAILED"); sys.exit(bool(bad))
+print("NOTHING TESTED: no case has that name" if not looked else "ALL PASSED" if not bad else f"{bad} FAILED"); sys.exit(bool(bad) if looked else 2)

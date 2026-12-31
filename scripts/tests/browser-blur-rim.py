@@ -14,7 +14,7 @@ import ctypes, http.server, json, os, shutil, struct, subprocess, sys, tempfile,
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")); GIVEN = B = os.environ.get("BROWSER"); LONG = float(os.environ.get("LONG", 1)); ONLY = os.environ.get("ONLY", ""); AREAS = os.environ.get("AREAS")
 if not B and not os.environ.get("RIM_TEST"):
     sys.exit(subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1024x768x24", "dbus-run-session", sys.executable, *sys.argv], env=dict(os.environ, RIM_TEST="1")).returncode)
-T = tempfile.mkdtemp(prefix="rim-", dir=os.environ.get("TMPDIR", "/var/tmp")); H = T + "/home"; os.makedirs(H); bad = 0; state = {}; orders = []; WIDE, HIGH = 620, 400
+T = tempfile.mkdtemp(prefix="rim-", dir=os.environ.get("TMPDIR", "/var/tmp")); H = T + "/home"; os.makedirs(H); bad = looked = 0; state = {}; orders = []; WIDE, HIGH = 620, 400
 
 BOX = "<div id=glow><div id=a></div></div>"
 # (what, the page, its style, what happens, how a page has it so from the start if that's something else)
@@ -108,8 +108,8 @@ class Pages(http.server.BaseHTTPRequestHandler):
 
 
 def ok(good, what):
-    global bad
-    print(("   ok: " if good else "   BAD: ") + what, flush=True); bad += not good
+    global bad, looked
+    print(("   ok: " if good else "   BAD: ") + what, flush=True); bad += not good; looked += 1
 
 
 def until(what, seconds=60):
@@ -187,4 +187,4 @@ finally:
     try: p.kill()
     except NameError: pass
     shutil.rmtree(T, ignore_errors=True)
-print("ALL PASSED" if not bad else f"{bad} FAILED"); sys.exit(bool(bad))
+print("NOTHING TESTED: no case has that name" if not looked else "ALL PASSED" if not bad else f"{bad} FAILED"); sys.exit(bool(bad) if looked else 2)

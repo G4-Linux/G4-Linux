@@ -9,7 +9,7 @@
 
 The film is a second each of red, blue, green and yellow, and goes round. "own": the film's element goes to full screen, as sites do that leave the controls to the browser; "old": by the way the browser's own controls take; "box": a box around it, as sites with controls of their own do."""
 import base64, ctypes, http.server, json, os, shutil, subprocess, sys, tempfile, threading, time, zlib
-B = os.environ.get("BROWSER"); LONG = float(os.environ.get("LONG", 1)); T = tempfile.mkdtemp(prefix="fullscreen-", dir=os.environ.get("TMPDIR", "/var/tmp")); KEEP = os.environ.get("PICTURES"); ONLY = os.environ.get("ONLY", "").split(); bad = 0; state = {}; orders = []; p = None
+B = os.environ.get("BROWSER"); LONG = float(os.environ.get("LONG", 1)); T = tempfile.mkdtemp(prefix="fullscreen-", dir=os.environ.get("TMPDIR", "/var/tmp")); KEEP = os.environ.get("PICTURES"); ONLY = os.environ.get("ONLY", "").split(); bad = looked = 0; state = {}; orders = []; p = None
 if not B: print("left out: it needs BROWSER=PATH with our engine"); raise SystemExit(77)
 FILM = "c-qxgeQXp}5Px^q)>114dK5_@yoMS-Xs@?-rL={my_QOm53$uI29k4c_g!!4?(KGW+g?eKLTb`K#26unlob3!EQ*OF5ECK+69JWw#^47eBtU8uBM~(aY63my?QPp#I1mGfZtm@yd2fC*^JeDF9zqC5jV@Kx6&WEnqBD#D*TFNgTE-xhbzD}I4up^-cf<tbcsv&o%G-rpi2lYOms9Fyz6Ra#af8hQL*rV3UTw6RHa)j$1H0(XcGB5((bs;HEh2)U!#smXx-pKRdNV9+<{PpgazJ2NxcTgU7)Q`cpPNicOpvtEoeohTcFAVol?E;@NQBB{R?1>L3WT>qHkI1lED}<CGX#x9ZO6!M*Cd>xGyc?#hy?W4x}gg;na^m_ZW9W6@cpO(h=$RH++`q-B{7l+l$WJT#N){%yvsnU&b7QIH+ccgXo30Cu3dwJ-3MGQ8cPq2YOd#K4(WEG%-AnOC#aYCydr6FUP^!;u9Pp6R8Chd$LR1z49$vqe!-|g-7qsUdVp8VVt`=4K}Xj;*4}g&OJM&gejHP01<1l@Th-+Lm-sAe9_1gF9}k=Vuf)OO2dyFAR$EqmnZ0WZ?5(vGKCQbyXwAZS%o?;t^X>yZ&6*cIApJ!!rdYb~m(Fzl*FE6)cy)tU#`BeR4Q94oFlaZPD-(03Pocf@Lbuj9Rh8^rEL%*q_w1-fpe;|>EDId)?!8%=$>hM<`kxQ|c&6c#t;MJDnc2Tyro9lCU|!J(W`NX!jK2a08NyUXD`BI-2Lh$bSJp2sDZ`=WI*=3y4;yug+9i>wfdhVjuq5CQ1Yt2|7;05%X=i7rkA4&siHrLbt)-M&@x=^T0vSa$L?y0QVV;X{Jj-Bc{A>^lBqAw%E6Y^*tNfUYb5fU1SbqZe1j8^`CTxr(u-+a4Y93bgE`Y*2tO+dR^8*N8SQZmR2vdy|5!SeP3t^dZ%*QlE=E4AFu%Qu25_O;|5)}e(uzt+9$?z5kC#+TCgbgsoU@^++Mp)HbMHNIX1#N0riAHr|uq6R(#56!qMUtYlaxq}S<7>Jk@??C$kK>wYgBNAapniyPgJ=>5La-i@+BL2#%qz0WnI1ui;6H&F2NfWwaa1O%aWc`_0FH#!E}%uhq&b084Nw>fM?{WVf~p`qUFjrZOU#G>rKltxZc$X&O)aVbZ6#fxn=Pxbs4#q}*)pv2Bu@Bt*zjZ1HVvpo^ca9OK0J0<y07spuSKy8UpGPz1q>Sq`uw<!9)<P$%7Ij=UUTLWY<VRRx<OR1B&v`iC<n+O=;GQS`!tuR8|rr<>Fq)DlOsbP4tr1Rd*NhvXhHSyXUnetzNBNYFxd80@_gs1X5>CLU8&t6eEFh`rW`@8;@s2xgb#LX{_YI@4-wivTdF%evS%xD)805C)E`Q`wjOz!DC6pntf@VWJdL!0gtkYQ41{9uEX(dpn(~jp>Z76lp8CnfbCP3-_e?}n3b6+e(k+PN^;1nmV+wK6ZsU@LP?96>_aM&=6R|VLf!I06hUhCzi&$<UQeN$h+q~-2oQUfw#G6hV`|OAV7NR9N(mx61ZA&3eIT2UJ5c#3LYbk_x*_`A^MGazc>Z}E0GBu=kBg$Am^3%}uoHf<g@>euhXR&hUGrmoU_O{-pFMO{bTYU8@%Dg;fZ@Br~io7RAGQ9}ZZY&J0dit%CLrXV2!0a`q&0dx>drf!9p2J4^>@_*F=S191_8eZ_RrZ|uzHRn!sBd`bK<%Veg@c~osx}N~Y@4-VLEe$`?wR90P7L)I0KPPN1=VC1&7`?-_0IzpS9X_pk8VjtV}9EBz3hzNT6_FnO^ev!L>#gs-c5VM&N&h1?T8=JM%?X;#%z21o=l6VcOs(pJGmw;qSuMoW4G~9+8mv5*1;wF4ZD2P4J%BYb>f&zHSLa*ljaQ*gTegOQx|?L9ymL2aPEa~j}<<T4+f{t`u-a<?bGM>ty{IOV!_+P-j&FelihPt+P!q%Cf_|?u&n<>du;ss_ITr7+hfx|ZI6wA0bqA{=l"
 COLOURS = {"red": (200, 48, 50), "blue": (50, 79, 200), "green": (48, 158, 80), "yellow": (201, 178, 51), "the poster's violet": (150, 40, 200), "black": (0, 0, 0)}
@@ -43,8 +43,8 @@ class Pages(http.server.BaseHTTPRequestHandler):
 
 
 def ok(good, what):
-    global bad
-    print(("   ok: " if good else "   BAD: ") + what, flush=True); bad += not good
+    global bad, looked
+    print(("   ok: " if good else "   BAD: ") + what, flush=True); bad += not good; looked += 1
 
 
 def until(what, seconds, name):
@@ -130,4 +130,4 @@ finally:
     if p and p.poll() is None: p.kill()
     if manager and manager.poll() is None: manager.terminate()
     shutil.rmtree(T, ignore_errors=True)
-print(f"{bad} FAILED" if bad else "all right"); sys.exit(bool(bad))
+print("NOTHING TESTED: no case has that name" if not looked else f"{bad} FAILED" if bad else "all right"); sys.exit(bool(bad) if looked else 2)
