@@ -465,6 +465,10 @@ static void embed_realize(GtkWidget *w, Engine *e)
 	/* A window of its own on the X server, for mpv to put its video window in (GDK then
 	 * makes the controls' windows, above it, real ones too, so they stay on top). */
 	gdk_window_ensure_native(win);
+	/* mpv asks X for its window within ours over a connection of its own, and can be there before our
+	 * own request has even been sent: X must have the window first, or there's nothing to put a film
+	 * in, and the error ends the program. */
+	gdk_display_sync(gdk_window_get_display(win));
 	gint64 xid = (gint64)gdk_x11_window_get_xid(win);
 	mpv_set_option(e->mpv, "wid", MPV_FORMAT_INT64, &xid);
 	load(e);
