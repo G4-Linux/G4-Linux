@@ -504,6 +504,7 @@ text-lists.sh                  test   300  apps/text
 scroll-moves.sh                test   300  apps/files apps/photos apps/pictures
 notes-to-text.sh               test   300  apps/notes apps/text
 text-saving.sh                 test   300  apps/text
+text-option-keys.sh            test   300  apps/text,apps/settings/appearance-module.c
 today-app.sh                   part   -    today-checks.sh,today-screens.sh,today-shell.sh
 theme-accent.sh               test   120  branding/desktop
 today-any-town.sh              test   300  apps/today
