@@ -599,6 +599,8 @@ int main(int argc, char **argv)
 	setlocale(LC_ALL, "");
 	g4_tr_init();
 	mail_debug = g_getenv("G4_MAIL_DEBUG") != NULL;
+	if (argc == 3 && !strcmp(argv[1], POPBOX_TRY))
+		return popbox_try(argv[2]);
 	/* Web engine r420 alone decodes a photo in a message again on every repaint: off, as in the
 	 * Browser (g4-browser.c says why, and why a person's own 0 is taken away). Here, before
 	 * there are threads. */

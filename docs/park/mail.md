@@ -123,16 +123,33 @@ Built and tested against stand-ins; waiting only for G4 Linux's own registration
   has timed out; Cancel closes the sheet at once, and the thread's answer is thrown away.
 - With a removed account its files go into the Trash as a folder of .eml files.
 - What can't be read isn't taken for what isn't there: a list out of the store that breaks off says so (`uids_from`), and then
-  nothing is taken for a stray or for missing. Mail's start removes no message file: one that seems to be a double goes into
-  `found-again/` in the account's folder, as NUMBER-DAY.eml, for 30 days on which Mail has seen the server.
+  nothing is taken for a stray or for missing; a file that can't be read stays where it is. `popbox_prepare` then says so, and
+  is done again after 1, 2, 4... minutes, up to an hour; the window shows the error until it has gone well.
+- Mail's start removes no message file: one that seems to be a double, and what was here of a message that came again, goes into
+  `found-again/` in the account's folder, as NUMBER-DAY.eml, for 30 days on which Mail has seen the server. A box says so once.
+- A number is never used twice: the next one is above every file, every row and all that's in `popped`. No file is named over
+  another (`name_file`).
+- A message goes from the server only if its file is what it was when it came and it has a row in the list (`safely_here`).
 - "After N days" isn't only the clock's word: Mail must have seen the server on N days since (`popseen.days`, one a day at most),
-  or a message must have come there N days later. A message that came more than a tenth shorter than LIST says is kept
-  (`popped.part`) and never removed from the server.
+  or a message must have come there N days later.
+- Whole is what's as long as LIST says (`came_whole`), counted in the three ways servers count: line ends as they're sent, as two
+  bytes, or as one; with up to two bytes more at the end. Anything else is kept, but stays on the server (`popped.part`). One
+  that's shorter is asked for again at the next two visits, then once an hour, ten times in all; whatever is longer than what's
+  here takes its place, in the same row. Where more than ten messages are less than a tenth short, that's how the server counts,
+  and they aren't asked for again.
+- A server's names (UIDL) are believed if the length is the same too, and, where it has TOP, if the last known message still has
+  the headers it had, or at least its Message-ID. Not covered: a server without TOP that gives a name to another message of the
+  same length. After a change of server or user what was fetched is remembered for ten years, by its contents.
+- A letter that ends Mail: its number is in `reading`, in the account's folder, while it's being read. At the next start a second
+  Mail (`g4-mail --try-message FILE`) reads it first, for at most three minutes. If that ends badly, or if Mail has ended over the same
+  letter three times in a row though that went well, the file goes into `set-aside/` for good, the message stays on the server,
+  and a box says so once.
+- What's out of sight (F_GONE) though nothing that's to be done says so is shown again at every start (`store_show_hidden`).
 - One Mail at a time has an account's files (a lock on its folder); a second one can read them, and waits.
 - After a store was damaged, messages that were on their way somewhere are shown where they were.
 - `scripts/tests/mail-pop3.sh`: a make-believe server that goes wrong, the line cut after every byte, a full disk, damage,
   kill -9, and every call to SQLite and to the disk failing once, one after another (`faults`; what's here has to be here
-  afterwards). `BROKEN=1` breaks the code's rules one at a time: each has to be noticed. Not tested: any real provider, and
+  afterwards). Letters that end the program are made with a wrapped `mime_parse`. `BROKEN=1` breaks the code's rules one at a time: each has to be noticed. Not tested: any real provider, and
   Microsoft's sign-in for POP3.
 
 ## A damaged store, and one thread for the window's (2026-12-22)

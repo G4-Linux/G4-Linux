@@ -303,7 +303,7 @@ account.)
 - With **POP3**, Mail copies new messages to this computer; your mailboxes, drafts and sent messages are only here, and
   Backups copies them with your other files. The messages stay on the server as well, unless you say otherwise in Mail's
   Preferences, under **Accounts**: remove them there after so many days, when you delete them here, or as soon as they're
-  safely on this computer.
+  safely on this computer. A message that didn't come whole stays on the server, and Mail asks for it again.
 - Many providers want an **app password**: a long one, made for one program. Mail says when, and shows
   how to get it.
 - **Gmail** works in Mail with an app password.

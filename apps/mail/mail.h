@@ -504,6 +504,9 @@ gboolean store_row(sqlite3_stmt *s, gboolean *failed);  /* the next row; it fail
 void store_durable(sqlite3 *db, gboolean on);      /* what's kept from now on is on the disk by then, power cut or not */
 void store_other_file(gboolean on);                /* this thread is at another file than the store: damage in it isn't the store's */
 gint64 store_add_here(sqlite3 *db, gint64 folder, guint32 uid, int flags, GBytes *raw, gint64 date, char **text);
+gint64 store_renew_here(sqlite3 *db, const char *acct, guint32 uid, GBytes *raw, gint64 date, gint64 *folder, char **text);
+void store_try_here(GBytes *raw, gint64 date);     /* only to see whether that can be read */
+gboolean store_show_hidden(sqlite3 *db, const char *acct);
 GPtrArray *store_recent_addresses(sqlite3 *db, int max);      /* char* "Name <addr>" */
 
 /* What Mail has still to do on the server (store.c): kept until it's done, in order. */
@@ -574,7 +577,10 @@ gboolean popbox_ours(PopBox *b, GError **err);  /* FALSE: another Mail that's ru
 gboolean popbox_unreadable(PopBox *b, gint64 msg);      /* this message's file can't be read. TRUE: it will be fetched again */
 GHashTable *popbox_accounts(void);            /* char*: the ids of all that have */
 GBytes *popbox_read(const char *acct, guint32 uid);
-gboolean popbox_prepare(PopBox *b, gboolean (*go_on)(gpointer u), gpointer u);
+gboolean popbox_prepare(PopBox *b, gboolean (*go_on)(gpointer u), gpointer u, GError **err);   /* FALSE: once more, later */
+char *popbox_told(PopBox *b);                 /* what has been put aside: "what\nmore", until there's no more to tell (NULL) */
+#define POPBOX_TRY "--try-message"            /* Mail started with this and a file: only popbox_try */
+int popbox_try(const char *f);                /* -> what the program ends with */
 gboolean popbox_op(PopBox *b, const Op *o, GArray *folders, GError **err);       /* folders: gint64, those that changed */
 typedef enum { MB_NEW, MB_RENAME, MB_DELETE } MailboxDo;
 gboolean popbox_mailbox(PopBox *b, MailboxDo what, gint64 folder, const char *name, gint64 *made, GArray *folders, GError **err);
@@ -588,6 +594,7 @@ typedef struct {                              /* what a visit to the server leav
 	int delay;                            /* seconds the server wants between two visits */
 	GHashTable *trouble;                  /* messages that couldn't be fetched -> how often */
 	gboolean doubt;                       /* its names for messages (UIDL) go from one to another */
+	gint64 parts_at;                      /* when messages that came in part were last asked for */
 } PopMemory;
 void popbox_memory_clear(PopMemory *m);
 typedef struct {
@@ -604,7 +611,7 @@ gboolean popbox_put_away(const char *acct, const char *name);   /* its messages 
 /* ---- sync.c ---- */
 typedef enum {
 	EV_STATUS, EV_FOLDERS, EV_FOLDER_CHANGED, EV_BODY, EV_ERROR, EV_CERT, EV_NEW_MAIL,
-	EV_SEARCH, EV_ONLINE, EV_SENT, EV_MAILBOX,
+	EV_SEARCH, EV_ONLINE, EV_SENT, EV_MAILBOX, EV_NOTE,
 } EventKind;
 
 typedef struct {
@@ -613,7 +620,7 @@ typedef struct {
 	gint64 folder, msg;
 	GBytes *bytes;
 	GArray *ids;           /* gint64 */
-	char *text;
+	char *text;            /* (EV_NOTE: something to tell once, and after a line's end more about it) */
 	int code;              /* MAIL_ERR_...; EV_SENT: -1, sent; EV_MAILBOX: a MailboxDo (text: why it couldn't be) */
 	CertInfo *cert;
 } Event;

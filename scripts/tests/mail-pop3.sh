@@ -15,7 +15,7 @@ end() { exec 9>&-; [ -z "${srv:-}" ] || kill "$srv" 2> /dev/null; [ -n "${KEEP:-
 trap end EXIT
 CORE="util mime build tls imap pop smtp store popbox account oauth sync"
 SAN=${SAN--fsanitize=address,undefined}
-WRAP=$(printf -- '-Wl,--wrap=%s ' sqlite3_step sqlite3_exec read write open open64 close fsync rename unlink mkdir readdir readdir64 g_rename g_unlink g_get_real_time connect)
+WRAP=$(printf -- '-Wl,--wrap=%s ' sqlite3_step sqlite3_exec read write open open64 close fsync rename unlink mkdir readdir readdir64 g_rename g_unlink g_get_real_time connect mime_parse)
 build() {       # build FOLDER [FILE.c]: the program from the source in it (of FILE only, if the rest is built)
 	local f=$1 c=$CORE d='-DMAIL_OAUTH_CONF="/none"'; [ -n "${2:-}" ] && c=${2%.c}
 	# shellcheck disable=SC2046,SC2086
@@ -62,13 +62,13 @@ bytes	pop.c	if (at == DOT && *d == '.')	if (0)
 bytes	pop.c	if (proper && (!after_crlf || !cr) && !probe(p, &end, err))	if (0)
 signing	pop.c	if (!conn_starttls(p->c, err) || !ask_capa(p, err))	if (!ask_capa(p, err))
 cut	popbox.c	gboolean ok = pop_take_message(v->p, to_file, w, &e);	gboolean ok = pop_take_message(v->p, to_file, w, &e) || w->got;
-cut	popbox.c	if (w->is) {            /* (one whose file was missing) */	if (i) continue; if (w->is) {
+short	popbox.c	if (w->is) {            /* (one whose file was missing or bad, or not all of it) */	if (0) {
 quit	popbox.c	!h->gone && !h->told && !h->lost &&	!h->gone && !h->lost &&
 names	popbox.c	(h->size == size || h->size < 0 || size < 0)) {	1) {
 names	popbox.c	if (!w->same || v->m->doubt)	if (1)
 names	popbox.c	if (uidl && !g_hash_table_add(twice, (gpointer)uidl))	if (0)
 names	popbox.c	if (!names && b->a->pop_leave) {	if (0) {
-trouble	popbox.c	if (ok && w->part && (!w->got ||	if (0 && (!w->got ||
+trouble	popbox.c	if (ok && !some && (!w->got ||	if (0 && (!w->got ||
 rules	popbox.c	clock && h->at > 0 && h->at <= now - days && (h->at <= v->newest - days || h->day <= v->days - a->pop_days);	clock;
 rules	popbox.c	w->same->sure = load_ids(v, w->same) &&	w->same->sure = load_ids(v, w->same) ||
 rules	popbox.c	gboolean good = raw && !strcmp(whole, h->whole);	gboolean good = TRUE;
@@ -84,11 +84,33 @@ setup	account.c	there = e && e->code == MAIL_ERR_POP3;	there = 0;
 quit	popbox.c	g_ptr_array_sort(go, last_first);	;
 names	popbox.c	v->numbers = only_numbers(count, names);	v->numbers = FALSE;
 names	popbox.c	if (was) {	if (0) {
-listing	popbox.c	whole = list_files(acct, ".eml", files);	list_files(acct, ".eml", files);
+listing	popbox.c	whole = list_files(acct, NULL, ".eml", files);	list_files(acct, NULL, ".eml", files);
 index	popbox.c	if (whole && files->len) {	if (0) {
 stale	popbox.c	if (!in_it)	if (0)
-hidden	store.c	"UPDATE msgs SET flags=flags & ~1024 WHERE (flags & 1024)!=0;"	""
-short	popbox.c	|| h->told >= TELL_MOST || h->part)	|| h->told >= TELL_MOST)
+hidden	popbox.c	good = store_show_hidden(b->db, acct) && good;	;
+short	popbox.c	|| h->told >= TELL_MOST || (h->part && h->uid))	|| h->told >= TELL_MOST)
+short	popbox.c	return w->size < most ? PART_UNSURE : most * 10 < w->size * 9 ? 1 : PART_LITTLE + 1;	return most * 10 < w->size * 9;
+short	popbox.c	if (!h && (h = find_part(v, w)))	if (0)
+short	popbox.c	w->again = h && !v->m->doubt && !h->lost && h->size == size && ask_again(v, h);	w->again = FALSE;
+again	popbox.c	gboolean ok = is_there(to) == 0 && rename(from, to) == 0;	gboolean ok = rename(from, to) == 0;
+again	popbox.c	taken = have_file(acct, (guint32)next + i);	;
+unshown	popbox.c	if (!listed) {	if (0) {
+unshown	popbox.c	return good || !go_on(u) || cant_read(err);	return TRUE;
+unshown	popbox.c	dbg("%s: file %u isn't in the store, and can't be read", b->a->id, uid);	put_apart(b, uid);
+emptied	popbox.c	if ((names || empty) && h->uidl	if (names && h->uidl
+bad	popbox.c	drop_known(missing, files);	drop_known(missing, files); do_sql(b->db, "UPDATE popped SET lost=0 WHERE account=?1", acct, 0, 0, 0);
+bad	popbox.c	d[n] = 0;                       /* (whoever	/* (whoever
+bad	popbox.c	int keeps = store_row(s, &failed) && sqlite3_column_int(s, 0);	int keeps = store_row(s, &failed) && 0;
+bad	popbox.c	gboolean failed = FALSE, other = store_row(s, &failed);	gboolean failed = FALSE, other = FALSE;
+bad	sync.c	for (char *t; (t = popbox_told(b));) {	for (char *t; (t = NULL);) {
+unshown	sync.c	else if (g_atomic_int_get(&w->cant_read))	else if (0)
+ends	popbox.c	gboolean good = after_a_fall(b, go_on, u);	gboolean good = TRUE;
+ends	popbox.c	int well = before < 2 ? reads_well(one, go_on, u) : 0;	int well = 0;
+ends	popbox.c	int well = before < 2 ? reads_well(one, go_on, u) : 0;	int well = reads_well(one, go_on, u);
+names	popbox.c	gboolean check = !v->numbers && seen && pop_has_top(v->p);	gboolean check = FALSE;
+names	popbox.c	gboolean yes = is && *is && was && *was && !strstr(is, was);	gboolean yes = TRUE;
+names	popbox.c	MAX(now, 1) + EARLIER_SERVER, 0, 0);	MAX(now, 1), 0, 0);
+names	store.c	, "DELETE FROM popseen WHERE account=?"	
 clock	popbox.c	(h->at <= v->newest - days || h->day <= v->days - a->pop_days);	1;
 alone	popbox.c	flock(h->fd, LOCK_EX | LOCK_NB) != 0 &&	0 &&
 unread	popbox.c	gboolean good = raw && !strcmp(whole, h->whole);	gboolean good = TRUE;
@@ -114,7 +136,12 @@ words() { case $1 in
 	index) echo "a damaged index that nobody knows of: each message is here once, where it was" ;;
 	stale) echo "what's to be deleted in one mailbox, and is in another by now, stays" ;;
 	hidden) echo "messages on their way when the store was damaged can be seen again" ;;
-	short) echo "a message that comes shorter than it is: kept, and never removed there" ;;
+	short) echo "a message that comes shorter than it is: kept, never removed there, and asked for again" ;;
+	again) echo "a number that a message has had is never another one's, and no file is written over" ;;
+	unshown) echo "messages that are here but not in the list stay on the server, and it's said" ;;
+	emptied) echo "a mailbox emptied elsewhere: what's here is known to be the only one" ;;
+	bad) echo "a file that isn't what it was is fetched again, after a new start too; what was here is kept, and that's said once" ;;
+	ends) echo "a letter that ends Mail is put aside at the next start, one that didn't isn't" ;;
 	clock) echo "\"after 14 days\" with a clock that's ahead, behind or not set" ;;
 	twice) echo "drafts saved while the account starts anew, on a slow disk: each once" ;;
 	alone) echo "a second Mail leaves the messages to the first" ;;
@@ -123,10 +150,10 @@ words() { case $1 in
 	many) echo "a long list: compared in a time that grows with its length" ;;
 	setup) echo "setting up: IMAP first, POP3 only where nobody at all answers for IMAP" ;;
 	esac; }
-for c in ${CASES:-signing bytes cut quit names trouble rules disk damage listing index stale hidden short clock mail twice alone unread many setup faults killed}; do
+for c in ${CASES:-signing bytes cut quit names trouble rules disk damage listing index stale hidden short again unshown emptied bad ends clock mail twice alone unread many setup faults killed}; do
 	[ "$c" = killed ] && continue
 	fresh
-	a=; case $c in cut|faults) a=${STEP:-1} ;; esac; [ "$c" = many ] && a=${MANY:-4000}
+	a=; case $c in cut|faults|hidden) a=${STEP:-1} ;; esac; [ "$c" = many ] && a=${MANY:-4000}
 	one "$D/src" "$c" $a; r=$?
 	grep -E '^FAIL|^     ' "$D/out"; [ $r -lt 2 ] || tail -3 "$D/err"
 	ok $r "$(words "$c") ($(tail -1 "$D/out" | sed 's/^[a-z]*: //'))"

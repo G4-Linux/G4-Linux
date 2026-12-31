@@ -14,7 +14,8 @@
  * in the store: only after that may the server be told anything. A connection cut at any byte leaves only a .part, which
  * nobody looks at and which is removed; one cut later leaves a file the store doesn't know, which is taken in when Mail starts
  * (popbox_prepare), and isn't kept twice when the server offers it again. What's then found to be here already isn't deleted
- * but put into the folder found-again/, for 30 days: nothing that is found is ever thrown away on Mail's own judgement.
+ * but put into the folder found-again/, for 30 days: nothing that is found is ever thrown away on Mail's own judgement. No file is
+ * ever given a name that another one has.
  *
  * What can't be read isn't taken for what isn't there. A list that breaks off (the store damaged, the disk failing for a moment)
  * is no reason to do anything to what it doesn't mention.
@@ -28,7 +29,14 @@
  * Removing from the server (never by itself: only as the account's settings say). DELE is only a wish until the server has
  * answered QUIT, and if that answer is lost there's no telling. So what it was told is written down first, and the next visit's
  * list says how it went: a message that's gone is gone, one that's still there is looked at again (it may be another with the
- * same name) and the server told once more. No message is removed that isn't in a file here, or was deleted here by hand.
+ * same name) and the server told once more. No message is removed that isn't in a file here and in the list, or was deleted here by
+ * hand; nor one that came with another length than the server's list has for it (came_whole): of that, there may be more there.
+ * What came shorter is asked for again.
+ *
+ * A message that Mail can't read, and that ends it. Its file is here by then, so it would end Mail each time it starts. The number
+ * of what's being read is therefore in the file "reading" while that lasts; if it's still there when Mail starts, the message is
+ * read by a Mail that does nothing else, and if that comes to grief too, the file goes into the folder set-aside/ and stays there
+ * (after_a_fall).
  *
  * The file goes before the store forgets it when a message is deleted for good; what's to be done stays written down (store.c's
  * ops) until both have happened. */
@@ -36,8 +44,11 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/file.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <glib/gstdio.h>
 #include <openssl/evp.h>
@@ -47,7 +58,8 @@
 #define BATCH_BYTES (4 << 20)           /* or so many bytes, */
 #define BATCH_US (3 * G_USEC_PER_SEC)   /* or after so long: whichever comes first */
 #define DAY 86400
-#define REMEMBER (90 * DAY)             /* what's no longer on the server is remembered so long, in case it comes back */
+#define REMEMBER (90 * DAY)             /* what's no longer on the server is remembered so long, in case it comes back, */
+#define EARLIER_SERVER (3650LL * DAY)   /* and so much longer if it's the account that has another server now */
 #define REMOVE_MOST 250                 /* so many are removed there before a QUIT: a line that breaks undoes no more */
 #define TELL_MOST 10                    /* a server that keeps what it was told to remove is told so often */
 #define TROUBLE_MOST 3                  /* a message that can't be fetched is tried so often, until something else changes there */
@@ -56,6 +68,19 @@
 #define LOOK_AGAIN ((gint64)3600 * G_USEC_PER_SEC)   /* the whole list, even if nothing seems to have changed */
 #define WORDS_MOST (128 << 10)
 #define NO_CLOCK 1735689600             /* (2025: a clock that says less hasn't been set) */
+#define FOUND "found-again"
+#define ASIDE "set-aside"
+#define TRY_MOST 180                    /* seconds to read one message (an old Mac that has just started, and a slow disk) */
+#define MARK 11                         /* "reading": a line for each number, so long */
+
+/* popped.part: did all of the message come? 0: yes. */
+enum {
+	PART_ASIDE = -2,        /* (this number is in the SQL below) yes, but Mail can't read it: it's in set-aside/ */
+	PART_UNSURE = -1,       /* there's no telling: the server has another length for it, though not a greater one */
+	PART_MOST = 10,         /* 1 to 10: no, and it was fetched so often. (Then it isn't asked for any more) */
+	PART_LITTLE = 100,      /* that much is added if it's less than a tenth that's missing: */
+	LITTLE_MOST = 10,       /* where more messages than these are like that, it's only how the server counts */
+};
 
 struct PopBox {
 	Account *a;             /* (the caller's) */
@@ -65,6 +90,8 @@ struct PopBox {
 	gint64 copy_op;         /* a draft or copy (its op) that's in a file already, */
 	guint32 copy_uid;       /* this one, though the store couldn't take it */
 	gboolean tidied;
+	int slot, mark;         /* its place in "reading" (-1: none), and that file (-1: not open) */
+	guint apart, aside;     /* files put into found-again/ and set-aside/ that nobody has been told of yet */
 };
 
 /* An account that's started anew (other settings, say) has two workers and two visitors for a moment: the old ones may be held up
@@ -84,6 +111,14 @@ static char *box_dir(const char *acct)
 static char *file_of(const char *acct, guint32 uid, gboolean part)
 {
 	char *d = box_dir(acct), *f = g_strdup_printf("%s/%u.%s", d, uid, part ? "part" : "eml");
+	g_free(d);
+	return f;
+}
+
+/* A folder IN it. */
+static char *dir_in(const char *acct, const char *in)
+{
+	char *d = box_dir(acct), *f = g_build_filename(d, in, NULL);
 	g_free(d);
 	return f;
 }
@@ -135,6 +170,7 @@ static GBytes *read_file(const char *f)
 		g_free(d);
 		return NULL;
 	}
+	d[n] = 0;                       /* (whoever looks at the first byte of nothing finds a 0) */
 	return g_bytes_new_take(d, n);
 }
 
@@ -146,13 +182,13 @@ GBytes *popbox_read(const char *acct, guint32 uid)
 	return b;
 }
 
-/* The numbers of an account's messages (NUMBER.eml), or of what's left of some that didn't come whole (NUMBER.part). FALSE: the
- * folder couldn't be read to its end. */
-static gboolean list_files(const char *acct, const char *end, GArray *uids)
+/* The numbers of an account's messages (NUMBER.eml), or of what's left of some that didn't come whole (NUMBER.part); of those in
+ * its folder IN, if that isn't NULL. END NULL: whatever comes after the number. FALSE: the folder couldn't be read to its end. */
+static gboolean list_files(const char *acct, const char *in, const char *end, GArray *uids)
 {
-	char *dir = box_dir(acct);
+	char *dir = in ? dir_in(acct, in) : box_dir(acct);
 	DIR *d = opendir(dir);
-	int wrong = d ? 0 : errno;
+	int wrong = d ? 0 : in && errno == ENOENT ? 0 : errno;
 	while (d) {
 		errno = 0;
 		struct dirent *e = readdir(d);
@@ -163,7 +199,7 @@ static gboolean list_files(const char *acct, const char *end, GArray *uids)
 		char *rest = NULL;
 		guint64 v = g_ascii_isdigit(*e->d_name) ? g_ascii_strtoull(e->d_name, &rest, 10) : 0;
 		guint32 uid = (guint32)v;
-		if (v >= 1 && v < LOCAL_UID && !strcmp(rest, end))
+		if (v >= 1 && v < LOCAL_UID && (!end || !strcmp(rest, end)))
 			g_array_append_val(uids, uid);
 	}
 	if (d)
@@ -172,10 +208,17 @@ static gboolean list_files(const char *acct, const char *end, GArray *uids)
 	return !wrong;
 }
 
-static gboolean have_file(const char *acct, guint32 uid)
+/* Is there something by the name F? 1, 0, or -1: that can't be told. */
+static int is_there(const char *f)
+{
+	struct stat st;
+	return lstat(f, &st) == 0 ? 1 : errno == ENOENT ? 0 : -1;
+}
+
+static int have_file(const char *acct, guint32 uid)
 {
 	char *f = file_of(acct, uid, FALSE);
-	gboolean yes = g_file_test(f, G_FILE_TEST_IS_REGULAR);
+	int yes = is_there(f);
 	g_free(f);
 	return yes;
 }
@@ -231,10 +274,12 @@ static gboolean make_box_dir(const char *acct)
 	return ok;
 }
 
+/* What came as PART is message UID now. Never in the place of another file: that would be the end of a message. (Nobody else makes
+ * files here meanwhile: popbox_ours, and `taking`.) */
 static gboolean name_file(const char *acct, guint32 part, guint32 uid)
 {
 	char *from = file_of(acct, part, TRUE), *to = file_of(acct, uid, FALSE);
-	gboolean ok = rename(from, to) == 0;
+	gboolean ok = is_there(to) == 0 && rename(from, to) == 0;
 	g_free(from);
 	g_free(to);
 	return ok;
@@ -280,7 +325,11 @@ static gboolean cant_read(GError **err)
 
 /* An account's messages are seen to by one Mail. A second one that's running (as where there's no session bus by which it would
  * have handed over to the first) shows them, and leaves the rest alone until the first has gone. */
-typedef struct { int fd, users; } Hold;
+typedef struct {
+	int fd, users;
+	guint32 slots;          /* the places in "reading" that somebody has */
+	gboolean fresh;         /* nobody has looked yet what the last Mail was reading when it ended */
+} Hold;
 static GHashTable *holds;               /* account -> Hold: this Mail's, whichever thread it's for */
 static GMutex holds_lock;
 
@@ -298,6 +347,7 @@ gboolean popbox_ours(PopBox *b, GError **err)
 			close(h->fd);
 			h->fd = -1;
 		}
+		h->fresh = h->fd >= 0;
 		g_free(d);
 	}
 	gboolean ours = h->fd >= 0;
@@ -309,8 +359,12 @@ gboolean popbox_ours(PopBox *b, GError **err)
 	return ours;
 }
 
-static void hold(const char *acct, int more)
+static char *mark_file(const char *acct) { return dir_in(acct, "reading"); }
+
+/* B begins, and has a place in "reading"; or it ends. */
+static void hold(PopBox *b, gboolean on)
 {
+	const char *acct = b->a->id;
 	g_mutex_lock(&holds_lock);
 	if (!holds)
 		holds = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
@@ -320,13 +374,131 @@ static void hold(const char *acct, int more)
 		h->fd = -1;
 		g_hash_table_insert(holds, g_strdup(acct), h);
 	}
-	h->users += more;
+	h->users += on ? 1 : -1;
+	if (on) {
+		b->slot = g_bit_nth_lsf(~(gulong)h->slots, -1);
+		if (b->slot > 31)
+			b->slot = -1;
+	}
+	if (b->slot >= 0)
+		h->slots ^= 1u << b->slot;
 	if (h->users <= 0) {
+		if (h->fd >= 0 && !h->fresh) {
+			char *f = mark_file(acct);
+			unlink(f);              /* (nobody's reading any more) */
+			g_free(f);
+		}
 		if (h->fd >= 0)
 			close(h->fd);
 		g_hash_table_remove(holds, acct);
 	}
 	g_mutex_unlock(&holds_lock);
+}
+
+/* ---- A message that ends Mail ---- */
+
+/* From here on message UID is being read, or (0) none. Should Mail end meanwhile, the next one knows by this which it was. (Not put
+ * on the disk: a power cut isn't the message's fault.) */
+static void reading(PopBox *b, guint32 uid)
+{
+	if (b->mark < 0 && uid && b->slot >= 0) {
+		g_mutex_lock(&holds_lock);
+		Hold *h = g_hash_table_lookup(holds, b->a->id);
+		gboolean may = h && h->fd >= 0 && !h->fresh;
+		g_mutex_unlock(&holds_lock);
+		if (may) {
+			char *f = mark_file(b->a->id);
+			b->mark = open(f, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+			g_free(f);
+		}
+	}
+	char s[MARK + 1];
+	g_snprintf(s, sizeof s, "%*u\n", MARK - 1, uid);
+	if (b->mark >= 0 && pwrite(b->mark, s, MARK, MARK * (2 + b->slot)) != MARK)
+		dbg("%s: what's being read can't be noted", b->a->id);
+}
+
+/* The message in file F read by a Mail that does only that (popbox_try). 1: it went well, or there's no telling (it didn't even
+ * begin, say); 0: something ended it, or it wasn't done after TRY_MOST; -1: Mail is to stop. */
+static int reads_well(const char *f, gboolean (*go_on)(gpointer u), gpointer u)
+{
+	char *argv[] = {(char *)"/proc/self/exe", (char *)POPBOX_TRY, (char *)f, NULL};
+	GPid pid;
+	GError *e = NULL;
+	if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &pid, &e)) {
+		dbg("a message can't be tried: %s", e->message);
+		g_error_free(e);
+		return 1;
+	}
+	int st = 0;
+	pid_t r = 0;
+	gboolean on = TRUE;
+	for (int i = 0; i < TRY_MOST * 50 && (on = go_on(u)) && ((r = waitpid(pid, &st, WNOHANG)) == 0 || (r < 0 && errno == EINTR)); i++)
+		g_usleep(20000);
+	gboolean late = r != pid && r >= 0;
+	if (late) {
+		kill(pid, SIGKILL);
+		while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
+			;
+	}
+	g_spawn_close_pid(pid);
+	return !on ? -1 : !late && (r < 0 || WIFEXITED(st));
+}
+
+/* The last Mail ended while it was reading messages of this account, and didn't get to say that it was done? Each is tried by itself.
+ * One that can't be read goes into set-aside/, and so does one that could be, if Mail has ended over it three times all the same.
+ * Otherwise it was something else that ended Mail (it was stopped, say). FALSE: this isn't done. */
+static gboolean after_a_fall(PopBox *b, gboolean (*go_on)(gpointer u), gpointer u)
+{
+	const char *acct = b->a->id;
+	g_mutex_lock(&holds_lock);
+	Hold *h = g_hash_table_lookup(holds, acct);
+	gboolean fresh = h->fresh, ok = TRUE;
+	g_mutex_unlock(&holds_lock);
+	if (!fresh)
+		return TRUE;
+	char *f = mark_file(acct), *s = NULL;
+	gsize n = 0;
+	g_file_get_contents(f, &s, &n, NULL);
+	/* (the first two lines: one that was tried the last time, and how often in a row Mail has ended over it) */
+	guint32 was = n >= 2 * MARK ? (guint32)strtoul(s, NULL, 10) : 0, times = was ? (guint32)strtoul(s + MARK, NULL, 10) : 0, good = 0;
+	for (gsize i = 2; ok && (i + 1) * MARK <= n; i++) {
+		guint32 uid = (guint32)strtoul(s + i * MARK, NULL, 10);
+		if (!uid || have_file(acct, uid) != 1)
+			continue;
+		char *one = file_of(acct, uid, FALSE);
+		guint32 before = uid == was ? times : 0;
+		int well = before < 2 ? reads_well(one, go_on, u) : 0;
+		if (well > 0) {
+			good = was = uid;
+			times = before + 1;
+		} else if (well < 0) {
+			ok = FALSE;
+		} else {
+			char *d = dir_in(acct, ASIDE), *leaf = g_path_get_basename(one), *to = g_build_filename(d, leaf, NULL);
+			dbg("%s: Mail can't read message %u: put aside", acct, uid);
+			ok = make_dir(d) && is_there(to) == 0 && rename(one, to) == 0 && sync_dir(d);
+			g_free(d);
+			g_free(leaf);
+			g_free(to);
+		}
+		g_free(one);
+	}
+	if (ok && good) {
+		char *now = g_strdup_printf("%*u\n%*u\n", MARK - 1, good, MARK - 1, times);
+		ok = g_file_set_contents(f, now, -1, NULL);
+		g_free(now);
+	} else if (ok) {
+		unlink(f);
+	}
+	g_free(f);
+	g_free(s);
+	if (ok) {
+		g_mutex_lock(&holds_lock);
+		h->fresh = FALSE;
+		g_mutex_unlock(&holds_lock);
+	}
+	return ok;
 }
 
 /* ---- What a message is known by ---- */
@@ -468,22 +640,24 @@ static gint64 role_box(PopBox *b, int role)
 }
 
 /* N numbers in a row for new messages, the first of them (0: it can't be written down). Never one that's a file's already: the
- * store may be older than the files (it was brought back from a backup, say). */
+ * store may be older than the files (it was brought back from a backup, say); nor one that a message has had whose file is missing:
+ * that one would come back in the new one's place, and be deleted with it. */
 static guint32 new_uids(PopBox *b, guint n)
 {
 	const char *acct = b->a->id;
 	while (role_box(b, ROLE_INBOX)) {
 		if (!store_begin(b->db))
 			return 0;
-		gint64 next = MAX(ask_sql(b->db, "SELECT uidnext FROM folders WHERE account=?1 AND role=1", acct, 0, 0, 0), 1);
+		gint64 next = MAX(ask_sql(b->db, "SELECT uidnext FROM folders WHERE account=?1 AND role=1", acct, 0, 0, 0),
+				  1 + ask_sql(b->db, "SELECT MAX(uid) FROM popped WHERE account=?1", acct, 0, 0, 0));
 		do_sql(b->db, "UPDATE folders SET uidnext=?2 WHERE account=?1 AND role=1", acct, next + n, 0, 0);
 		if (!store_commit(b->db) || next + n >= LOCAL_UID)
 			return 0;
-		gboolean taken = FALSE;
+		int taken = 0;
 		for (guint i = 0; i < n && !taken; i++)
 			taken = have_file(acct, (guint32)next + i);
-		if (!taken)
-			return (guint32)next;
+		if (taken <= 0)
+			return taken ? 0 : (guint32)next;
 	}
 	return 0;
 }
@@ -547,11 +721,13 @@ static char *fold(const char *s, gssize n)
 /* A message whose file isn't there, or can't be read: the next visit fetches it again, if the server still has it. */
 static void is_lost(PopBox *b, guint32 uid)
 {
-	if (!store_begin(b->db))
+	gboolean alone = sqlite3_get_autocommit(b->db) != 0;
+	if (alone && !store_begin(b->db))
 		return;
 	do_sql(b->db, "UPDATE popseen SET look=1 WHERE account=?1 AND EXISTS (SELECT 1 FROM popped WHERE account=?1 AND uid=?2 AND lost=0)", b->a->id, uid, 0, 0);
 	do_sql(b->db, "UPDATE popped SET lost=1 WHERE account=?1 AND uid=?2", b->a->id, uid, 0, 0);
-	store_commit(b->db);
+	if (alone)
+		store_commit(b->db);
 }
 
 /* Somebody wants to read message MSG, and its file isn't there or can't be read. TRUE: the server still has it, and the next visit
@@ -565,16 +741,9 @@ gboolean popbox_unreadable(PopBox *b, gint64 msg)
 	return ask_sql(b->db, "SELECT EXISTS (SELECT 1 FROM popped WHERE account=?1 AND uid=?2 AND gone=0 AND uidl IS NOT NULL AND lost=1)", b->a->id, uid, 0, 0);
 }
 
-/* The words of message UID: TEXT, or (NULL) read from it. */
-static void words_put(PopBox *b, guint32 uid, const char *text)
+/* A message's words: its TEXT, or (NULL) read from it, and who it's from and to, what it's about and what's in it. */
+static char *words_of(GBytes *raw, const char *text)
 {
-	sqlite3 *w = words_db(b);
-	GBytes *raw = w ? popbox_read(b->a->id, uid) : NULL;
-	if (!raw) {
-		if (w)
-			is_lost(b, uid);
-		return;
-	}
 	GString *all = g_string_new(NULL);
 	char *own = NULL;
 	Message *m = mime_parse(raw);
@@ -601,6 +770,24 @@ static void words_put(PopBox *b, guint32 uid, const char *text)
 	if (text)
 		g_string_append_len(all, text, (gssize)MIN(strlen(text), WORDS_MOST));
 	char *f = fold(all->str, (gssize)all->len);
+	g_free(own);
+	g_string_free(all, TRUE);
+	return f;
+}
+
+/* The words of message UID: TEXT, or (NULL) read from it. */
+static void words_put(PopBox *b, guint32 uid, const char *text)
+{
+	sqlite3 *w = words_db(b);
+	GBytes *raw = w ? popbox_read(b->a->id, uid) : NULL;
+	if (!raw) {
+		if (w)
+			is_lost(b, uid);
+		return;
+	}
+	reading(b, uid);
+	char *f = words_of(raw, text);
+	reading(b, 0);
 	store_other_file(TRUE);
 	sqlite3_stmt *s = NULL;
 	if (sqlite3_prepare_v2(w, "INSERT OR REPLACE INTO words(account, uid, words) VALUES(?,?,?)", -1, &s, NULL) == SQLITE_OK) {
@@ -612,9 +799,22 @@ static void words_put(PopBox *b, guint32 uid, const char *text)
 	sqlite3_finalize(s);
 	store_other_file(FALSE);
 	g_free(f);
-	g_free(own);
-	g_string_free(all, TRUE);
 	g_bytes_unref(raw);
+}
+
+/* Only to see whether it can be done: the message in file F is read as it is when it's taken in. (The program's end, in one that
+ * was started for it: reads_well.) */
+int popbox_try(const char *f)
+{
+	struct rlimit none = {0, 0};
+	setrlimit(RLIMIT_CORE, &none);
+	GBytes *raw = read_file(f);
+	if (raw) {
+		store_try_here(raw, came_at(raw));
+		g_free(words_of(raw, NULL));
+		g_bytes_unref(raw);
+	}
+	return 0;
 }
 
 /* (UID 0: all of the account's) */
@@ -741,7 +941,8 @@ PopBox *popbox_open(Account *a, sqlite3 *db)
 	PopBox *b = g_new0(PopBox, 1);
 	b->a = a;
 	b->db = db;
-	hold(a->id, 1);
+	b->mark = b->slot = -1;
+	hold(b, TRUE);
 	return b;
 }
 
@@ -752,13 +953,15 @@ void popbox_close(PopBox *b)
 	sqlite3_close(b->words);
 	if (b->unread)
 		g_array_unref(b->unread);
-	hold(b->a->id, -1);
+	if (b->mark >= 0)
+		close(b->mark);
+	hold(b, FALSE);
 	g_free(b);
 }
 
 /* Written down as fetched: the file UID, that CAME there then (received_at). The time its days on the server are counted from:
  * now, or when it came there if that's later (then it's this Mac's clock that's behind); 0: there's no telling yet. */
-static gint64 remember(PopBox *b, const char *uidl, gint64 size, const char *head, const char *whole, guint32 uid, gint64 came, gboolean part)
+static gint64 remember(PopBox *b, const char *uidl, gint64 size, const char *head, const char *whole, guint32 uid, gint64 came, int part)
 {
 	gint64 now = g_get_real_time() / G_USEC_PER_SEC, at = MAX(now > NO_CLOCK ? now : 0, came);
 	sqlite3_stmt *s = with(b->db, "INSERT INTO popped(account, size, uid, at, uidl, head, whole, part, day) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,"
@@ -772,21 +975,22 @@ static gint64 remember(PopBox *b, const char *uidl, gint64 size, const char *hea
 	return at;
 }
 
-static char *found_dir(const char *acct)
-{
-	char *d = box_dir(acct), *f = g_build_filename(d, "found-again", NULL);
-	g_free(d);
-	return f;
-}
-
-/* A file that seems to be another copy of a message that's here: out of the way, into a folder of its own, as NUMBER-DAY.eml (the
- * day is popseen's: the visits there have been on so many). */
+/* A file that seems to be another copy of a message that's here, or is what's left of one that has been fetched again: out of the
+ * way, into a folder of its own, as NUMBER-DAY.eml (the day is popseen's: the visits there have been on so many). */
 static gboolean put_apart(PopBox *b, guint32 uid)
 {
 	const char *acct = b->a->id;
-	char *d = found_dir(acct), *from = file_of(acct, uid, FALSE);
-	char *to = g_strdup_printf("%s/%u-%d.eml", d, uid, (int)ask_sql(b->db, "SELECT days FROM popseen WHERE account=?1", acct, 0, 0, 0));
-	gboolean ok = make_dir(d) && rename(from, to) == 0 && sync_dir(d);
+	int day = (int)ask_sql(b->db, "SELECT days FROM popseen WHERE account=?1", acct, 0, 0, 0), taken;
+	char *d = dir_in(acct, FOUND), *from = file_of(acct, uid, FALSE), *to = g_strdup_printf("%s/%u-%d.eml", d, uid, day);
+	/* (one of that name is there: this one is kept a day longer) */
+	while ((taken = is_there(to)) > 0) {
+		g_free(to);
+		to = g_strdup_printf("%s/%u-%d.eml", d, uid, ++day);
+	}
+	gboolean ok = !taken && make_dir(d) && rename(from, to) == 0;
+	if (ok)
+		b->apart++;
+	ok = ok && sync_dir(d);
 	g_free(d);
 	g_free(from);
 	g_free(to);
@@ -796,7 +1000,7 @@ static gboolean put_apart(PopBox *b, guint32 uid)
 /* Those that have been there long enough go. */
 static void clear_found(PopBox *b, int today)
 {
-	char *d = found_dir(b->a->id);
+	char *d = dir_in(b->a->id, FOUND);
 	DIR *dir = opendir(d);
 	for (struct dirent *e; dir && (e = readdir(dir));) {
 		guint uid;
@@ -859,12 +1063,24 @@ static gboolean take_in(PopBox *b, guint32 uid, GBytes *raw, gint64 mailbox, int
 	char head[ID_LEN], whole[ID_LEN];
 	if (!store_begin(b->db))
 		return FALSE;
+	reading(b, uid);
 	if (mailbox)
 		store_add_here(b->db, mailbox, uid, flags, raw, came_at(raw), NULL);
-	if (!ask_sql(b->db, "SELECT COUNT(*) FROM popped WHERE account=?1 AND uid=?2", b->a->id, uid, 0, 0)) {
-		ids_of(data ? data : "", n, head, whole);
-		remember(b, NULL, -1, head, whole, uid, received_at(raw), FALSE);
+	ids_of(data ? data : "", n, head, whole);
+	if (ask_sql(b->db, "SELECT COUNT(*) FROM popped WHERE account=?1 AND uid=?2", b->a->id, uid, 0, 0)) {
+		/* (it's known, and the file isn't what it was: it's to be fetched again, if the server still has it) */
+		sqlite3_stmt *s = with(b->db, "SELECT 1 FROM popped WHERE account=?1 AND uid=?2 AND lost=0 AND whole!=?4", b->a->id, uid, 0, 0);
+		sqlite3_bind_text(s, 4, whole, -1, SQLITE_TRANSIENT);
+		gboolean failed = FALSE, other = store_row(s, &failed);
+		sqlite3_finalize(s);
+		if (other) {
+			dbg("%s: the file of message %u isn't what it was", b->a->id, uid);
+			is_lost(b, uid);
+		}
+	} else {
+		remember(b, NULL, -1, head, whole, uid, received_at(raw), 0);
 	}
+	reading(b, 0);
 	return store_commit(b->db);
 }
 
@@ -879,22 +1095,29 @@ static void drop_known(GArray *uids, GArray *known)
 	g_hash_table_unref(t);
 }
 
-/* The messages in UIDS, files that the store doesn't know, into it. How many. */
-static guint take_strays(PopBox *b, GArray *uids, gint64 inbox, gint64 sent, gboolean (*go_on)(gpointer u), gpointer u)
+/* The messages in UIDS, files that the store doesn't know, into it. FALSE: not all of them. */
+static gboolean take_strays(PopBox *b, GArray *uids, gint64 inbox, gint64 sent, gboolean (*go_on)(gpointer u), gpointer u)
 {
 	/* (a few: they had just come. Many: the store was lost, and most of them had been read) */
 	int flags = uids->len > BATCH ? F_SEEN : 0;
 	guint taken = 0;
 	GHashTable *sizes = by_size(b);
+	gboolean ok = sizes != NULL;
 	g_array_sort(uids, cmp_uid);
 	for (guint i = 0; sizes && i < uids->len && go_on(u); i++) {
 		guint32 uid = g_array_index(uids, guint32, i);
 		GBytes *raw = popbox_read(b->a->id, uid);
-		if (!raw)
+		if (!raw) {
+			/* (perhaps it can be the next time: it stays where it is. If it's known, it's fetched again, and put away only then) */
+			dbg("%s: file %u isn't in the store, and can't be read", b->a->id, uid);
+			is_lost(b, uid);
+			ok = FALSE;
 			continue;
+		}
+		reading(b, uid);
 		if (kept_already(b, sizes, raw, uid)) {
 			dbg("%s: file %u is a message that's here already", b->a->id, uid);
-			put_apart(b, uid);
+			ok = put_apart(b, uid) && ok;
 		} else {
 			gsize n;
 			const char *data = g_bytes_get_data(raw, &n);
@@ -907,55 +1130,120 @@ static guint take_strays(PopBox *b, GArray *uids, gint64 inbox, gint64 sent, gbo
 					g_hash_table_insert(sizes, g_memdup2(&size, sizeof size), a = g_array_new(FALSE, FALSE, sizeof(guint32)));
 				g_array_append_val(a, uid);
 				taken++;
+			} else {
+				ok = FALSE;
 			}
 			g_free(from);
 			g_free(rec);
 		}
 		g_bytes_unref(raw);
 	}
+	reading(b, 0);
 	if (sizes)
 		g_hash_table_unref(sizes);
 	dbg("%s: %u messages weren't in the store: %u taken in", b->a->id, uids->len, taken);
-	const gint64 in[] = {inbox, sent};
-	for (guint i = 0; i < G_N_ELEMENTS(in); i++)
-		(void)(store_folder_recount(b->db, in[i]) || store_folder_recount(b->db, in[i]));
-	return taken;
+	return ok;
+}
+
+/* The messages in set-aside/ are nobody's to read: they aren't in the list, and aren't fetched again, nor removed there. FALSE: this
+ * couldn't be written down for all of them. */
+static gboolean leave_aside(PopBox *b)
+{
+	const char *acct = b->a->id;
+	GArray *uids = g_array_new(FALSE, FALSE, sizeof(guint32));
+	gboolean ok = list_files(acct, ASIDE, ".eml", uids);
+	for (guint i = 0; i < uids->len; i++) {
+		guint32 uid = g_array_index(uids, guint32, i);
+		if (ask_sql(b->db, "SELECT COUNT(*) FROM popped WHERE account=?1 AND uid=?2 AND part=?3", acct, uid, PART_ASIDE, 0) || have_file(acct, uid) != 0)
+			continue;
+		char *d = dir_in(acct, ASIDE), *f = g_strdup_printf("%s/%u.eml", d, uid);
+		GBytes *raw = read_file(f);
+		gsize n = 0;
+		const char *data = raw ? g_bytes_get_data(raw, &n) : NULL;
+		char head[ID_LEN], whole[ID_LEN];
+		gboolean done = raw && store_begin(b->db);
+		if (done) {
+			ids_of(data ? data : "", n, head, whole);
+			do_sql(b->db, "DELETE FROM msgs WHERE uid=?2 AND folder IN (SELECT id FROM folders WHERE account=?1)", acct, uid, 0, 0);
+			do_sql(b->db, "UPDATE popped SET part=?3, lost=0 WHERE account=?1 AND uid=?2", acct, uid, PART_ASIDE, 0);
+			if (!ask_sql(b->db, "SELECT COUNT(*) FROM popped WHERE account=?1 AND uid=?2", acct, uid, 0, 0))
+				remember(b, NULL, -1, head, whole, uid, 0, PART_ASIDE);
+			done = store_commit(b->db);
+		}
+		if (done) {
+			b->aside++;
+			words_forget(b, uid);
+		}
+		ok = ok && done;
+		if (raw)
+			g_bytes_unref(raw);
+		g_free(d);
+		g_free(f);
+	}
+	g_array_unref(uids);
+	return ok;
+}
+
+/* The numbers of the account's mailboxes, counted anew. */
+static gboolean recount(PopBox *b)
+{
+	gboolean ok = TRUE;
+	GPtrArray *all = store_folders(b->db, b->a->id);
+	for (guint i = 0; i < all->len; i++) {
+		gint64 id = ((Folder *)all->pdata[i])->id;
+		ok = (store_folder_recount(b->db, id) || store_folder_recount(b->db, id)) && ok;
+	}
+	g_ptr_array_free(all, TRUE);
+	return ok;
 }
 
 /* As the account's worker starts: its mailboxes are there, and its files and the store say the same. What's in a file and not in
  * the store is taken into the Inbox (Mail stopped between the two, or the store was damaged, or is an older one from a backup);
  * a message whose file is missing is fetched again, if the server still has it. Nothing is removed here, whatever is found; and
- * if either can't be read to its end, nothing is concluded from what it doesn't say. TRUE: something was taken in. */
-gboolean popbox_prepare(PopBox *b, gboolean (*go_on)(gpointer u), gpointer u)
+ * if either can't be read to its end, nothing is concluded from what it doesn't say. FALSE: something couldn't be read or written,
+ * and it's to be done again. */
+gboolean popbox_prepare(PopBox *b, gboolean (*go_on)(gpointer u), gpointer u, GError **err)
 {
 	const char *acct = b->a->id;
-	if (!popbox_ours(b, NULL))
+	if (!popbox_ours(b, err))
 		return FALSE;
+	g_mutex_lock(&taking);
+	gboolean good = after_a_fall(b, go_on, u);
+	if (!good && !go_on(u)) {
+		g_mutex_unlock(&taking);
+		return TRUE;
+	}
 	store_begin(b->db);
 	for (gsize i = 0; i < G_N_ELEMENTS(BOXES) - 1; i++)     /* (the Archive when it's wanted) */
 		role_box(b, BOXES[i].role);
-	store_commit(b->db);
+	/* (a store that knows nothing of this account may be a new one, after the old one was lost) */
+	do_sql(b->db, "INSERT OR IGNORE INTO popseen(account, heal) VALUES(?1, 1)", acct, 0, 0, 0);
+	good = store_commit(b->db) && good;
 	gint64 inbox = role_box(b, ROLE_INBOX), sent = role_box(b, ROLE_SENT);
+	guint aside = b->aside;
+	good = leave_aside(b) && good;
 
-	g_mutex_lock(&taking);
-	gboolean whole = TRUE;
-	guint taken = 0;
-	GArray *files = g_array_new(FALSE, FALSE, sizeof(guint32));
-	whole = list_files(acct, ".eml", files);
-	GArray *rows = uids_from(b->db, ALL_UIDS, acct, &whole), *missing = g_array_new(FALSE, FALSE, sizeof(guint32));
-	guint32 top = 0;
-	for (guint i = 0; i < files->len; i++)
-		top = MAX(top, g_array_index(files, guint32, i));
-	g_array_append_vals(missing, rows->data, rows->len);
+	gboolean whole = TRUE, heal = ask_sql(b->db, "SELECT heal FROM popseen WHERE account=?1", acct, 0, 0, 0) != 0, strays = FALSE;
+	GArray *files = g_array_new(FALSE, FALSE, sizeof(guint32)), *others = g_array_new(FALSE, FALSE, sizeof(guint32));
+	whole = list_files(acct, NULL, ".eml", files);
+	list_files(acct, ASIDE, NULL, others);
+	list_files(acct, FOUND, NULL, others);
+	GArray *rows = uids_from(b->db, ALL_UIDS, acct, &whole);
+	/* (also of those that aren't in the list any more: the server may still have them) */
+	GArray *missing = uids_from(b->db, "SELECT uid FROM popped WHERE account=? AND uid>0 AND lost=0 AND part!=-2", acct, &whole);
+	/* no number is given out that anything has or had, wherever that's known from */
+	const GArray *const HAVE[] = {files, others, rows};
+	guint32 top = (guint32)ask_sql(b->db, "SELECT MAX(uid) FROM popped NOT INDEXED WHERE account=?1", acct, 0, 0, 0);
+	for (gsize k = 0; k < G_N_ELEMENTS(HAVE); k++)
+		for (guint i = 0; i < HAVE[k]->len; i++)
+			top = MAX(top, g_array_index(HAVE[k], guint32, i));
 	drop_known(missing, files);
 	store_begin(b->db);
 	do_sql(b->db, "UPDATE folders SET uidnext=MAX(uidnext, ?2) WHERE account=?1 AND role=1", acct, (gint64)top + 1, 0, 0);
-	if (whole) {
-		do_sql(b->db, "UPDATE popped SET lost=0 WHERE account=?1 AND lost!=0", acct, 0, 0, 0);
-		for (guint i = 0; i < missing->len; i++)
-			do_sql(b->db, "UPDATE popped SET lost=1 WHERE account=?1 AND uid=?2", acct, g_array_index(missing, guint32, i), 0, 0);
-	}
-	store_commit(b->db);
+	/* (they're lost until they have been fetched again: one that's bad has a file) */
+	for (guint i = 0; whole && i < missing->len; i++)
+		do_sql(b->db, "UPDATE popped SET lost=1 WHERE account=?1 AND uid=?2", acct, g_array_index(missing, guint32, i), 0, 0);
+	good = store_commit(b->db) && good;
 	drop_known(files, rows);
 	if (b->copy_uid) {              /* (still to be written down: keep_copy) */
 		GArray *copy = g_array_new(FALSE, FALSE, sizeof(guint32));
@@ -969,13 +1257,18 @@ gboolean popbox_prepare(PopBox *b, gboolean (*go_on)(gpointer u), gpointer u)
 		rows = uids_from(b->db, "SELECT uid FROM msgs NOT INDEXED WHERE folder IN (SELECT id FROM folders WHERE account=?)", acct, &whole);
 		drop_known(files, rows);
 	}
-	if (whole && files->len && inbox && sent)
-		taken = take_strays(b, files, inbox, sent, go_on, u);
+	if (whole && files->len && inbox && sent) {
+		good = take_strays(b, files, inbox, sent, go_on, u) && good;
+		strays = TRUE;
+	}
 	g_array_unref(files);
+	g_array_unref(others);
 	g_array_unref(rows);
 	g_array_unref(missing);
+	good = good && whole && inbox && sent;
+	good = store_show_hidden(b->db, acct) && good;
 	/* after a store that was damaged: of some messages it may not be known any more that they were fetched */
-	if (whole && ask_sql(b->db, "SELECT heal FROM popseen WHERE account=?1", acct, 0, 0, 0)) {
+	if (whole && heal) {
 		rows = uids_from(b->db, "SELECT m.uid FROM msgs m, folders f WHERE f.account=?1 AND m.folder=f.id AND m.uid<4026531840"
 					" AND NOT EXISTS (SELECT 1 FROM popped p WHERE p.account=?1 AND p.uid=m.uid)", acct, &whole);
 		for (guint i = 0; i < rows->len && go_on(u); i++) {
@@ -985,12 +1278,37 @@ gboolean popbox_prepare(PopBox *b, gboolean (*go_on)(gpointer u), gpointer u)
 				g_bytes_unref(raw);
 			}
 		}
+		g_array_unref(rows);
+		whole = recount(b) && whole;
 		if (whole && go_on(u))
 			do_sql(b->db, "UPDATE popseen SET heal=0 WHERE account=?1", acct, 0, 0, 0);
-		g_array_unref(rows);
+		good = good && whole;
+	} else if (strays || b->aside != aside) {
+		good = recount(b) && good;
 	}
 	g_mutex_unlock(&taking);
-	return taken > 0;
+	return good || !go_on(u) || cant_read(err);
+}
+
+/* What has been put aside, for whoever's at the computer to know: the first line says it, the next one more. NULL: nothing (else).
+ * Each is said once. */
+char *popbox_told(PopBox *b)
+{
+	gboolean aside = b->aside > 0;
+	guint *n = aside ? &b->aside : &b->apart;
+	if (!*n)
+		return NULL;
+	char *d = dir_in(b->a->id, aside ? ASIDE : FOUND);
+	char *more = g_strdup_printf(aside ? _("That’s what made Mail stop the last time. Nothing was deleted, here or on the mail server. The folder is %s")
+					   : _("These are second copies of messages you have, or what was left of damaged messages that came again. "
+					       "Mail deletes them after 30 days. The folder is %s"), d);
+	const char *say = aside ? (*n == 1 ? _("Mail has put a message aside that it can’t read.") : _("Mail has put some messages aside that it can’t read."))
+				: *n == 1 ? _("Mail has put a file aside.") : _("Mail has put some files aside.");
+	char *t = g_strconcat(say, "\n", more, NULL);
+	*n = 0;
+	g_free(more);
+	g_free(d);
+	return t;
 }
 
 /* ---- Changes made here ---- */
@@ -1047,16 +1365,17 @@ static gboolean keep_copy(PopBox *b, const Op *o, GArray *folders, GArray *gone,
 {
 	gint64 box = role_box(b, o->role);
 	/* (if the store couldn't take it the last time, its file is there, and isn't written under yet another number) */
-	guint32 uid = b->copy_uid && b->copy_op == o->id ? b->copy_uid : box && o->raw ? new_uids(b, 1) : 0;
+	gboolean again = b->copy_uid && b->copy_op == o->id && have_file(b->a->id, b->copy_uid) == 1;
+	guint32 uid = again ? b->copy_uid : box && o->raw ? new_uids(b, 1) : 0;
 	if (!uid || !box || !o->raw)
 		return disk_error(err);
 	gsize n;
 	const char *d = g_bytes_get_data(o->raw, &n);
-	int fd = new_file(b->a->id, uid);
-	gboolean ok = fd >= 0 && write_all(fd, d ? d : "", n) && fsync(fd) == 0;
+	int fd = again ? -1 : new_file(b->a->id, uid);
+	gboolean ok = again || (fd >= 0 && write_all(fd, d ? d : "", n) && fsync(fd) == 0);
 	if (fd >= 0)
 		ok = close(fd) == 0 && ok;
-	ok = ok && name_file(b->a->id, uid, uid);
+	ok = ok && (again || name_file(b->a->id, uid, uid));
 	if (ok) {
 		b->copy_op = o->id;
 		b->copy_uid = uid;
@@ -1286,7 +1605,7 @@ typedef struct {
 	int told;               /* the server was told to remove it, and has said goodbye to that so often, less one */
 	gboolean telling;       /* ...on this visit */
 	gboolean lost;          /* its file isn't here, though it should be */
-	gboolean part;          /* it came shorter than the server says it is: what's there may be all there is of it */
+	int part;               /* PART_...: not all of it may be here */
 	int day;                /* popseen's days when it came */
 	guint num;              /* its number on the server on this visit, by its name there */
 	gboolean sure;          /* ...and by a look at the message itself */
@@ -1299,11 +1618,15 @@ typedef struct {
 	gint64 size;
 	Had *same;              /* the one it should be, by its name */
 	Had *is;                /* the one it is */
-	guint32 uid;
+	guint32 uid, to;        /* its file, and the number it gets in the end */
 	int fd;
-	gint64 got, bare, row;  /* bytes that came, and line ends without a CR among them */
+	gint64 got, row;        /* bytes that came, */
+	gint64 ends, bare;      /* the line ends among them, and those without a CR */
 	char last;
-	gboolean part;
+	int part;               /* PART_... */
+	gboolean named, renew;  /* its file has its name; it's more than what was here of it */
+	gboolean check;         /* only whether the server's names are still right */
+	gboolean again;         /* a part of it is here: only to see whether there's more now */
 	GString *top;
 	char head[ID_LEN], whole[ID_LEN];
 	gboolean settled;
@@ -1333,7 +1656,11 @@ typedef struct {
 	gint64 newest;                  /* when the newest message of all came there */
 	gboolean look;                  /* the whole list is to be gone through */
 	gboolean bad;                   /* ...and the next time again: a file here isn't good any more */
-	int parts;                      /* messages that came shorter than they are */
+	int parts, unsure;              /* messages that came a good deal shorter than they are; that may be whole or not */
+	int little;                     /* how many are here that came a little shorter, */
+	gboolean parts_too;             /* and whether it's time to ask for such again */
+	gboolean asked;                 /* one that came in part was asked for again: once in a visit is enough */
+	GPtrArray *old;                 /* strings that some of the tables may still use */
 } Visit;
 
 static void had_free(gpointer p)
@@ -1399,10 +1726,12 @@ static gboolean begin_visit(Visit *v, GError **err)
 			sqlite3_bind_text(u, 2, server, -1, SQLITE_TRANSIENT);
 			store_run(u);
 			sqlite3_finalize(u);
-			/* (another server's names, or another user's, say nothing: the messages themselves are compared) */
+			/* (another server's names, or another user's, say nothing: the messages themselves are compared. What was fetched
+			 * from the one before isn't forgotten after REMEMBER: there may be a way back to it) */
 			if (was) {
 				dbg("%s: its server or its user is another one", a->id);
-				do_sql(b->db, "UPDATE popped SET uidl=NULL, told=0, gone=CASE WHEN gone>0 THEN gone ELSE ?2 END WHERE account=?1", a->id, MAX(now, 1), 0, 0);
+				do_sql(b->db, "UPDATE popped SET uidl=NULL, told=0, gone=CASE WHEN gone>0 THEN gone ELSE ?2 END WHERE account=?1", a->id,
+				       MAX(now, 1) + EARLIER_SERVER, 0, 0);
 				v->look = TRUE;
 			}
 		}
@@ -1426,13 +1755,13 @@ static gboolean due(Visit *v)
 	sqlite3 *db = v->b->db;
 	gint64 now = now_s(), days = (gint64)a->pop_days * DAY;
 	if (!a->pop_leave)
-		return ask_sql(db, "SELECT EXISTS (SELECT 1 FROM popped WHERE account=?1 AND gone=0 AND part=0 AND uidl IS NOT NULL AND told<" TOLD_OFTEN ")", a->id, 0, 0, 0);
+		return ask_sql(db, "SELECT EXISTS (SELECT 1 FROM popped WHERE account=?1 AND gone=0 AND (part=0 OR uid=0) AND uidl IS NOT NULL AND told<" TOLD_OFTEN ")", a->id, 0, 0, 0);
 	if (a->pop_days > 0 && now > NO_CLOCK &&
-	    ask_sql(db, "SELECT EXISTS (SELECT 1 FROM popped WHERE account=?1 AND gone=0 AND at<=?2 AND at>0 AND part=0 AND uidl IS NOT NULL AND told<" TOLD_OFTEN
+	    ask_sql(db, "SELECT EXISTS (SELECT 1 FROM popped WHERE account=?1 AND gone=0 AND at<=?2 AND at>0 AND (part=0 OR uid=0) AND uidl IS NOT NULL AND told<" TOLD_OFTEN
 			" AND (at<=?3 OR day<=?4))", a->id, now - days, v->newest - days, v->days - a->pop_days))
 		return TRUE;
 	return a->pop_follow &&
-	       ask_sql(db, "SELECT EXISTS (SELECT 1 FROM popped WHERE account=?1 AND gone=0 AND part=0 AND uidl IS NOT NULL AND told<" TOLD_OFTEN " AND (uid=0 OR"
+	       ask_sql(db, "SELECT EXISTS (SELECT 1 FROM popped WHERE account=?1 AND gone=0 AND (part=0 OR uid=0) AND uidl IS NOT NULL AND told<" TOLD_OFTEN " AND (uid=0 OR"
 			   " uid IN (SELECT m.uid FROM msgs m, folders f WHERE f.account=?1 AND f.role=5 AND m.folder=f.id)))", a->id, 0, 0, 0);
 }
 
@@ -1496,6 +1825,38 @@ static Had *find_loose(GHashTable *t, const char *id, gint64 size)
 			return h;
 	}
 	return NULL;
+}
+
+/* Is H to be fetched once more, because not all of it came? At the next visits, then once in LOOK_AGAIN, and not for ever. */
+static gboolean ask_again(const Visit *v, const Had *h)
+{
+	int times = h->part % PART_LITTLE;
+	return h->uid && h->part > 0 && times < PART_MOST && (h->part < PART_LITTLE || v->little <= LITTLE_MOST) && (times < TROUBLE_MOST || v->parts_too)
+	       && !v->asked;
+}
+
+static int count_little(const Visit *v)
+{
+	int n = 0;
+	for (guint i = 0; i < v->had->len; i++) {
+		const Had *h = v->had->pdata[i];
+		n += h->uid && h->part > PART_LITTLE;
+	}
+	return n;
+}
+
+/* H came again, and is as it was: so PART goes for it, once more. */
+static void still_part(Visit *v, Had *h, int part)
+{
+	if (part > 0)
+		part += h->part > 0 ? MIN(h->part % PART_LITTLE, PART_MOST - 1) : 0;
+	if (part == h->part || h->part == PART_ASIDE)
+		return;
+	if (!store_begin(v->b->db))
+		return;
+	do_sql(v->b->db, "UPDATE popped SET part=?2 WHERE id=?1", NULL, h->id, part, 0);
+	if (store_commit(v->b->db))
+		h->part = part;
 }
 
 /* It's one that was fetched before: under this name now. */
@@ -1584,6 +1945,18 @@ static int troubled(Visit *v, const Want *w)
 	return n;
 }
 
+/* H was fetched again. Does it keep its number? Not if its place in the list is gone (then it's as good as new), nor if another
+ * message has that number too. -1: that can't be read. */
+static int keeps_number(PopBox *b, const Had *h)
+{
+	gboolean failed = FALSE;
+	sqlite3_stmt *s = with(b->db, "SELECT EXISTS (SELECT 1 FROM msgs m, folders f WHERE f.account=?1 AND m.folder=f.id AND m.uid=?2)"
+				      " AND NOT EXISTS (SELECT 1 FROM popped WHERE account=?1 AND uid=?2 AND id!=?3)", b->a->id, h->uid, h->id, 0);
+	int keeps = store_row(s, &failed) && sqlite3_column_int(s, 0);
+	sqlite3_finalize(s);
+	return failed ? -1 : keeps;
+}
+
 /* All that has come whole, on the disk and then in the store. FALSE: it isn't, and it's as if it hadn't been fetched. */
 static gboolean save_batch(Visit *v, GError **err)
 {
@@ -1606,10 +1979,14 @@ static gboolean save_batch(Visit *v, GError **err)
 	}
 	for (guint i = 0; ok && i < n; i++) {
 		Want *w = v->batch->pdata[i];
-		ok = name_file(acct, w->uid, w->is ? w->is->uid : w->uid);
+		int keeps = w->is ? keeps_number(b, w->is) : 0;
+		w->to = keeps > 0 ? w->is->uid : w->uid;
+		/* (what's there of one that was bad, or not all of it: nothing is written over it) */
+		ok = keeps >= 0 && (w->to == w->uid || !have_file(acct, w->to) || put_apart(b, w->to));
+		ok = ok && (w->named = name_file(acct, w->uid, w->to));
 	}
 	ok = ok && sync_names(acct);
-	GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+	GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64)), *boxes = g_array_new(FALSE, FALSE, sizeof(gint64));
 	char **texts = g_new0(char *, n + 1);
 	gint64 *at = g_new0(gint64, n), newest = v->newest;
 	store_durable(b->db, TRUE);
@@ -1617,26 +1994,46 @@ static gboolean save_batch(Visit *v, GError **err)
 		gint64 now = now_s();
 		for (guint i = 0; i < n; i++) {
 			Want *w = v->batch->pdata[i];
-			if (w->is) {            /* (one whose file was missing) */
-				do_sql(b->db, "UPDATE popped SET lost=0 WHERE id=?1", NULL, w->is->id, 0, 0);
-				continue;
-			}
-			GBytes *raw = popbox_read(acct, w->uid);
-			gint64 id = raw ? store_add_here(b->db, v->inbox, w->uid, 0, raw, came_at(raw), &texts[i]) : 0, came = raw ? received_at(raw) : 0;
-			if (!id) {
-				ok = FALSE;
-			} else {
-				g_array_append_val(ids, id);
-				if (w->same && !w->same->num)   /* (that name was another message's before) */
-					do_sql(b->db, "UPDATE popped SET uidl=NULL, gone=?2 WHERE id=?1", NULL, w->same->id, now, 0);
-				at[i] = remember(b, w->uidl, w->size, w->head, w->whole, w->uid, came, w->part);
-				w->row = sqlite3_last_insert_rowid(b->db);
+			gboolean here = w->is && w->to == w->is->uid;
+			if (!here || w->renew) {
+				GBytes *raw = popbox_read(acct, w->to);
+				gint64 id = 0, came = 0, box = v->inbox;
+				reading(b, w->to);
+				if (raw && here)
+					id = store_renew_here(b->db, acct, w->to, raw, came_at(raw), &box, &texts[i]);
+				else if (raw)
+					id = store_add_here(b->db, v->inbox, w->to, 0, raw, came_at(raw), &texts[i]);
+				came = raw ? received_at(raw) : 0;
+				if (raw)
+					g_bytes_unref(raw);
+				if (!id) {
+					ok = FALSE;
+					continue;
+				}
+				if (here)
+					touched(boxes, box);
+				else
+					g_array_append_val(ids, id);
+				if (!w->is) {
+					if (w->same && !w->same->num)   /* (that name was another message's before) */
+						do_sql(b->db, "UPDATE popped SET uidl=NULL, gone=?2 WHERE id=?1", NULL, w->same->id, now, 0);
+					at[i] = remember(b, w->uidl, w->size, w->head, w->whole, w->to, came, w->part);
+					w->row = sqlite3_last_insert_rowid(b->db);
+				}
 				if (came <= now + DAY)  /* (one from the future says nothing about today) */
 					newest = MAX(newest, came);
 			}
-			if (raw)
-				g_bytes_unref(raw);
+			if (w->is) {            /* (one whose file was missing or bad, or not all of it) */
+				if (w->part > 0 && w->is->part > 0)
+					w->part += MIN(w->is->part % PART_LITTLE, PART_MOST - 1);
+				sqlite3_stmt *s = with(b->db, "UPDATE popped SET uid=?2, lost=0, part=?3, head=?4, whole=?5 WHERE id=?1", NULL, w->is->id, w->to, w->part);
+				sqlite3_bind_text(s, 4, w->head, -1, SQLITE_TRANSIENT);
+				sqlite3_bind_text(s, 5, w->whole, -1, SQLITE_TRANSIENT);
+				store_run(s);
+				sqlite3_finalize(s);
+			}
 		}
+		reading(b, 0);
 		if (ok) {
 			store_folder_grew(b->db, v->inbox, ids->len);
 			do_sql(b->db, "UPDATE popseen SET newest=?2 WHERE account=?1", acct, newest, 0, 0);
@@ -1653,31 +2050,39 @@ static gboolean save_batch(Visit *v, GError **err)
 		Want *w = v->batch->pdata[i];
 		if (!ok) {
 			remove_file(acct, w->uid, TRUE);
-			if (!w->is && !v->cut)
+			if (w->named && w->to == w->uid)
 				remove_file(acct, w->uid, FALSE);
 			continue;
 		}
 		w->settled = TRUE;
-		if (w->is) {
-			w->is->lost = FALSE;
-			continue;
+		Had *h = w->is;
+		if (!h) {
+			h = g_new0(Had, 1);
+			h->id = w->row;
+			h->size = w->size;
+			h->at = at[i];
+			h->day = v->days;
+			h->uidl = g_strdup(w->uidl);
+			h->num = w->num;
+			h->sure = TRUE;
+			if (w->same && !w->same->num)
+				w->same->gone = now_s();
+			g_ptr_array_add(v->had, h);
+			v->saved++;
+			v->parts += w->part > 0 && w->part < PART_LITTLE;
+			v->unsure += w->part < 0 || w->part > PART_LITTLE;
+		} else {
+			/* (what it was known by is in the tables of this visit still) */
+			g_ptr_array_add(v->old, h->head);
+			g_ptr_array_add(v->old, h->whole);
+			h->head = g_strdup(w->head);
+			h->whole = g_strdup(w->whole);
 		}
-		Had *h = g_new0(Had, 1);
-		h->id = w->row;
-		h->size = w->size;
-		h->at = at[i];
-		h->day = v->days;
+		h->uid = w->to;
 		h->part = w->part;
-		h->uidl = g_strdup(w->uidl);
-		h->uid = w->uid;
-		h->num = w->num;
-		h->sure = TRUE;
-		if (w->same && !w->same->num)
-			w->same->gone = now_s();
-		g_ptr_array_add(v->had, h);
-		v->saved++;
-		v->parts += w->part;
-		words_put(b, w->uid, texts[i] ? texts[i] : "");
+		h->lost = FALSE;
+		if (!w->is || w->renew || texts[i])
+			words_put(b, w->to, texts[i] ? texts[i] : "");
 	}
 	if (!ok)
 		g_mutex_unlock(&taking);
@@ -1687,9 +2092,15 @@ static gboolean save_batch(Visit *v, GError **err)
 	g_free(at);
 	g_ptr_array_set_size(v->batch, 0);
 	v->batch_bytes = 0;
-	if (ok && v->w->arrived)
+	if (ok && v->w->arrived) {
+		GArray *none = g_array_new(FALSE, FALSE, sizeof(gint64));
 		v->w->arrived(v->inbox, ids, v->w->u);
+		for (guint i = 0; i < boxes->len; i++)
+			v->w->arrived(g_array_index(boxes, gint64, i), none, v->w->u);
+		g_array_unref(none);
+	}
 	g_array_unref(ids);
+	g_array_unref(boxes);
 	return ok || v->cut || disk_error(err);
 }
 
@@ -1698,8 +2109,10 @@ static gboolean save_batch(Visit *v, GError **err)
 static gboolean to_file(const char *d, gsize n, gpointer u, GError **err)
 {
 	Want *w = u;
-	for (const char *p = d; (p = memchr(p, '\n', (gsize)(d + n - p))); p++)
+	for (const char *p = d; (p = memchr(p, '\n', (gsize)(d + n - p))); p++) {
+		w->ends++;
 		w->bare += (p > d ? p[-1] : w->last) != '\r';
+	}
 	if (n)
 		w->last = d[n - 1];
 	w->got += (gint64)n;
@@ -1742,6 +2155,19 @@ static gboolean in_turn(Visit *v, PopVerb verb, GPtrArray *wants, gboolean (*tak
 	return TRUE;
 }
 
+/* The headers TOP are those of another message than H, and H's name is on them. Another letter, too? (Some servers change a
+ * message's headers each time they send it, and that isn't a reason to have it twice.) Only if both have an ID. */
+static gboolean another_letter(Visit *v, const Had *h, const GString *top)
+{
+	char *is = mime_header(top->str, top->len, "Message-ID");
+	sqlite3_stmt *s = with(v->b->db, "SELECT m.msgid FROM msgs m, folders f WHERE f.account=?1 AND m.folder=f.id AND m.uid=?2", v->b->a->id, h->uid, 0, 0);
+	const char *was = store_row(s, &v->unread) ? (const char *)sqlite3_column_text(s, 0) : NULL;
+	gboolean yes = is && *is && was && *was && !strstr(is, was);
+	sqlite3_finalize(s);
+	g_free(is);
+	return yes;
+}
+
 /* By its headers: is it one we have? */
 static gboolean take_top(Visit *v, Want *w, gboolean *enough, GError **err)
 {
@@ -1753,10 +2179,18 @@ static gboolean take_top(Visit *v, Want *w, gboolean *enough, GError **err)
 		ids_of(w->top->str, w->top->len, w->head, whole);
 		Had *h = w->same && load_ids(v, w->same) && w->same->size == w->size && !g_strcmp0(w->same->head, w->head) ? w->same
 			 : find_loose(v->heads, w->head, w->size);
-		/* (one whose file is missing has to come whole) */
-		if (h && !h->lost)
+		if (w->check && h != w->same && !another_letter(v, w->same, w->top)) {
+			h = w->same;
+		} else if (w->check && h != w->same) {
+			dbg("%s: its name for message %u was another one's before", v->b->a->id, w->num);
+			v->m->doubt = v->anew = TRUE;
+		}
+		/* (one whose file is missing has to come whole, and so has one that came in part) */
+		if (h && !h->lost && !ask_again(v, h))
 			is_known(v, w, h);
-		*enough = pop_doubtful(v->p) || ((!h || (v->numbers && h != w->same)) && names_moved(v, w, w->head));
+		*enough = pop_doubtful(v->p) || v->anew || ((!h || (v->numbers && h != w->same)) && names_moved(v, w, w->head));
+	} else if (w->check && pop_usable(v->p)) {
+		is_known(v, w, w->same);        /* (nothing speaks against it) */
 	}
 	g_string_free(w->top, TRUE);
 	w->top = NULL;
@@ -1770,6 +2204,60 @@ static gboolean take_top(Visit *v, Want *w, gboolean *enough, GError **err)
 	}
 	g_clear_error(&e);              /* (no TOP for this one: it's fetched) */
 	return TRUE;
+}
+
+/* Has all of it come? The end may be a proper one, though the server couldn't read its own file to the end: so it has to be as long
+ * as the server's list says. Some count the line ends as they send them, some two bytes for each and some one, whatever they send;
+ * and some put one more line end after the message than they have counted. -> popped.part */
+static int came_whole(const Want *w)
+{
+	const gint64 most = w->got + w->bare, counts[] = {w->got, most, w->got - (w->ends - w->bare)};
+	if (!w->got)
+		return 1;
+	if (w->size < 0)
+		return PART_UNSURE;
+	for (gsize i = 0; i < G_N_ELEMENTS(counts); i++)
+		if (w->size <= counts[i] && w->size >= counts[i] - 2)
+			return 0;
+	return w->size < most ? PART_UNSURE : most * 10 < w->size * 9 ? 1 : PART_LITTLE + 1;
+}
+
+/* One of ours that came only in part (or may have), and has these headers. */
+static Had *find_part(Visit *v, const Want *w)
+{
+	if (w->same && w->same->uid && w->same->part && w->same->part != PART_ASIDE && load_ids(v, w->same) && !g_strcmp0(w->same->head, w->head))
+		return w->same;
+	GPtrArray *a = v->heads ? g_hash_table_lookup(v->heads, w->head) : NULL;
+	for (guint i = 0; a && i < a->len; i++) {
+		Had *h = a->pdata[i];
+		if (!h->num && h->uid && h->part > 0)
+			return h;
+	}
+	return NULL;
+}
+
+/* Is H's file here, and is it still what it was when it came? */
+static gboolean file_good(Visit *v, Had *h)
+{
+	char head[ID_LEN], whole[ID_LEN];
+	GBytes *raw = load_ids(v, h) ? popbox_read(v->b->a->id, h->uid) : NULL;
+	gsize n = 0;
+	const char *d = raw ? g_bytes_get_data(raw, &n) : NULL;
+	if (raw)
+		ids_of(d ? d : "", n, head, whole);
+	gboolean good = raw && !strcmp(whole, h->whole);
+	if (raw)
+		g_bytes_unref(raw);
+	return good;
+}
+
+static gint64 bytes_here(const char *acct, guint32 uid)
+{
+	struct stat st;
+	char *f = file_of(acct, uid, FALSE);
+	gint64 n = lstat(f, &st) == 0 ? (gint64)st.st_size : -1;
+	g_free(f);
+	return n;
 }
 
 static gboolean take_message(Visit *v, Want *w, gboolean *enough, GError **err)
@@ -1788,13 +2276,13 @@ static gboolean take_message(Visit *v, Want *w, gboolean *enough, GError **err)
 	w->fd = new_file(acct, w->uid);
 	if (w->fd < 0)
 		return disk_error(err);
-	w->got = w->bare = 0;
+	w->got = w->ends = w->bare = 0;
 	w->last = 0;
 	gboolean ok = pop_take_message(v->p, to_file, w, &e);
-	/* Has all of it come? The end may be a proper one, though the server couldn't read its own file to the end. It says how long the
-	 * message is, by lines that end in CR LF (more or less, with some: only what's a good deal shorter counts). */
-	w->part = w->size < 0 ? !w->got : (w->got + w->bare) * 10 < w->size * 9;
-	if (ok && w->part && (!w->got || (w->got < w->size / 2 && troubled(v, w) < TROUBLE_MOST - 1))) {
+	w->part = came_whole(w);
+	/* (a part of it is here: it's no trouble if there isn't more yet) */
+	gboolean some = w->same && w->same->uid && w->same->part > 0;
+	if (ok && !some && (!w->got || (w->part == 1 && w->got < w->size / 2 && troubled(v, w) < TROUBLE_MOST - 1))) {
 		/* (most of it is missing: perhaps it's better the next time) */
 		in_trouble(v, w, _("The server sent only a part of it."));
 	} else if (ok) {
@@ -1810,6 +2298,8 @@ static gboolean take_message(Visit *v, Want *w, gboolean *enough, GError **err)
 		}
 		g_bytes_unref(m);
 		Had *h = w->same && load_ids(v, w->same) && !g_strcmp0(w->same->whole, w->whole) ? w->same : find_loose(v->wholes, w->whole, -1);
+		if (!h && (h = find_part(v, w)))
+			w->renew = TRUE;
 		if (v->unread) {
 			remove_file(acct, w->uid, TRUE);
 			return cant_read(err);
@@ -1818,7 +2308,17 @@ static gboolean take_message(Visit *v, Want *w, gboolean *enough, GError **err)
 			is_known(v, w, h);
 		if (!h || (v->numbers && h != w->same))
 			names_moved(v, w, w->whole);
-		if (!v->anew && (!h || h->lost)) {
+		if (h && h->lost && !w->renew && file_good(v, h)) {
+			do_sql(b->db, "UPDATE popped SET lost=0 WHERE id=?1", NULL, h->id, 0, 0);
+			h->lost = FALSE;
+		}
+		if (h && h->lost)               /* (what the list says of it may be from a bad file too) */
+			w->renew = TRUE;
+		/* (of one that's here in part: this one, if it's more) */
+		gboolean save = !h || h->lost || (w->renew && h->num && (!w->part || w->got > bytes_here(acct, h->uid)));
+		if (h && !save)
+			still_part(v, h, w->part);
+		if (!v->anew && save) {
 			if (!v->batch->len)
 				v->batch_since = g_get_monotonic_time();
 			g_ptr_array_add(v->batch, w);
@@ -1887,24 +2387,23 @@ static gboolean take_look(Visit *v, Want *w, gboolean *enough, GError **err)
 	return !v->unread || cant_read(err);
 }
 
-/* Is H's file here, and can it be read, and is it still what it was when it came? (Read once more, all of it, before the only other
- * one is removed: files go bad, and disks.) Deleted here by hand, it needn't be. */
+/* Is H here for good? Its file can be read, and is still what it was when it came (read once more, all of it, before the only other
+ * one is removed: files go bad, and disks); and it's in the list, or nobody would know of it. Deleted here by hand, it needn't be. */
 static gboolean safely_here(Visit *v, Had *h)
 {
 	if (!h->uid)
 		return TRUE;
-	if (h->lost || !load_ids(v, h))
+	if (h->lost)
 		return FALSE;
-	char head[ID_LEN], whole[ID_LEN];
-	GBytes *raw = popbox_read(v->b->a->id, h->uid);
-	gsize n = 0;
-	const char *d = raw ? g_bytes_get_data(raw, &n) : NULL;
-	if (raw)
-		ids_of(d ? d : "", n, head, whole);
-	gboolean good = raw && !strcmp(whole, h->whole);
-	if (raw)
-		g_bytes_unref(raw);
-	if (!good) {
+	sqlite3_stmt *s = with(v->b->db, "SELECT COUNT(*) FROM msgs m, folders f WHERE f.account=?1 AND m.folder=f.id AND m.uid=?2", v->b->a->id, h->uid, 0, 0);
+	gboolean listed = store_row(s, &v->unread) && sqlite3_column_int(s, 0) > 0;
+	sqlite3_finalize(s);
+	if (!listed) {
+		dbg("%s: message %u isn't in the list", v->b->a->id, h->uid);
+		return FALSE;
+	}
+	gboolean good = file_good(v, h);
+	if (!good && !v->unread) {
 		dbg("%s: the file of message %u isn't what it was", v->b->a->id, h->uid);
 		is_lost(v->b, h->uid);
 		h->lost = v->bad = TRUE;
@@ -1938,7 +2437,7 @@ static gboolean remove_there(Visit *v, GError **err)
 	GPtrArray *look = g_ptr_array_new();
 	for (guint i = 0; i < v->had->len && !v->more; i++) {
 		Had *h = v->had->pdata[i];
-		if (!h->num || h->told >= TELL_MOST || h->part)
+		if (!h->num || h->told >= TELL_MOST || (h->part && h->uid))
 			continue;
 		gboolean time = a->pop_days > 0 && clock && h->at > 0 && h->at <= now - days && (h->at <= v->newest - days || h->day <= v->days - a->pop_days);
 		gboolean here = trash && (!h->uid || g_hash_table_contains(trash, GUINT_TO_POINTER(h->uid)));
@@ -2003,8 +2502,9 @@ static gboolean only_numbers(guint count, GPtrArray *names)
 }
 
 /* What the server has against what's been fetched: WANTS gets what isn't known, or isn't sure. No comparison is made twice, so
- * a mailbox of many thousands is a matter of its length. FALSE: what's been fetched can't be read. */
-static gboolean compare(Visit *v, guint count, GPtrArray *names, GArray *sizes)
+ * a mailbox of many thousands is a matter of its length. EMPTY: the server says that there's nothing at all. FALSE: what's been
+ * fetched can't be read. */
+static gboolean compare(Visit *v, guint count, gboolean empty, GPtrArray *names, GArray *sizes)
 {
 	PopBox *b = v->b;
 	const char *acct = b->a->id;
@@ -2015,7 +2515,7 @@ static gboolean compare(Visit *v, guint count, GPtrArray *names, GArray *sizes)
 			g_hash_table_insert(by_name, h->uidl, h);
 	}
 	gboolean unsure = FALSE;
-	Had *last = NULL;
+	Had *last = NULL, *seen = NULL;
 	v->numbers = only_numbers(count, names);
 	for (guint n = 1; n <= count; n++) {
 		const char *uidl = names && n <= names->len ? names->pdata[n - 1] : NULL;
@@ -2024,9 +2524,10 @@ static gboolean compare(Visit *v, guint count, GPtrArray *names, GArray *sizes)
 		if (uidl && !g_hash_table_add(twice, (gpointer)uidl))
 			uidl = NULL;
 		Had *h = uidl ? g_hash_table_lookup(by_name, uidl) : NULL;
-		if (h && !v->m->doubt && !h->gone && !h->told && !h->lost && (h->size == size || h->size < 0 || size < 0)) {
+		if (h && !v->m->doubt && !h->gone && !h->told && !h->lost && !ask_again(v, h) && (h->size == size || h->size < 0 || size < 0)) {
 			h->num = n;
 			last = h;
+			seen = h->uid && !h->part ? h : seen;
 			continue;
 		}
 		Want *w = g_new0(Want, 1);
@@ -2035,18 +2536,24 @@ static gboolean compare(Visit *v, guint count, GPtrArray *names, GArray *sizes)
 		w->size = size;
 		w->same = h;
 		w->fd = -1;
+		w->again = h && !v->m->doubt && !h->lost && h->size == size && ask_again(v, h);
 		unsure = TRUE;
 		g_ptr_array_add(v->wants, w);
 	}
 	/* Names that are only numbers: the last one that's known is looked at. If it's still the same message, none before it has gone,
-	 * and they all are; if not, names_moved. */
-	if (v->numbers && last) {
+	 * and they all are; if not, names_moved. With other names, too, the last one is looked at, if TOP will do: a server may give a
+	 * name again, or go by the message's place, and when the sizes are alike as well nothing else would show it. */
+	gboolean check = !v->numbers && seen && pop_has_top(v->p);
+	if (check)
+		last = seen;
+	if ((v->numbers && last) || check) {
 		Want *w = g_new0(Want, 1);
 		w->num = last->num;
 		w->uidl = names->pdata[last->num - 1];
 		w->size = last->size;
 		w->same = last;
 		w->fd = -1;
+		w->check = check;
 		last->num = 0;
 		unsure = TRUE;
 		g_ptr_array_add(v->wants, w);
@@ -2060,11 +2567,11 @@ static gboolean compare(Visit *v, guint count, GPtrArray *names, GArray *sizes)
 	store_begin(b->db);
 	for (guint i = 0; i < v->had->len; i++) {
 		Had *h = v->had->pdata[i];
-		if (names && h->uidl && !h->num && !h->gone && !g_hash_table_contains(asked, h)) {
+		if ((names || empty) && h->uidl && !h->num && !h->gone && !g_hash_table_contains(asked, h)) {
 			do_sql(b->db, "UPDATE popped SET gone=?2 WHERE id=?1", NULL, h->id, now, 0);
 			h->gone = now;
 		}
-		if (!h->at && now > NO_CLOCK && h->num) {       /* (the clock wasn't set when it came: its days count from now) */
+		if (!h->at && now > NO_CLOCK && (h->num || g_hash_table_contains(asked, h))) {  /* (the clock wasn't set when it came: its days count from now) */
 			do_sql(b->db, "UPDATE popped SET at=?2 WHERE id=?1", NULL, h->id, now, 0);
 			h->at = now;
 		}
@@ -2104,10 +2611,12 @@ static GPtrArray *in_order(Visit *v)
 {
 	GPtrArray *a = g_ptr_array_new();
 	guint n = v->wants->len;
-	for (int bad = 0; bad < 2; bad++)
+	/* (then those of which a part is here, the least often asked for first, and then those there was trouble with: each of them may be
+	 * the end of this connection) */
+	for (int turn = 0; turn <= PART_MOST + 1; turn++)
 		for (guint i = 0; i < n; i++) {
 			Want *w = v->wants->pdata[n > 100 ? n - 1 - i : i];
-			if (!w->settled && (troubled(v, w) > 0) == bad)
+			if (!w->settled && (troubled(v, w) > 0 ? PART_MOST + 1 : w->again ? w->same->part % PART_LITTLE : 0) == turn)
 				g_ptr_array_add(a, w);
 		}
 	return a;
@@ -2116,7 +2625,7 @@ static GPtrArray *in_order(Visit *v)
 /* Worth asking for its headers only: something of that size is known, and they'd tell. */
 static gboolean may_be_known(const Want *w, GHashTable *sizes)
 {
-	return w->size > 0 && ((w->same && w->same->size == w->size && !w->same->lost) || g_hash_table_contains(sizes, &w->size));
+	return !w->again && (w->check || (w->size > 0 && ((w->same && w->same->size == w->size && !w->same->lost) || g_hash_table_contains(sizes, &w->size))));
 }
 
 static gboolean visit(Visit *v, gboolean *again, GError **err)
@@ -2139,6 +2648,8 @@ static gboolean visit(Visit *v, gboolean *again, GError **err)
 	v->had = load_had(b);
 	if (!v->had)
 		return cant_read(err);
+	v->little = count_little(v);
+	v->parts_too = !m->parts_at || g_get_monotonic_time() - m->parts_at >= LOOK_AGAIN;
 	if (count) {
 		names = pop_uidl(v->p, &e);
 		if (!names && !pop_usable(v->p)) {
@@ -2178,7 +2689,7 @@ static gboolean visit(Visit *v, gboolean *again, GError **err)
 		guint most = MAX(names ? names->len : 0, sizes ? sizes->len : 0);
 		count = names && sizes ? most : MAX(most, MIN(count, most + 1000));
 	}
-	if (!compare(v, count, names, sizes)) {
+	if (!compare(v, count, !said, names, sizes)) {
 		if (names)
 			g_ptr_array_unref(names);
 		if (sizes)
@@ -2230,7 +2741,14 @@ static gboolean visit(Visit *v, gboolean *again, GError **err)
 		if (v->look && !v->bad)
 			do_sql(b->db, "UPDATE popseen SET look=0 WHERE account=?1", b->a->id, 0, 0, 0);
 	}
-	if (ok && !v->cut && !*again && !v->told && v->troubles == v->lasting) {
+	gboolean soon = FALSE;          /* (one that came in part is asked for again at the next visit) */
+	if (ok && !v->cut && !*again && v->parts_too)
+		m->parts_at = g_get_monotonic_time();
+	v->parts_too = v->asked = FALSE;
+	v->little = count_little(v);
+	for (guint i = 0; i < v->had->len && !soon; i++)
+		soon = ((Had *)v->had->pdata[i])->num && ask_again(v, v->had->pdata[i]);
+	if (ok && !v->cut && !*again && !v->told && v->troubles == v->lasting && !soon) {
 		m->settled = TRUE;
 		m->count = said;
 		m->size = size;
@@ -2254,13 +2772,14 @@ gboolean popbox_check(PopBox *b, PopMemory *m, const PopWatch *w, char **note, G
 		/* (what's left of messages that didn't come whole, if Mail was stopped just then) */
 		GArray *parts = g_array_new(FALSE, FALSE, sizeof(guint32));
 		g_mutex_lock(&taking);
-		list_files(b->a->id, ".part", parts);
+		list_files(b->a->id, NULL, ".part", parts);
 		for (guint i = 0; i < parts->len; i++)
 			remove_file(b->a->id, g_array_index(parts, guint32, i), TRUE);
 		g_mutex_unlock(&taking);
 		g_array_unref(parts);
 		b->tidied = TRUE;
 	}
+	gboolean asked = FALSE;
 	for (int idle = 0; ok && again && idle < 4;) {
 		again = FALSE;
 		Pop *p = account_pop_connect(b->a, err);
@@ -2269,9 +2788,10 @@ gboolean popbox_check(PopBox *b, PopMemory *m, const PopWatch *w, char **note, G
 		if (w->using)
 			w->using(p, w->u);
 		m->delay = pop_login_delay(p);
-		Visit v = {.b = b, .p = p, .m = m, .w = w, .inbox = role_box(b, ROLE_INBOX)};
+		Visit v = {.b = b, .p = p, .m = m, .w = w, .inbox = role_box(b, ROLE_INBOX), .asked = asked};
 		v.wants = g_ptr_array_new_with_free_func(want_free);
 		v.batch = g_ptr_array_new();
+		v.old = g_ptr_array_new_with_free_func(g_free);
 		ok = v.inbox ? visit(&v, &again, err) : cant_read(err);
 		if (ok && w->online)
 			w->online(pop_tls_summary(p), w->u);
@@ -2295,9 +2815,16 @@ gboolean popbox_check(PopBox *b, PopMemory *m, const PopWatch *w, char **note, G
 			*note = g_strdup_printf(v.lasting == 1 ? _("A message at %s couldn’t be fetched: %s") : _("Some messages at %s couldn’t be fetched: %s"),
 						b->a->imap_host, v.trouble);
 		if (note && v.parts && !*note)
-			*note = g_strdup_printf(v.parts == 1 ? _("A message at %s came shorter than it should be. Mail keeps what came, and leaves the message on the server.")
-							     : _("Some messages at %s came shorter than they should be. Mail keeps what came, and leaves them on the server."),
+			*note = g_strdup_printf(v.parts == 1 ? _("A message at %s came shorter than it should be. Mail keeps what came, and will ask for the rest again. Until then the message stays on the server.")
+							     : _("Some messages at %s came shorter than they should be. Mail keeps what came, and will ask for the rest again. Until then they stay on the server."),
 						b->a->imap_host);
+		/* (it matters only where messages are to be removed) */
+		if (note && v.unsure && !*note && (!b->a->pop_leave || b->a->pop_days > 0 || b->a->pop_follow))
+			*note = g_strdup_printf(v.unsure == 1 ? _("Mail can’t be sure that a message at %s came whole, so it leaves it on the server as well.")
+							      : _("Mail can’t be sure that some messages at %s came whole, so it leaves them on the server as well."),
+						b->a->imap_host);
+		for (guint i = 0; i < v.wants->len; i++)
+			asked |= ((Want *)v.wants->pdata[i])->again;
 		idle = v.saved || v.more ? 0 : idle + 1;
 		g_free(v.trouble);
 		g_ptr_array_free(v.batch, TRUE);
@@ -2310,6 +2837,7 @@ gboolean popbox_check(PopBox *b, PopMemory *m, const PopWatch *w, char **note, G
 			g_hash_table_unref(v.wholes);
 		if (v.had)
 			g_ptr_array_free(v.had, TRUE);
+		g_ptr_array_free(v.old, TRUE);
 		if (v.cut)
 			break;
 	}
@@ -2329,6 +2857,9 @@ int popbox_only_here(sqlite3 *db, const char *acct)
 gboolean popbox_put_away(const char *acct, const char *name)
 {
 	char *from = box_dir(acct), *up = g_path_get_dirname(from), *leaf = g_strdelimit(g_strdup(name), "/", '-'), *to = g_build_filename(up, leaf, NULL);
+	char *mark = mark_file(acct);
+	unlink(mark);
+	g_free(mark);
 	gboolean ok = !popbox_has(acct);
 	if (!ok && g_rmdir(from) == 0)
 		ok = TRUE;                      /* (there were none) */

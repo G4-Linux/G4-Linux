@@ -2792,7 +2792,7 @@ void ui_event(Event *e)
 {
 	Account *a = e->acct ? account_by_id(e->acct) : NULL;
 	/* (the mail window is closed, a message still being written: only what matters to that) */
-	if (!main_window && e->kind != EV_SENT && e->kind != EV_ONLINE)
+	if (!main_window && e->kind != EV_SENT && e->kind != EV_ONLINE && e->kind != EV_NOTE)
 		return;
 	switch (e->kind) {
 	case EV_STATUS:
@@ -2873,6 +2873,12 @@ void ui_event(Event *e)
 	case EV_SENT:
 		on_sent_event(a, e);
 		break;
+	case EV_NOTE: {
+		char *more = strchr(e->text, '\n'), *what = g_strndup(e->text, more ? (gsize)(more - e->text) : strlen(e->text));
+		message_dialog(main_window, GTK_MESSAGE_INFO, what, more ? more + 1 : NULL);
+		g_free(what);
+		break;
+	}
 	}
 }
 

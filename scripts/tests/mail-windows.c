@@ -578,9 +578,13 @@ static void seed_pop(void)
 	g_free(p);
 	char *dir = g_build_filename(dir_data(), "local", "a3", NULL);
 	g_mkdir_with_parents(dir, 0700);
-	p = g_build_filename(dir, "1.eml", NULL);
-	g_file_set_contents(p, "Received: from x; Mon, 21 Dec 2026 09:00:00 +1300\r\nFrom: Mere Ngata <mere@example.org>\r\nSubject: By POP3\r\n\r\nThe words of the message.\r\n", -1, NULL);
-	g_free(p);
+	for (int i = 1; i <= 2; i++) {          /* (the second is the first one again) */
+		char *n = g_strdup_printf("%d.eml", i);
+		p = g_build_filename(dir, n, NULL);
+		g_file_set_contents(p, "Received: from x; Mon, 21 Dec 2026 09:00:00 +1300\r\nFrom: Mere Ngata <mere@example.org>\r\nSubject: By POP3\r\n\r\nThe words of the message.\r\n", -1, NULL);
+		g_free(p);
+		g_free(n);
+	}
 	g_free(dir);
 }
 
@@ -611,8 +615,15 @@ static int s_pop3(int n)
 	Account *a = account_by_id("a3");
 	switch (n) {
 	case 0:
-		if (POP_IN(1) != 1)
+		if (POP_IN(1) != 1 || !d)
 			return 0;
+		check(says(d, "Mail has put a file aside.") && says(d, "Mail deletes them after 30 days.") && says(d, "/local/a3/found-again"),
+		      "a second copy of a message is put aside, and that's said");
+		answer(d, GTK_RESPONSE_OK);
+		return 20;
+	case 20:
+		if (d)
+			return 20;
 		window_select_message(count("SELECT m.id FROM msgs m, folders f WHERE f.id=m.folder AND f.account='a3'"));
 		return 1;
 	case 1:

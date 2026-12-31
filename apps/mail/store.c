@@ -220,7 +220,22 @@ static gboolean is_damaged(const char *path, gboolean thorough, gboolean *known)
 	return bad || rc == SQLITE_CORRUPT || rc == SQLITE_NOTADB;
 }
 
-/* The rows of TABLE that can be read, as they are, from OLD to DB: those of ACCTS' (NULL: of the mailboxes that are there). */
+/* What's changed of a row on its way from a damaged store, whatever fails afterwards: what was to be done to the messages isn't known
+ * any more, so none is on its way anywhere, and all are to be seen; and popbox.c looks whether all of them are known to it. */
+static gboolean salvaged(const char *table, sqlite3_stmt *row, int c, gint64 *v)
+{
+	const char *column = sqlite3_column_name(row, c);
+	if (!strcmp(table, "msgs") && !strcmp(column, "flags"))
+		*v = sqlite3_column_int64(row, c) & ~F_GONE;
+	else if (!strcmp(table, "popseen") && !strcmp(column, "heal"))
+		*v = 1;
+	else
+		return FALSE;
+	return TRUE;
+}
+
+/* The rows of TABLE that can be read, as they are (but for that), from OLD to DB: those of ACCTS' (NULL: of the mailboxes that are
+ * there). */
 static void salvage_rows(sqlite3 *old, sqlite3 *db, const char *table, GHashTable *accts)
 {
 	/* (from both ends: what's damaged may be in the middle) */
@@ -254,8 +269,13 @@ static void salvage_rows(sqlite3 *old, sqlite3 *db, const char *table, GHashTabl
 			if (!want)
 				continue;
 			sqlite3_reset(in);
-			for (int c = 0; c < n; c++)
-				sqlite3_bind_value(in, c + 1, sqlite3_column_value(s, c));
+			for (int c = 0; c < n; c++) {
+				gint64 v;
+				if (salvaged(table, s, c, &v))
+					sqlite3_bind_int64(in, c + 1, v);
+				else
+					sqlite3_bind_value(in, c + 1, sqlite3_column_value(s, c));
+			}
 			sqlite3_step(in);
 		}
 		store_commit(db);
@@ -277,24 +297,10 @@ static gboolean salvage_here(sqlite3 *old, sqlite3 *db)
 		salvage_rows(old, db, "popped", accts);
 		salvage_rows(old, db, "popseen", accts);
 	}
-	if (any) {
-		/* (what was to be done to them isn't known any more: none is on its way anywhere, and all are to be seen) */
-		store_begin(db);
-		tx_failed |= !exec(db, "UPDATE msgs SET flags=flags & ~1024 WHERE (flags & 1024)!=0;"
-				       "UPDATE folders SET unseen=(SELECT COUNT(*) FROM msgs WHERE folder=folders.id AND (flags & 9)=0),"
-				       " total=(SELECT COUNT(*) FROM msgs WHERE folder=folders.id)");
-		GHashTableIter i;
-		gpointer id;
-		sqlite3_stmt *s = prep(db, "INSERT INTO popseen(account, heal) VALUES(?, 1) ON CONFLICT(account) DO UPDATE SET heal=1");
-		g_hash_table_iter_init(&i, accts);
-		while (g_hash_table_iter_next(&i, &id, NULL)) {
-			sqlite3_reset(s);
-			sqlite3_bind_text(s, 1, id, -1, SQLITE_TRANSIENT);
-			run(s);
-		}
-		sqlite3_finalize(s);
-		store_commit(db);
-	}
+	/* (if this fails, popbox_prepare does it: a popseen that isn't there says as much as one that's marked) */
+	if (any)
+		exec(db, "UPDATE folders SET unseen=(SELECT COUNT(*) FROM msgs WHERE folder=folders.id AND (flags & 9)=0),"
+			 " total=(SELECT COUNT(*) FROM msgs WHERE folder=folders.id)");
 	g_hash_table_unref(accts);
 	return any;
 }
@@ -810,7 +816,7 @@ void store_forget_account(sqlite3 *db, const char *acct)
 	sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
 	run(s);
 	sqlite3_finalize(s);
-	static const char *const also[] = {"DELETE FROM ops WHERE account=?", "DELETE FROM popped WHERE account=?"};
+	static const char *const also[] = {"DELETE FROM ops WHERE account=?", "DELETE FROM popped WHERE account=?", "DELETE FROM popseen WHERE account=?"};
 	for (guint i = 0; i < G_N_ELEMENTS(also); i++) {
 		s = prep(db, also[i]);
 		sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
@@ -1192,6 +1198,72 @@ gint64 store_add_here(sqlite3 *db, gint64 folder, guint32 uid, int flags, GBytes
 	gint64 id = sqlite3_step(s) == SQLITE_ROW ? sqlite3_column_int64(s, 0) : 0;
 	sqlite3_finalize(s);
 	return id;
+}
+
+/* The message UID of ACCT has come again, and there's more of it than was here: its row says so, in the mailbox it's in (FOLDER), with
+ * its marks. -> store_add_here */
+gint64 store_renew_here(sqlite3 *db, const char *acct, guint32 uid, GBytes *raw, gint64 date, gint64 *folder, char **text)
+{
+	sqlite3_stmt *s = prep(db, "SELECT m.id, m.folder, m.flags FROM msgs m, folders f WHERE f.account=? AND m.folder=f.id AND m.uid=?");
+	sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(s, 2, uid);
+	gint64 id = store_row(s, NULL) ? sqlite3_column_int64(s, 0) : 0;
+	*folder = id ? sqlite3_column_int64(s, 1) : 0;
+	int flags = id ? sqlite3_column_int(s, 2) : 0;
+	sqlite3_finalize(s);
+	if (!id)
+		return 0;
+	op_exec(db, "DELETE FROM bodies WHERE msg=?", id);
+	op_exec(db, "DELETE FROM msgs WHERE id=?", id);
+	gint64 made = store_add_here(db, *folder, uid, flags, raw, date, text);
+	/* (the same row, so whoever's looking at it still is) */
+	s = prep(db, "UPDATE msgs SET id=? WHERE id=?");
+	sqlite3_bind_int64(s, 1, id);
+	sqlite3_bind_int64(s, 2, made);
+	run(s);
+	sqlite3_finalize(s);
+	return made ? id : 0;
+}
+
+/* As store_add_here, and nothing is kept: only to see whether RAW can be read. */
+void store_try_here(GBytes *raw, gint64 date)
+{
+	sqlite3 *db = NULL;
+	char *text = NULL;
+	if (sqlite3_open(":memory:", &db) == SQLITE_OK && exec(db, SCHEMA))
+		store_add_here(db, 1, 1, 0, raw, date, &text);
+	g_free(text);
+	sqlite3_close(db);
+}
+
+/* Messages of ACCT that are out of sight, as if on their way somewhere, though nothing that's to be done says so (something went
+ * wrong at the wrong moment), are seen again. FALSE: that couldn't be done. */
+gboolean store_show_hidden(sqlite3 *db, const char *acct)
+{
+	if (!store_begin(db))
+		return FALSE;
+	/* (3, 4 and 6 are about messages by what they're called: whatever they mean, they're done first) */
+	sqlite3_stmt *s = prep(db, "SELECT m.id, m.folder FROM msgs m, folders f WHERE f.account=?1 AND m.folder=f.id AND (m.flags & 1024)!=0"
+				   " AND m.uid<4026531840 AND NOT EXISTS (SELECT 1 FROM ops o WHERE o.account=?1 AND (o.kind IN (3, 4, 6)"
+				   " OR (o.folder=m.folder AND instr(',' || o.uids || ',', ',' || m.uid || ','))))");
+	sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
+	GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64)), *in = g_array_new(FALSE, FALSE, sizeof(gint64));
+	while (store_row(s, NULL)) {
+		gint64 id = sqlite3_column_int64(s, 0), folder = sqlite3_column_int64(s, 1);
+		g_array_append_val(ids, id);
+		g_array_append_val(in, folder);
+	}
+	sqlite3_finalize(s);
+	for (guint i = 0; i < ids->len; i++) {
+		op_exec(db, "UPDATE msgs SET flags=flags & ~1024 WHERE id=?", g_array_index(ids, gint64, i));
+		if (i + 1 == ids->len || g_array_index(in, gint64, i) != g_array_index(in, gint64, i + 1))
+			store_folder_recount(db, g_array_index(in, gint64, i));
+	}
+	if (ids->len)
+		dbg("%s: %u messages were out of sight for no reason", acct, ids->len);
+	g_array_unref(ids);
+	g_array_unref(in);
+	return store_commit(db);
 }
 
 /* A message that's only here so far, its text in the store with it. */

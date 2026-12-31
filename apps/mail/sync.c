@@ -72,6 +72,7 @@ typedef struct Worker {
 	GCond wake;              /* it's time to look again: stop, nudge or ready has changed */
 	gboolean ready;          /* the worker has seen to what was here: the visitor may begin (under lock) */
 	gint searches;           /* asked for and not yet done */
+	gint cant_read;          /* something here couldn't be read when the account started: it's said until it can be */
 } Worker;
 
 static void job_free(Job *j)
@@ -1442,15 +1443,46 @@ static void here_mailbox(Worker *w, sqlite3 *db, PopBox *b, Job *j)
 	post(x);
 }
 
+/* What Mail has put aside, said once. */
+static void tell_aside(Worker *w, PopBox *b)
+{
+	for (char *t; (t = popbox_told(b));) {
+		Event *e = ev(w, EV_NOTE);
+		e->text = t;
+		post(e);
+	}
+}
+
+/* The files and the store are held against each other. FALSE: they couldn't all be read, and that's said. */
+static gboolean here_prepare(Worker *w, PopBox *b)
+{
+	GError *e = NULL;
+	gboolean ok = popbox_prepare(b, goes_on, w, &e);
+	if (!ok && !g_atomic_int_get(&w->cant_read))
+		status(w, e->code, "%s", e->message);
+	g_atomic_int_set(&w->cant_read, !ok);
+	g_clear_error(&e);
+	tell_aside(w, b);
+	return ok;
+}
+
 /* The worker of a POP3 account. */
 static gpointer here_main(gpointer p)
 {
 	Worker *w = p;
 	sqlite3 *db = store_open();
 	PopBox *b = popbox_open(w->a, db);
-	gboolean ours = FALSE, told = FALSE;
+	gboolean ours = FALSE, told = FALSE, good = TRUE;
+	gint64 look_at = 0;                     /* (not good: when it's tried again, and how many seconds after the last time) */
+	int wait = 60;
 	gboolean words = TRUE;                  /* (some messages' words aren't in yet: a few at a time, with pauses) */
 	while (!stopping(w)) {
+		if (!good && g_get_monotonic_time() >= look_at) {
+			good = here_prepare(w, b);
+			wait = MIN(wait * 2, 3600);
+			look_at = g_get_monotonic_time() + (gint64)wait * G_USEC_PER_SEC;
+			post(ev(w, EV_FOLDERS));
+		}
 		if (!ours) {
 			GError *e = NULL;
 			ours = popbox_ours(b, &e);
@@ -1458,7 +1490,8 @@ static gpointer here_main(gpointer p)
 				/* what was left to do first: then the files and the store are held against each other */
 				while (!stopping(w) && here_op(w, db, b))
 					;
-				popbox_prepare(b, goes_on, w);
+				good = here_prepare(w, b);
+				look_at = g_get_monotonic_time() + (gint64)wait * G_USEC_PER_SEC;
 				g_mutex_lock(&w->lock);
 				w->ready = TRUE;
 				g_cond_broadcast(&w->wake);
@@ -1472,7 +1505,7 @@ static gpointer here_main(gpointer p)
 			told = TRUE;
 			g_clear_error(&e);
 		}
-		Job *j = g_async_queue_timeout_pop(w->q, !ours ? 3 * G_USEC_PER_SEC : words ? 30000 : 120 * G_USEC_PER_SEC);
+		Job *j = g_async_queue_timeout_pop(w->q, !ours ? 3 * G_USEC_PER_SEC : words ? 30000 : good ? 120 * G_USEC_PER_SEC : 10 * G_USEC_PER_SEC);
 		if (!j && ours && words) {
 			words = popbox_words(b, 3);
 			continue;
@@ -1592,6 +1625,9 @@ static gpointer visitor_main(gpointer p)
 				failed = 0;
 				if (note)
 					status(w, MAIL_ERR_PROTO, "%s", note);
+				else if (g_atomic_int_get(&w->cant_read))
+					status(w, MAIL_ERR_DISK, "%s", _("Mail couldn’t read what it keeps on this computer. It will try again."));
+				tell_aside(w, b);
 			} else {
 				unreachable = is_net(e) || e->code == MAIL_ERR_CANCELLED;
 				busy = e->code == MAIL_ERR_BUSY;

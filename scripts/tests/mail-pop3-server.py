@@ -19,6 +19,10 @@
 #   short N          message 1 comes with only N % of it, and a proper end      stat N    STAT claims N messages
 #   forget           QUIT is answered, and nothing is removed    quit-cut      QUIT isn't answered, and all is removed
 #   quit-err         QUIT: -ERR, and nothing is removed          no-sizes      LIST: -ERR
+#   lf-sizes         LIST counts a line end as one byte          extra-end     one more CR LF than there is after each message
+#   more N           LIST says N bytes more than there are       at-once       what DELE takes away has no number any more
+#   hide N           the last N messages aren't there            shift N       each has the UIDL of the one N further on
+#   drop N           UIDL leaves every Nth out
 #   imap WHAT        the IMAP server beside it: ok; "NO [INUSE] text" and the like as the answer to a sign-in; bye; hangs-up
 #   many N           N messages that aren't files, "m00000001" and so on
 # log: what was said to it, without passwords. The password is "Ruru at midnight 7"; the token "made-up-token".
@@ -109,6 +113,7 @@ class Box:
         self.c, self.gone = c, set()
         self.many = int(c.get("many", 0))
         self.files = sorted(os.listdir(f"{D}/box")) if not self.many else []
+        self.files = self.files[:max(0, len(self.files) - int(c.get("hide", 0)))]
         self.n = self.many or len(self.files)
 
     def raw(self, i):
@@ -119,15 +124,19 @@ class Box:
 
     def size(self, i):
         if self.many:
-            return 700
-        n = os.path.getsize(f"{D}/box/{self.files[i - 1]}")
-        return n if self.raw(i).endswith(b"\r\n") else n + 2
+            return len(self.raw(i))
+        raw = self.raw(i)
+        if "lf-sizes" in self.c:
+            return len(raw) - raw.count(b"\r\n")
+        return len(raw) + (0 if raw.endswith(b"\r\n") else 2) + int(self.c.get("more", 0))
 
     def name(self, i):
         if "names-twice" in self.c:
             return "the-same"
         if "names-are-numbers" in self.c:
             return str(i)
+        if "shift" in self.c and not self.many:
+            i = (i - 1 + int(self.c["shift"])) % len(self.files) + 1
         return self.c.get("names", "") + (f"m{i:08}" if self.many else self.files[i - 1].split(",", 1)[1])
 
     def left(self):
@@ -211,7 +220,7 @@ def pop(s, how):
             elif verb == "STAT":
                 t.out(b"+OK %d %d\r\n" % (int(c.get("stat", len(box.left()))), sum(box.size(i) for i in box.left()) if not box.many else 700 * box.n))
             elif verb in ("UIDL", "LIST") and not arg and ("no-uidl" not in c or verb == "LIST") and ("no-sizes" not in c or verb == "UIDL"):
-                what = [f"{i} {box.name(i) if verb == 'UIDL' else box.size(i)}\r\n" for i in box.left()]
+                what = [f"{i} {box.name(i) if verb == 'UIDL' else box.size(i)}\r\n" for i in box.left() if verb == "LIST" or "drop" not in c or i % int(c["drop"])]
                 if "garbage" in c:
                     what = ["what is this\r\n", "0 zero\r\n", "-4 less\r\n", "99999999999999 far\r\n", "7\r\n", "\r\n"] + what + ["1 again\r\n"]
                 t.out(b"+OK\r\n" + "".join(what).encode() + b".\r\n")
@@ -226,7 +235,10 @@ def pop(s, how):
                 if verb == "TOP":
                     raw = raw.split(b"\r\n\r\n", 1)[0] + b"\r\n\r\n"
                 t.out(b"+OK\r\n")
-                t.out((stuffed(raw, c) if raw else b"") + b".\r\n", False)
+                t.out((stuffed(raw, c) if raw else b"") + (b"\r\n" if "extra-end" in c else b"") + b".\r\n", False)
+            elif verb == "DELE" and "at-once" in c and w[1].isdigit() and 0 < int(w[1]) <= len(box.left()):
+                box.gone.add(box.left()[int(w[1]) - 1])
+                t.out(b"+OK\r\n")
             elif verb == "DELE" and w[1].isdigit() and int(w[1]) in box.left():
                 box.gone.add(int(w[1]))
                 t.out(b"+OK\r\n")
