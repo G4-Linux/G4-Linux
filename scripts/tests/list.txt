@@ -56,6 +56,7 @@ installer-partition.sh         hand   -    installer/g4-install       # REPO, as
 installer-started-here.sh      hand   -    installer/g4-install       # as root; a loop device
 kernel-flavour.sh              quick  60   installer/g4-kernel-flavour,kernel/kernel.env
 major-clock.sh                 quick  20   installer/g4-major
+major-setuid.sh                hand   -    installer/g4-major         # a disc's system, as update-from-disc.sh keeps it, and an update's package. Some 5 minutes
 major-update-e2e.sh            hand   -    installer/g4-major,installer/g4-update,installer/g4-migrate       # hours, and what make-world.sh made
 major-update/boot-test.sh      hand   -    installer/g4-major         # an emulated Mac and hours, after major-update-e2e.sh
 major-update/make-world.sh     part   -    major-update-e2e.sh

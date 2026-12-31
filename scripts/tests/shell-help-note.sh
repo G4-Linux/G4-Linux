@@ -14,6 +14,7 @@ sed -i "s|^#define DATA \"/usr/share/g4linux\"|#define DATA \"$T/data\"|" "$T/b/
 make -C "$T/b" g4-shell CFLAGS="-O1 -g" > "$T/make" 2>&1; ok "g4-shell builds, without a warning" '[ -x "$T/b/g4-shell" ] && ! grep -qE "warning|error" "$T/make"'
 [ -x "$T/b/g4-shell" ] || { tail -5 "$T/make"; exit 1; }
 printf '#!/bin/sh\necho "$*" >> %s/played\n' "$T" > "$T/bin/aplay"; printf '#!/bin/sh\necho opened >> %s/opened\n' "$T" > "$T/bin/g4-help"; chmod +x "$T/bin/"*
+printf '#!/bin/sh\necho "$*" >> %s/ended\n' "$T" > "$T/bin/pkexec"; chmod +x "$T/bin/pkexec"
 exec 3<> <(:); Xvfb -displayfd 3 -screen 0 1024x768x24 -nolisten tcp > /dev/null 2>&1 & P+=($!)
 read -r -t 20 n <&3; export DISPLAY=:$n HOME="$T/home" XDG_RUNTIME_DIR="$T/run" XDG_CONFIG_HOME="$T/home/.config" XDG_CACHE_HOME="$T/home/.cache" NO_AT_BRIDGE=1 GTK_A11Y=none
 export GTK_THEME=G4 XDG_DATA_DIRS="$HOME0/work/buildroot-ppc/usr/share:/usr/local/share:/usr/share"
@@ -41,5 +42,12 @@ echo $(($(date +%s) + 600)) > "$HOME/.config/g4linux/do-not-disturb"; printf 'in
 rm "$HOME/.config/g4linux/do-not-disturb"; : > "$T/s/notes"; sleep 5.5; printf 'info\tA new session.\342\200\2501. This is a step that needs more than one line of a notification\342\200\2502. Last\342\200\2503. Not here\n' >> "$T/s/notes"; sleep 6.5; ok "a new session's first note is told, too" '[ $(played) = 2 ]'
 [ -z "${1:-}" ] || import -window root "${1%.png}-long.png"
 ok "...a long line takes the room of two" 'said | tail -1 | grep -q "2. Last …"'
+# The sign's menu: it's found by its green point (the team is working), and gone through with the keys. Stopping is asked first.
+ended() { cat "$T/ended" 2> /dev/null | wc -l; }; asks() { xwininfo -root -children | sed -nE 's/^ +0x[0-9a-f]+ \(has no name\): \("g4-shell" "G4 Linux"\) +([0-9]+)x([0-9]+)\+[0-9]+\+([0-9]+) .*/\1 \2 \3/p' | awk '$1 > 350 && $1 < 700 && $2 > 90 && $3 > 150' | wc -l; }
+menu() { read -r X Y < <(import -window root -crop 1024x26+0+0 +repage -depth 8 png:- | convert png:- txt:- | awk -F'[,:()]' '$4 > 40 && $4 < 62 && $5 > 180 && $5 < 202 && $6 > 66 && $6 < 88 {print $1, $2; exit}'); [ -n "${X:-}" ] || return 1; xdotool mousemove $((X - 6)) $((Y + 6)) click 1; sleep 1; }
+ok "the sign in the menu bar is there" 'menu'; [ -z "${1:-}" ] || import -window root "${1%.png}-menu.png"
+xdotool key Down Down Return; sleep 1.5; [ -z "${1:-}" ] || import -window root "${1%.png}-ask.png"; ok "Stop Session asks, and nothing has ended yet" '[ $(asks) = 1 ] && [ $(ended) = 0 ]'
+xdotool key Escape; sleep 1; ok "...Escape: the session goes on" '[ $(asks) = 0 ] && [ $(ended) = 0 ]'
+menu; xdotool key Down Down Return; sleep 1.5; xdotool key Return; sleep 1; ok "...and Stop Session ends it, once" '[ $(asks) = 0 ] && [ $(ended) = 1 ] && grep -qx "/usr/libexec/g4linux/g4-help-stop" "$T/ended"'
 ok "g4-shell is still there, and complains of nothing" 'pgrep -f "^$T/b/g4-shell" > /dev/null && ! grep -E "CRITICAL" "$T/log"'
 [ $f = 0 ] && echo "all passed" || { echo "$f failed"; exit 1; }
