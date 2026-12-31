@@ -631,11 +631,16 @@ static void part_free(Part *p)
 /* Where the header block ends and the body begins. */
 static void split_head(const char *d, gsize len, gsize *head_len, gsize *body_off)
 {
+	/* Nothing at all: what comes next in memory isn't this part's. */
+	if (len == 0) {
+		*head_len = *body_off = 0;
+		return;
+	}
 	/* No headers at all: the part starts with its blank line, or its first line
 	 * isn't a header ("Name: value"). */
-	if (len == 0 || d[0] == '\n' || (len > 1 && d[0] == '\r' && d[1] == '\n')) {
+	if (d[0] == '\n' || (len > 1 && d[0] == '\r' && d[1] == '\n')) {
 		*head_len = 0;
-		*body_off = d[0] == '\n' ? 1 : len > 1 ? 2 : len;
+		*body_off = d[0] == '\n' ? 1 : 2;
 		return;
 	}
 	const char *colon = NULL;

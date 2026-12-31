@@ -359,6 +359,14 @@ static void frame_input(Client *c, bool own)
 		XShapeCombineMask(dpy, c->frame, ShapeInput, 0, 0, None, ShapeSet);
 }
 
+/* The program changed where its window takes the pointer, and nothing else of its shape: the Dock with a compositor
+ * running, whose icons grow and which may hide. */
+void frame_follow_input(Client *c)
+{
+	if (has_shape && c->frame && (!c->decorated || c->fullscreen))
+		frame_input(c, true);
+}
+
 void frame_shape(Client *c)
 {
 	if (!has_shape)

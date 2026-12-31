@@ -259,6 +259,10 @@ void update_workarea(void)
 	static int last_sw, last_sh;
 	if (written && !memcmp(&wa, &last_wa, sizeof wa) && last_n == ndesktops && last_sw == sw && last_sh == sh)
 		return;
+	/* A Dock that comes to the left or right edge: a window that was clear of that edge moves in from under it (as wide as
+	 * what's left, or wider, its left end shows). Only across: a Dock at the bottom has never moved a window. */
+	bool come_in = !written || (last_sw == sw && (wa.x > last_wa.x || wa.x + wa.w < last_wa.x + last_wa.w));
+	Rect was = written ? last_wa : full;
 	written = true;
 	last_wa = wa;
 	last_n = ndesktops;
@@ -284,6 +288,8 @@ void update_workarea(void)
 			 * untouched: see root_resized) */
 			Rect now = {c->x, c->y, c->w, c->h};
 			bool untouched = c->home.valid && !memcmp(&now, &c->fit, sizeof now);
+			if (come_in)
+				move_in_across(c, was);
 			clamp_to_workarea(c);
 			if (untouched)
 				c->fit = (Rect){c->x, c->y, c->w, c->h};

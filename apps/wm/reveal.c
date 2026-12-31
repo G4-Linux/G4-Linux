@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Full screen: the window has the whole screen, the menu bar and the
  * Dock out of the way; the pointer at the top edge of the screen brings the menu bar over
- * it, at the bottom edge the Dock, and they go again once the pointer has left them (not
- * while one of their menus is open, nor while a button is held).
+ * it, at the bottom edge the Dock (or at the left or right, if the Dock is there), and they
+ * go again once the pointer has left them (not while one of their menus is open, nor while
+ * a button is held). A Dock that hides (it reserves no room) doesn't come.
  *
  * The edges are two invisible windows, a pixel high, across the full-screen window's
  * screen and above it, there only while a full-screen window is in front. Brought over it,
@@ -24,7 +25,8 @@
 
 #define REVEAL_CHECK_MS 120     /* how often, while shown, it looks whether the pointer has left */
 
-static Window edge[2];          /* 0: the top edge, 1: the bottom */
+static Window edge[2];          /* 0: the top edge, 1: the Dock's */
+static int dock_edge = 3;       /* which that is, as struts count them: 0 left, 1 right, 3 the bottom; -1: none */
 static bool shown[2];           /* the menu bar (0) or the Dock (1) brought over full screen */
 static bool up[2];              /* the edge is there */
 static bool resting[2];         /* the pointer was on it when it came: not till it has left */
@@ -60,7 +62,7 @@ static int side_of(Client *c)
 {
 	if (c->strut[2] > 0)
 		return 0;
-	if (c->strut[3] > 0)
+	if (c->strut[0] > 0 || c->strut[1] > 0 || c->strut[3] > 0)
 		return 1;
 	Rect f = frame_rect(c);
 	return f.y + f.h / 2 < sh / 2 ? 0 : 1;
@@ -69,6 +71,45 @@ static int side_of(Client *c)
 bool reveal_over_fullscreen(Client *c)
 {
 	return c->type == T_DOCK && shown[side_of(c)];
+}
+
+/* Where the Dock is, by the room it reserves. */
+static int find_dock_edge(void)
+{
+	for (Client *c = clients; c; c = c->next)
+		if (c->type == T_DOCK && c->visible)
+			for (int s = 0; s < 4; s++)
+				if (s != 2 && c->strut[s] > 0)
+					return s;
+	return -1;
+}
+
+static Rect edge_rect(int i)
+{
+	if (i && dock_edge == 0)
+		return (Rect){on.x, on.y, 1, on.h};
+	if (i && dock_edge == 1)
+		return (Rect){on.x + on.w - 1, on.y, 1, on.h};
+	return (Rect){on.x, i ? on.y + on.h - 1 : on.y, on.w, 1};
+}
+
+/* Where the pointer keeps a panel up: its window, and what's between that and its edge of the screen (a Classic Dock floats
+ * a little off it, and the pointer that brings it is on the very edge); of a Dock at the side, whose window has room for
+ * names, only as far as its icons grow. */
+static Rect panel_rect(Client *c)
+{
+	Rect f = frame_rect(c), m = monitor_of(c);
+	int right = f.x + f.w;
+	if (c->strut[0] > 0) {
+		f.w = MIN(right, (int)c->strut[0] + 48) - m.x;
+		f.x = m.x;
+	} else if (c->strut[1] > 0) {
+		f.x = MAX(f.x, sw - (int)c->strut[1] - 48);
+		f.w = m.x + m.w - f.x;
+	} else if (c->strut[3] > 0) {
+		f.h = m.y + m.h - f.y;
+	}
+	return f;
 }
 
 static Client *fullscreen_in_front(void)
@@ -107,6 +148,11 @@ bool reveal_cursor_event(XEvent *e)
 	return true;
 }
 
+static bool inside(Rect r, int x, int y, int margin)
+{
+	return x >= r.x - margin && x < r.x + r.w + margin && y >= r.y - margin && y < r.y + r.h + margin;
+}
+
 static void hide(int i)
 {
 	if (shown[i]) {
@@ -132,14 +178,23 @@ void reveal_update(void)
 		return;
 	}
 	on = monitor_of(f);
+	dock_edge = find_dock_edge();
 	for (int i = 0; i < 2; i++) {
+		if (i && dock_edge < 0) {
+			if (edge[i])
+				XUnmapWindow(dpy, edge[i]);
+			up[i] = resting[i] = false;
+			hide(i);
+			continue;
+		}
 		if (!edge[i]) {
 			XSetWindowAttributes a = {.override_redirect = True, .event_mask = EnterWindowMask | LeaveWindowMask};
 			edge[i] = XCreateWindow(dpy, root, 0, 0, 1, 1, 0, 0, InputOnly, CopyFromParent,
 						CWOverrideRedirect | CWEventMask, &a);
 		}
 		XDefineCursor(dpy, edge[i], hid_cursor ? blank : None);
-		XMoveResizeWindow(dpy, edge[i], on.x, i ? on.y + on.h - 1 : on.y, on.w, 1);
+		Rect at = edge_rect(i);
+		XMoveResizeWindow(dpy, edge[i], at.x, at.y, at.w, at.h);
 		/* (Out of the way while its panel is shown: a click at the very top of the
 		 * screen is the menu bar's.) */
 		if (shown[i]) {
@@ -152,20 +207,15 @@ void reveal_update(void)
 			int px, py, wx, wy;
 			unsigned mask;
 			resting[i] = XQueryPointer(dpy, root, &rw, &cw, &px, &py, &wx, &wy, &mask) &&
-				px >= on.x && px < on.x + on.w && py == (i ? on.y + on.h - 1 : on.y);
+				inside(at, px, py, 0);
 			up[i] = true;
 		}
 		XMapRaised(dpy, edge[i]);
 	}
 }
 
-static bool inside(Rect r, int x, int y, int margin)
-{
-	return x >= r.x - margin && x < r.x + r.w + margin && y >= r.y - margin && y < r.y + r.h + margin;
-}
-
 /* Is one of the panel's menus open: a window of its own (override-redirect) showing just
- * below the menu bar, or just above the Dock? */
+ * below the menu bar, or just above the Dock (beside it, at the side)? */
 static bool menu_open(int i, Rect panel)
 {
 	Window r, p, *kids = NULL;
@@ -182,6 +232,10 @@ static bool menu_open(int i, Rect panel)
 			continue;
 		if (i == 0)
 			open = a.y >= panel.y && a.y <= panel.y + panel.h + 8;
+		else if (dock_edge == 0)
+			open = a.x >= panel.x && a.x <= panel.x + panel.w + 8;
+		else if (dock_edge == 1)
+			open = a.x + a.width >= panel.x - 8 && a.x + a.width <= panel.x + panel.w;
 		else
 			open = a.y + a.height >= panel.y - 8 && a.y + a.height <= panel.y + panel.h;
 	}
@@ -245,7 +299,7 @@ void reveal_timer(void)
 		bool keep = held & ~held_at_reveal[i];
 		for (Client *c = clients; c && !keep; c = c->next)
 			if (c->type == T_DOCK && c->visible && side_of(c) == i) {
-				Rect f = frame_rect(c);
+				Rect f = panel_rect(c);
 				keep = inside(f, px, py, 2) || menu_open(i, f);
 			}
 		if (!keep)
