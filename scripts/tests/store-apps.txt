@@ -112,4 +112,5 @@ Inkscape | look the welcome, or an empty page with rulers and tools round it ; w
 Basilisk II | look its settings, then a line above them that asks for a ROM file ; window 180 ; click 49 336
 SheepShaver | look its settings, then a line above them that asks for a ROM file ; window 180 ; click 49 362
 Audacity | look its window with the buttons for playing and recording above an empty grey-blue space ; window 400 ; key Escape ; key ctrl+shift+n
+GIMP | look its window with the tools on the left, brushes and layers on the right, and then the question for a new picture's size ; window 600 ; key Escape ; key ctrl+n
 Classic Screen Savers | look System Settings at the page with the screen savers, the six new ones in the list ; window 60

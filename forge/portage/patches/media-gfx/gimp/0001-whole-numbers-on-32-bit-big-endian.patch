@@ -1,0 +1,66 @@
+Whole numbers in GIMP's settings were 0 on a 32-bit big-endian processor.
+
+The scanner is told to store 64 bits (store_int64), but where a number with a fraction may be
+written without one ("300", not "300.0"), v_int was read, which has 32 bits there: the upper half,
+always 0. A new picture had 0 dots per inch, and the arguments of dozens of plug-ins were refused
+at every start ("default_value >= minimum && default_value <= maximum"). Where v_int has 64 bits,
+or the lower half comes first, it's the same as before.
+--- a/libgimpconfig/gimpconfig-deserialize.c
++++ b/libgimpconfig/gimpconfig-deserialize.c
+@@ -542,8 +542,8 @@
+                              (gfloat) scanner->value.v_float);
+       else
+         g_value_set_float (value, negate ?
+-                           - (gfloat) scanner->value.v_int :
+-                             (gfloat) scanner->value.v_int);
++                           - (gfloat) scanner->value.v_int64 :
++                             (gfloat) scanner->value.v_int64);
+       break;
+ 
+     case G_TYPE_DOUBLE:
+@@ -553,8 +553,8 @@
+                               scanner->value.v_float);
+       else
+         g_value_set_double (value, negate ?
+-                            - (gdouble) scanner->value.v_int:
+-                              (gdouble) scanner->value.v_int);
++                            - (gdouble) scanner->value.v_int64 :
++                              (gdouble) scanner->value.v_int64);
+       break;
+ 
+     default:
+--- a/libgimpconfig/gimpscanner.c
++++ b/libgimpconfig/gimpscanner.c
+@@ -596,17 +596,16 @@
+     }
+   else if (g_scanner_peek_next_token (scanner) == G_TOKEN_INT)
+     {
+-      /* v_int is unsigned so we need to cast to
+-       *
+-       * gint64 first for negative values.
++      /* The scanner stores 64 bits (store_int64): v_int would be their upper
++       * half on a 32-bit big-endian processor.
+        */
+ 
+       g_scanner_get_next_token (scanner);
+ 
+       if (negate)
+-        *dest = - (gint64) scanner->value.v_int;
++        *dest = - (gdouble) scanner->value.v_int64;
+       else
+-        *dest = scanner->value.v_int;
++        *dest = scanner->value.v_int64;
+ 
+       return TRUE;
+     }
+@@ -1074,8 +1073,8 @@
+ 
+                     g_scanner_get_next_token (scanner);
+ 
+-                    if (scanner->value.v_int > 0)
+-                      col[i] += scanner->value.v_int / pow (10, (int) log10 (scanner->value.v_int) + 1);
++                    if (scanner->value.v_int64 > 0)
++                      col[i] += scanner->value.v_int64 / pow (10, (int) log10 (scanner->value.v_int64) + 1);
+                   }
+ 
+                 col_f[i] = (gfloat) col[i];

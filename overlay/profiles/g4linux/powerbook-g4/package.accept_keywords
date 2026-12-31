@@ -83,6 +83,9 @@ media-gfx/mypaint-brushes **
 # GIMP 3: its brush engine is only test-keyworded for PowerPC.
 media-libs/libmypaint ~ppc
 media-gfx/mypaint-brushes ~ppc
+# (And two that its libraries want beside them: AppStream's word stems, and OpenCL's headers, for GEGL.)
+dev-libs/snowball-stemmer ~ppc
+dev-util/opencl-headers ~ppc
 games-engines/scummvm ~ppc
 games-emulation/dosbox-staging ~ppc
 media-sound/fluid-soundfont **
