@@ -60,7 +60,7 @@ static guint rebuild_source, side_source;
 
 /* ---- The widgets ---- */
 
-static GtkWidget *side_view, *side_box, *list_view, *list_col, *status_btn, *status_label, *search;
+static GtkWidget *side_view, *side_box, *list_view, *list_col, *status_btn, *status_icon, *status_label, *search;
 static GtkTreeStore *side_store;
 static GtkWidget *b_archive, *b_delete, *b_junk, *b_reply, *b_reply_all, *b_forward, *b_flag, *b_move;
 static GtkWidget *fav_inbox, *fav_sent, *fav_drafts, *fav_side, *sort_label, *filter_btn;
@@ -995,13 +995,13 @@ static void step_undo(Step *s)
 			store_folder_recount(ui_db, t->folder);
 		} else if (store_op_busy(ui_db, t->op, TRUE)) {
 			/* the server hasn't been told yet: it never is */
-			if (store_op_done(ui_db, t->op))
-				store_set_gone(ui_db, t->folder, (guint32 *)t->uids->data, t->uids->len, FALSE);
-			else
+			if (!store_op_undo(ui_db, t->op, t->folder, t->uids))
 				store_op_busy(ui_db, t->op, FALSE);
 		} else {
 			gint64 in = t->dest ? t->dest : store_folder_role(ui_db, a->id, t->role);
-			if (in && t->msgids->len)
+			if (in && a->pop)               /* (its messages keep their numbers wherever they are) */
+				sync_move(a, in, t->uids, t->folder, 0);
+			else if (in && t->msgids->len)
 				sync_move_back(a, in, t->folder, t->msgids->str);
 		}
 	}
@@ -1022,9 +1022,11 @@ static void step_redo(Step *s)
 		}
 		/* (moved back by the server, they have new numbers) */
 		GArray *uids = g_array_new(FALSE, FALSE, sizeof(guint32));
-		gchar **v = g_strsplit(t->msgids->str, "\n", -1);
+		gchar **v = g_strsplit(a->pop ? "" : t->msgids->str, "\n", -1);
+		if (a->pop)
+			g_array_append_vals(uids, t->uids->data, t->uids->len);
 		for (int k = 0; v[k]; k++) {
-			GArray *u = store_uids_of(ui_db, t->folder, v[k]);
+			GArray *u = store_uids_of(ui_db, t->folder, v[k], FALSE);
 			g_array_append_vals(uids, u->data, u->len);
 			g_array_unref(u);
 		}
@@ -1144,15 +1146,15 @@ static gboolean delete_local(GArray *ids)
 	return yes;
 }
 
-/* From the Trash, or from any mailbox with Delete Now: for good, so it asks. */
-static gboolean sure_forever(guint n)
+/* From the Trash, or from any mailbox with Delete Now: for good, so it asks. THERE: they're on a server, and go from there too. */
+static gboolean sure_forever(guint n, gboolean there)
 {
 	char *many = g4_count(n);
 	char *t = n == 1 ? g_strdup(_("Delete this message permanently?")) : g_strdup_printf(_("Delete %s messages permanently?"), many);
 	g_free(many);
 	GtkWidget *d = gtk_message_dialog_new(main_window, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", t);
 	g_free(t);
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", n == 1 ? _("It’s taken off the mail server too. You can’t undo this.")
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", !there ? _("You can’t undo this.") : n == 1 ? _("It’s taken off the mail server too. You can’t undo this.")
 								 : _("They’re taken off the mail server too. You can’t undo this."));
 	gtk_dialog_add_buttons(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL, _("Delete"), GTK_RESPONSE_OK, NULL);
 	gboolean yes = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK;
@@ -1184,14 +1186,17 @@ static void take_away(GArray *ids, gint64 dest, int role, const char *label)
 	Step *step = step_new(label);
 	Folder *df = dest ? store_folder(ui_db, dest) : NULL;
 	guint forever = 0, elsewhere = 0;
-	gboolean unsaved = FALSE;
+	gboolean unsaved = FALSE, there = FALSE;
 	for (guint i = 0; i < gs->len; i++) {
-		Folder *f = store_folder(ui_db, ((Group *)gs->pdata[i])->folder);
-		if (role == ROLE_TRASH && f && f->role == ROLE_TRASH)
+		Folder *f = NULL;
+		Account *a = account_of_folder(((Group *)gs->pdata[i])->folder, &f);
+		if (role == ROLE_TRASH && f && f->role == ROLE_TRASH) {
 			forever += ((Group *)gs->pdata[i])->uids->len;
+			there |= a && !a->pop;
+		}
 		folder_free(f);
 	}
-	if (forever && !sure_forever(forever))
+	if (forever && !sure_forever(forever, there))
 		goto out;
 	for (guint i = 0; i < gs->len; i++) {
 		Group *g = gs->pdata[i];
@@ -2081,7 +2086,8 @@ static void set_view(const char *folders, const char *name, int role, const char
 	g_free(view.key);
 	view.key = g_strdup(key);
 	sent_view = role == ROLE_SENT || role == ROLE_DRAFTS || role == ROLE_OUTBOX;
-	set_setting_str("view", key ? key : "");
+	if (store_on_disk(ui_db))       /* (else what was open last isn't there to be chosen yet) */
+		set_setting_str("view", key ? key : "");
 	/* each account's worker looks at what's shown */
 	for (guint i = 0; i < view.folders->len && !view.flagged; i++) {
 		gint64 f = g_array_index(view.folders, gint64, i);
@@ -2197,7 +2203,7 @@ static void box_check(GtkWidget *w, gpointer data)
 	char with[64] = "";
 	gboolean ok = *n != 0;
 	if (delim && strchr(n, delim)) {
-		g_snprintf(with, sizeof with, _("The server doesn’t allow “%c” in a name."), delim);
+		g_snprintf(with, sizeof with, a && a->pop ? _("A name can’t have “%c” in it.") : _("The server doesn’t allow “%c” in a name."), delim);
 		why = with;
 	}
 	for (guint i = 0; i < all->len && !*why; i++) {
@@ -2314,7 +2320,7 @@ static void box_delete(Folder *f)
 	GtkWidget *d = gtk_message_dialog_new(main_window, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
 					      _("Delete the mailbox “%s”?"), f->name);
 	/* (in Gmail a mailbox is a label) */
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), store_folder_role(ui_db, a->id, ROLE_ALL)
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), a->pop ? _("Its messages are moved to the Trash.") : store_folder_role(ui_db, a->id, ROLE_ALL)
 		? _("It’s deleted from your mail server and your other devices too. Its messages are still in All Mail.")
 		: _("It’s deleted from your mail server and your other devices too. Its messages are moved to the Trash."));
 	gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Delete", GTK_RESPONSE_OK, NULL);
@@ -2572,13 +2578,16 @@ void window_update_counts(void)
 
 static GHashTable *cert_shown;   /* account ids with a certificate sheet up */
 
+#define SENDING_SAID 2                 /* seconds: most messages are gone by then */
+
 static void set_status(void)
 {
 	if (!main_window)
 		return;
 	/* the first account with something to say */
-	const char *text = NULL;
-	gboolean problem = FALSE;
+	char *away = store_on_disk(ui_db) ? NULL : store_away();
+	const char *text = away;
+	gboolean problem = text != NULL;
 	for (guint i = 0; i < accounts->len && !text; i++) {
 		Account *a = accounts->pdata[i];
 		if (a->status) {
@@ -2586,9 +2595,28 @@ static void set_status(void)
 			problem = TRUE;
 		}
 	}
+	/* or a message that has been on its way for a moment: with a picture in it, and Wi-Fi far away, that takes minutes */
+	char *sends = NULL;
+	for (guint i = 0; i < accounts->len && !text; i++) {
+		Account *a = accounts->pdata[i];
+		if (a->sending && g_get_monotonic_time() - a->sending_since >= SENDING_SAID * G_TIME_SPAN_SECOND) {
+			char *size = fmt_size(a->sending);
+			text = sends = g_strdup_printf(_("Sending a message, %s…"), size);
+			g_free(size);
+		}
+	}
 	gtk_label_set_text(GTK_LABEL(status_label), text ? text : "");
+	gtk_widget_set_visible(status_icon, problem);
 	gtk_widget_set_visible(status_btn, text != NULL);
-	(void)problem;
+	g_free(sends);
+	g_free(away);
+}
+
+static gboolean status_later(gpointer u)
+{
+	(void)u;
+	set_status();
+	return G_SOURCE_REMOVE;
 }
 
 static guint resend_source, resend_wait;
@@ -2783,11 +2811,71 @@ static void on_sent_event(Account *a, Event *e)
 	}
 }
 
+/* What Mail has put aside (popbox.c): one note for each account, which says all that nobody has read yet. */
+static GHashTable *notes;        /* account id -> the dialog */
+
+static void on_note_read(GtkDialog *d, int r, gpointer u)
+{
+	(void)r;
+	(void)u;
+	popbox_was_told(ui_db, g_object_get_data(G_OBJECT(d), "account"), GPOINTER_TO_INT(g_object_get_data(G_OBJECT(d), "day")));
+	gtk_widget_destroy(GTK_WIDGET(d));
+}
+
+/* (with the window, or because Mail ends: nobody has said that they've read it, so it comes again) */
+static void on_note_gone(GtkWidget *d, gpointer u)
+{
+	(void)u;
+	if (g_hash_table_lookup(notes, g_object_get_data(G_OBJECT(d), "account")) == d)
+		g_hash_table_remove(notes, g_object_get_data(G_OBJECT(d), "account"));
+}
+
+static void show_note(const Event *e)
+{
+	if (!notes)
+		notes = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	GtkWidget *d = g_hash_table_lookup(notes, e->acct);
+	if (d && !strcmp(g_object_get_data(G_OBJECT(d), "text"), e->text))
+		return;
+	if (d)
+		gtk_widget_destroy(d);
+	char *more = strchr(e->text, '\n'), *what = g_strndup(e->text, more ? (gsize)(more - e->text) : strlen(e->text));
+	d = message_dialog(main_window, GTK_MESSAGE_INFO, what, more ? more + 1 : NULL);
+	g_free(what);
+	g_object_set_data_full(G_OBJECT(d), "account", g_strdup(e->acct), g_free);
+	g_object_set_data_full(G_OBJECT(d), "text", g_strdup(e->text), g_free);
+	g_object_set_data(G_OBJECT(d), "day", GINT_TO_POINTER(e->code));
+	g_signal_handlers_disconnect_by_func(d, gtk_widget_destroy, NULL);
+	g_signal_connect(d, "response", G_CALLBACK(on_note_read), NULL);
+	g_signal_connect(d, "destroy", G_CALLBACK(on_note_gone), NULL);
+	g_hash_table_replace(notes, g_strdup(e->acct), d);
+}
+
+/* Where we were last time, or the Inbox; as soon as there are mailboxes to show. */
+static void first_view(void)
+{
+	if (view.key)
+		return;
+	char *v = setting_str("view", "role:1");
+	select_key(*v ? v : "role:1");
+	if (!view.key)
+		select_key("role:1");
+	g_free(v);
+}
+
 void ui_event(Event *e)
 {
 	Account *a = e->acct ? account_by_id(e->acct) : NULL;
+	if (a && (e->kind == EV_SENDING || e->kind == EV_SENT)) {
+		a->sending = e->kind == EV_SENDING ? MAX(e->code, 1) : 0;
+		a->sending_since = g_get_monotonic_time();
+		if (a->sending)
+			g_timeout_add(SENDING_SAID * 1000 + 50, status_later, NULL);
+		else
+			set_status();
+	}
 	/* (the mail window is closed, a message still being written: only what matters to that) */
-	if (!main_window && e->kind != EV_SENT && e->kind != EV_ONLINE)
+	if (!main_window && e->kind != EV_SENT && e->kind != EV_ONLINE && e->kind != EV_NOTE)
 		return;
 	switch (e->kind) {
 	case EV_STATUS:
@@ -2830,14 +2918,7 @@ void ui_event(Event *e)
 	case EV_FOLDERS:
 		side_rebuild();
 		update_favourites();
-		/* the first time: show the Inbox */
-		if (!view.key) {
-			char *v = setting_str("view", "role:1");
-			select_key(*v ? v : "role:1");
-			if (!view.key)
-				select_key("role:1");
-			g_free(v);
-		}
+		first_view();
 		break;
 	case EV_FOLDER_CHANGED:
 		if (in_view(e->folder) || view.flagged)
@@ -2867,6 +2948,11 @@ void ui_event(Event *e)
 		break;
 	case EV_SENT:
 		on_sent_event(a, e);
+		break;
+	case EV_NOTE:
+		show_note(e);
+		break;
+	case EV_SENDING:
 		break;
 	}
 }
@@ -2919,6 +3005,27 @@ void window_accounts_changed(void)
 	update_title();
 	if (!view.key && accounts->len)
 		select_key("role:1");
+}
+
+/* All that was read from the one that stood in for it is read again. */
+void window_store_opened(void)
+{
+	if (!main_window)
+		return;
+	/* (first: what was shown of nothing would be chosen again, and be the one that was open last) */
+	g_clear_pointer(&view.key, g_free);
+	window_update_counts();
+	gtk_tree_selection_unselect_all(gtk_tree_view_get_selection(GTK_TREE_VIEW(side_view)));
+	first_view();
+	set_status();
+}
+
+void window_store_away(void)
+{
+	if (!main_window)
+		return;
+	viewer_show(viewer, 0, NULL);
+	set_status();
 }
 
 void window_show_status(Account *a)
@@ -3098,6 +3205,12 @@ static void on_status_clicked(GtkButton *b, gpointer u)
 {
 	(void)b;
 	(void)u;
+	if (!store_on_disk(ui_db)) {
+		char *t = store_away();         /* (there's hardly room for all of it down there) */
+		message_dialog(main_window, GTK_MESSAGE_WARNING, _("Mail can’t show your mail."), t);
+		g_free(t);
+		return;
+	}
 	for (guint i = 0; i < accounts->len; i++) {
 		Account *a = accounts->pdata[i];
 		if (a->status) {
@@ -3105,6 +3218,9 @@ static void on_status_clicked(GtkButton *b, gpointer u)
 			return;
 		}
 	}
+	char *outbox = g_strdup_printf("role:%d", ROLE_OUTBOX);       /* (where the one that's being sent is) */
+	select_key(outbox);
+	g_free(outbox);
 }
 
 /* ---- The menu bar's menus (g4menu.h): Mail's own (app.*), and the viewer window's (win.*) ---- */
@@ -3505,8 +3621,8 @@ GtkWindow *window_new(void)
 	status_btn = gtk_button_new();
 	gtk_button_set_relief(GTK_BUTTON(status_btn), GTK_RELIEF_NONE);
 	GtkWidget *sb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	GtkWidget *warn = icon_widget(IC_WARNING, 14);
-	gtk_box_pack_start(GTK_BOX(sb), warn, FALSE, FALSE, 0);
+	status_icon = icon_widget(IC_WARNING, 14);
+	gtk_box_pack_start(GTK_BOX(sb), status_icon, FALSE, FALSE, 0);
 	status_label = gtk_label_new("");
 	gtk_label_set_ellipsize(GTK_LABEL(status_label), PANGO_ELLIPSIZE_END);
 	gtk_label_set_xalign(GTK_LABEL(status_label), 0);
@@ -3580,16 +3696,11 @@ GtkWindow *window_new(void)
 
 	gtk_widget_show_all(win);
 	gtk_widget_set_visible(side_box, setting_bool("show-mailboxes", TRUE));
-	gtk_widget_hide(status_btn);
+	set_status();
 	list_rebuild(FALSE);
 	side_rebuild();
 	update_favourites();
-	/* where we were last time (or the Inbox) */
-	char *v = setting_str("view", "role:1");
-	select_key(*v ? v : "role:1");
-	g_free(v);
-	if (!view.key)
-		select_key("role:1");
+	first_view();
 	update_toolbar();
 	gtk_widget_grab_focus(list_view);
 	if (accounts_unread)

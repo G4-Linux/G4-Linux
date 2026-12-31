@@ -179,7 +179,10 @@ filled by the update's progress through `/run/g4linux/update-progress`) shows "I
    can go ahead (a program installed since the download can change what's needed). If not,
    nothing is touched: "needs downloading again".
 2. **The previous system aside** (`/.g4linux-previous`): hard links to every file of `/usr`,
-   `/Applications` and `/opt`; real copies of `/etc`, `/var/db/pkg`, `/var/lib/portage`,
+   `/Applications` and `/opt`, but for the programs that run as root, or as another group, whoever
+   starts them (set-uid and set-gid, 22 on 27.1's disc: sudo, mount, passwd...): of those it gets files of its
+   own, as Portage refuses to replace one that has a second name on the disk ("suid/sgid file(s) with suspicious
+   hardlink(s)"), and the installation would stop there. Real copies of `/etc`, `/var/db/pkg`, `/var/lib/portage`,
    `/var/cache/edb` and the migration records; `/boot`'s kernels linked and GRUB's menu
    copied. Made as `.partial` and renamed whole, so a cut copy is simply made again.
 3. **Its package settings in place** (`/var/db/repos`, the previous ones kept as `.old`), the

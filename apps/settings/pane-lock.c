@@ -164,6 +164,23 @@ static void read_savers(void)
 	}
 }
 
+/* Is there 3D here? As g4-lock asks before it starts a saver that needs it (its
+ * have_opengl()): a graphics driver, and neither a basic session (Shift at the login
+ * screen) nor a graphics mode without it. Where there's none, as on a Rage 128, g4-lock
+ * runs drift instead. */
+static gboolean have_opengl(void)
+{
+	g_autofree char *card0 = sys_path("/dev/dri/card0"), *card1 = sys_path("/dev/dri/card1");
+	if (!g_file_test(card0, G_FILE_TEST_EXISTS) && !g_file_test(card1, G_FILE_TEST_EXISTS))
+		return FALSE;
+	g_autofree char *name = g_strconcat("/run/g4linux/basic-session-", g_get_user_name(), NULL), *note = sys_path(name);
+	if (g_file_test(note, G_FILE_TEST_EXISTS))
+		return FALSE;
+	g_autofree char *f = sys_path("/proc/cmdline"), *cmd = NULL;
+	return !g_file_get_contents(f, &cmd, NULL, NULL) ||
+	       (!strstr(cmd, "g4linux.graphics=safe") && !strstr(cmd, "g4linux.graphics=basic") && !strstr(cmd, "g4linux.graphics=soft"));
+}
+
 /* ---- The preview: the saver drawing into a window of ours, inside the pane ---- */
 
 static Display *xdpy(void) { return GDK_DISPLAY_XDISPLAY(gdk_display_get_default()); }
@@ -240,6 +257,11 @@ static gboolean preview_run(gpointer u)
 	const Saver *s = chosen_saver();
 	GdkWindow *gw = gtk_widget_get_window(preview);
 	if (!s || !gw || !gtk_widget_get_mapped(preview) || !strcmp(s->name, "blank")) {
+		gtk_widget_queue_draw(preview);
+		return G_SOURCE_REMOVE;
+	}
+	if (s->opengl && !have_opengl()) {
+		gtk_label_set_text(GTK_LABEL(preview_note), _("This screen saver needs 3D graphics, which this Mac isn't using: your wallpaper drifts instead."));
 		gtk_widget_queue_draw(preview);
 		return G_SOURCE_REMOVE;
 	}
@@ -382,20 +404,28 @@ static void fill_list(void)
 	if (!want)
 		want = "drift";
 	GtkListBoxRow *pick = NULL;
+	gboolean gl = have_opengl();
 	for (guint i = 0; i < savers->len; i++) {
 		Saver *s = savers->pdata[i];
 		GtkWidget *row = gtk_list_box_row_new(), *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
 		GtkWidget *t = gtk_label_new(s->title);
 		gtk_label_set_xalign(GTK_LABEL(t), 0);
 		gtk_box_pack_start(GTK_BOX(box), t, FALSE, FALSE, 0);
-		if (s->comment) {
-			GtkWidget *c = note_new(s->comment);
+		gboolean cannot = s->opengl && !gl;
+		if (s->comment || cannot) {
+			GtkWidget *c = note_new(cannot ? _("Needs 3D graphics, which this Mac isn't using.") : s->comment);
 			gtk_label_set_max_width_chars(GTK_LABEL(c), 28);
 			gtk_box_pack_start(GTK_BOX(box), c, FALSE, FALSE, 0);
 		}
 		gtk_container_add(GTK_CONTAINER(row), box);
 		g_object_set_data(G_OBJECT(row), "saver", s);
 		gtk_container_add(GTK_CONTAINER(saver_list), row);
+		/* One that couldn't run can't be chosen, by the mouse or the arrow keys; one that was
+		 * chosen before stays so (3D may come back). */
+		if (cannot) {
+			gtk_widget_set_sensitive(row, FALSE);
+			gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(row), !strcmp(s->name, want));
+		}
 		if (!strcmp(s->name, want) || !pick)
 			pick = GTK_LIST_BOX_ROW(row);
 		if (!strcmp(s->name, want))

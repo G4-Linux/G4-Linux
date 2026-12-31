@@ -4,8 +4,7 @@
  *
  * It's off in the engine; the Browser asks for it in the environment of the page processes started from then on.
  * settings.ini has the person's choice, compiler= under [engine]:
- *   auto    functions that run often in a short time are compiled; not on a Mac with two processors, until
- *           one has shown that code made on one is seen by the other, and not with little memory, since it takes some
+ *   auto    functions that run often in a short time are compiled; not with little memory, since it takes some
  *   always  every function that has run a few times, whatever the memory. Only for whoever writes it here: the Settings
  *           don't offer it, since most pages take longer with it on a G4 at 1 GHz, on later visits too
  *   off     none
@@ -17,6 +16,8 @@
  *   the first time    pages start without it until the Browser is opened again, and the page is opened once more
  *   crashes again so  the same page, soon after and without the compiler: that wasn't it. It's back on, nothing is noted
  *   a second time     within a week, with the same engine: off until the engine changes, which every update of it does
+ *   ended from outside  what's known a moment later (pageends.h): the page's process was ended by signal 9 and had no last word.
+ *                     A fault in compiled code leaves one. It's back on, and nothing is noted
  * The person's choice stays as it is throughout. A page that's ended for want of memory doesn't count. */
 #include <dlfcn.h>
 #include <glib/gstdio.h>
@@ -35,6 +36,7 @@ static struct {
 	gboolean rests;            /* off until the Browser is opened again */
 	gint64 crashed;            /* when a crash was last counted, by the steady clock, seconds */
 	CompilerVerdict verdict;   /* and what came of it */
+	int counted;               /* how many processes that ended had a part in it */
 } compiler;
 
 /* The engine in use, by its file's size and time: an update of it is another one. Asked for once, at the start: later the
@@ -69,7 +71,7 @@ static CompilerMode compiler_mode(const char *path)
 		choice = g_key_file_get_string(k, "engine", "compiler", NULL);
 		off = g_key_file_get_string(k, "engine", "compiler-off", NULL);
 	}
-	if ((off && !strcmp(off, compiler_engine(NULL))) || g_get_num_processors() > 1)
+	if (off && !strcmp(off, compiler_engine(NULL)))
 		return COMPILER_OFF;
 	CompilerMode m = compiler_word(choice, COMPILER_DEFAULT);
 	if (m != COMPILER_AUTO)
@@ -140,6 +142,7 @@ static CompilerVerdict compiler_crashed(const char *path, gint64 now, gint64 ste
 	}
 	compiler.rests = TRUE;
 	compiler.crashed = steady;
+	compiler.counted = 0;
 	return compiler.verdict = second ? COMPILER_STAYS_OFF : COMPILER_RESTS;
 }
 
@@ -150,4 +153,13 @@ static void compiler_cleared(const char *path)
 	compiler.rests = FALSE;
 	compiler.crashed = 0;
 	compiler.verdict = COMPILER_UNTOUCHED;
+}
+
+/* One of the processes counted for it was ended from outside: TRUE if there was no other, and it's taken back. */
+static gboolean compiler_acquitted(const char *path)
+{
+	if (!compiler.rests || compiler.counted < 1 || --compiler.counted)
+		return FALSE;
+	compiler_cleared(path);
+	return TRUE;
 }

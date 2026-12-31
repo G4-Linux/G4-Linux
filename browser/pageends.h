@@ -13,7 +13,8 @@
  * that has broken into its process could have written anything.
  *
  *   ends_page(v, m)     the page's process has said which it is
- *   ends_note(v, ...)   it has ended by itself */
+ *   ends_note(v, ...)   it has ended by itself: what's kept of it for a moment longer, or NULL
+ *   ends_counted(e)     and that counted against the compiler: it's taken back if it was ended from outside */
 #include <gio/gunixfdlist.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -29,7 +30,7 @@
 #define ENDS_WAIT 1500             /* ms: it's told as soon as the connection breaks, and the process may still be ending */
 #endif
 
-typedef struct { int number, words, process; gint64 at; const char *compiler; char *why; gboolean noted; } PageEnd;
+typedef struct { int number, words, process; gint64 at; const char *compiler; char *why; gboolean noted, memory, counted; } PageEnd;
 
 static char *ends_path(void) { return g_build_filename(g_get_user_data_dir(), "g4-browser", "page-ends.txt", NULL); }
 
@@ -165,22 +166,37 @@ static gboolean ends_write(gpointer data)
 				"page: no last word, so it came from outside (somebody, the kernel, or WebKit over a message it couldn't read)\n" : "page: no last word\n");
 	g_string_append(one, said->str);
 	ends_keep(path, one->str);
+	if (e->counted && known && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL && e->words >= 0 && !said->len && !e->memory) {
+		g_autofree char *settings = settings_path();
+		if (compiler_acquitted(settings)) {
+			apply_jit(jit_wanted());
+			settings_show();
+		}
+	}
 	return G_SOURCE_REMOVE;
 }
 
 /* WebKit says that it has ended; ours: standstill.h did it; kernels: the kernel did, for want of memory. */
-static void ends_note(WebKitWebView *v, WebKitWebProcessTerminationReason why, gboolean ours, gboolean kernels)
+static PageEnd *ends_note(WebKitWebView *v, WebKitWebProcessTerminationReason why, gboolean ours, gboolean kernels)
 {
 	PageEnd *e = g_object_steal_data(G_OBJECT(v), "end");
 	if (!e)
 		e = end_new(0);
 	if (e->noted) {      /* (by another tab of the same process) */
 		end_unref(e);
-		return;
+		return NULL;
 	}
 	e->noted = TRUE;
+	e->memory = ours || kernels || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
 	e->at = g_get_real_time() / G_USEC_PER_SEC;
 	e->why = g_strdup_printf("compiler %s\nwindow: %s%s", e->compiler, why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT ? "WebKit says too much memory" : "WebKit says crashed",
 				 ours ? ", the Browser ended it for want of memory" : kernels ? ", the kernel ended something for want of memory" : "");
 	g_timeout_add_full(G_PRIORITY_LOW, ENDS_WAIT, ends_write, e, end_unref);
+	return e;
+}
+
+static void ends_counted(PageEnd *e)
+{
+	e->counted = TRUE;
+	compiler.counted++;
 }

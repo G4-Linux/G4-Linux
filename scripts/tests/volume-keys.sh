@@ -1,30 +1,35 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# The volume keys on the desktop, in the preview: the picture of the volume
-# comes up low in the middle of the screen, its blocks lit to the level, and dark
-# when muted. Run in the VM, with the preview mounted; look at out/screens/volume/.
-set -u
+# The volume keys (g4-shell), in the forge VM: the picture of the volume comes up low in the middle of the screen with its
+# blocks lit to the level, follows each press, goes dark when muted, comes back when it's not, and is gone a moment later.
+# (With no sound here the shell keeps a level of its own, as G4_SHELL_TEST has it.)
+#   scripts/tests/volume-keys.sh [SHELLDIR]
 cd "$(dirname "$0")/../.."
-. forge/lib.sh; mountpoint -q "$WORK/preview/root" || { echo "the preview's system isn't mounted (scripts/preview.sh mounts)" >&2; exit 2; }
-D=out/screens/volume; mkdir -p "$D"; DPY=7; fail=0
-ours() { local p; for p in $(pgrep -u 1000); do sudo grep -qz "^DISPLAY=:$DPY\$" /proc/$p/environ 2>/dev/null && echo "$p"; done; }
-x() { DISPLAY=:$DPY xdotool "$@"; }
-shot() { DISPLAY=:$DPY import -window root "$D/$1.png"; }
-# The first of the sixteen blocks: the picture is 200 px square, centred, its middle
-# at 70% of the screen's height; the blocks' row is 160 px down, from 21 px in.
-px() { convert "$D/$1.png" -format '%[fx:int(255*p{437,601}.r)]' info:; }
-pkill -f "Xvfb :$DPY "; sleep 1
-Xvfb ":$DPY" -screen 0 1024x768x24 -nolisten tcp >/dev/null 2>&1 & sleep 2
-scripts/preview.sh user "rm -rf /tmp/vol; mkdir /tmp/vol; cp -r /etc/skel/. /tmp/vol/; mkdir -p /tmp/vol/.config/g4linux; touch /tmp/vol/.config/g4linux/welcomed; DISPLAY=:$DPY G4_SHELL_TEST=1 HOME=/tmp/vol XDG_CONFIG_HOME=/tmp/vol/.config XDG_CACHE_HOME=/tmp/vol/.cache XDG_DATA_HOME=/tmp/vol/.local/share nohup dbus-run-session -- g4-session >/tmp/vol-session.log 2>&1 &"
-for _ in $(seq 1 60); do [ -n "$(x search --onlyvisible --name '^dock$' 2>/dev/null)" ] && break; sleep 5; done
-sleep 20; shot before
-x key XF86AudioRaiseVolume; sleep 0.7; shot up
-x key XF86AudioMute; sleep 0.7; shot muted
-sleep 3; shot gone
-b=$(px before); u=$(px up); m=$(px muted); g=$(px gone)
-echo "block 0: before $b, up $u, muted $m, after $g"
-if [ "$u" -ge 200 ]; then echo "ok    volume up: the picture, its first block lit"; else echo "FAIL  no picture of the volume after volume up"; fail=1; fi
-if [ "$m" -lt 150 ]; then echo "ok    mute: its blocks dark"; else echo "FAIL  mute did not darken the blocks"; fail=1; fi
-if [ "$g" = "$b" ]; then echo "ok    gone a moment later"; else echo "FAIL  the picture stayed"; fail=1; fi
-for p in $(ours); do sudo kill "$p" 2>/dev/null; done; sleep 2; for p in $(ours); do sudo kill -9 "$p" 2>/dev/null; done; pkill -f "Xvfb :$DPY "
-exit $fail
+. scripts/tests/own-procs.sh
+SRC=${1:-shell}; BR=$HOME/work/buildroot-ppc
+T=$(mktemp -d /var/tmp/volume-keys.XXXXXX); X=; S=; fail=0
+cleanup() { group_stop $S; [ -n "$X" ] && kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
+trap cleanup EXIT
+mkdir -p $T/home/.config/g4linux $T/data/shell $T/run; chmod 700 $T/run; touch $T/home/.config/g4linux/welcomed
+cp -as $BR/usr/share/g4linux/. $T/data/ 2>/dev/null; rm -f $T/data/shell/dock.conf; cp $SRC/dock.conf $T/data/shell/
+cp -r $SRC $T/shell; sed -i "s|^#define DATA \"/usr/share/g4linux\"|#define DATA \"$T/data\"|" $T/shell/g4-shell.c
+make -C $T/shell g4-shell > $T/build.log 2>&1 || { tail -5 $T/build.log; exit 2; }
+export XDG_DATA_DIRS=$BR/usr/share:/usr/local/share:/usr/share HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_RUNTIME_DIR=$T/run NO_AT_BRIDGE=1 GTK_THEME=G4 G4_SHELL_TEST=1
+D=; for n in $(seq 261 290); do [ -e /tmp/.X11-unix/X$n ] || [ -e /tmp/.X$n-lock ] || { D=$n; break; }; done
+Xvfb :$D -screen 0 1024x768x24 -noreset -nolisten tcp > /dev/null 2>&1 & X=$!; sleep 1; export DISPLAY=:$D
+# The picture: a 200x200 window, 70% of the way down the middle; its lit blocks, as drawn.
+up() { xwininfo -root -tree | grep -q ' 200x200+412+437' && xwininfo -id $(xwininfo -root -tree | awk '/ 200x200\+412\+437/{print $1; exit}') | grep -q IsViewable && echo up || echo none; }
+lit() {
+	import -window root $T/s.png
+	convert $T/s.png -crop 160x1+433+601 +repage -colorspace Gray txt:- | awk -F'[:, ()]+' '$2 == 0 && $1 % 10 == 4 { if ($3 + 0 > 170 || $4 + 0 > 170) n++ } END { print n + 0 }'
+}
+ok() { if [ "$2" = "$3" ]; then echo "   ok: $1"; else echo "   FAILED: $1: wanted '$3', got '$2'"; fail=1; fi; }
+shown() { sleep .4; lit; }
+setsid dbus-run-session -- $T/shell/g4-shell > $T/log 2>&1 & S=$!; sleep 5; kill -0 $S || { tail -5 $T/log; exit 2; }
+ok "nothing at log-in" "$(up)" none
+xdotool key XF86AudioRaiseVolume; a=$(shown); ok "volume up: the picture" "$(up)" up; ok "with blocks lit: $a of 16" "$([ "$a" -ge 1 ] && echo yes)" yes
+xdotool key XF86AudioLowerVolume XF86AudioLowerVolume XF86AudioLowerVolume; b=$(shown); ok "three times down: fewer ($b)" "$([ "$b" -lt "$a" ] && echo yes)" yes
+xdotool key XF86AudioMute; ok "mute: its blocks dark" "$(shown)" 0; ok "and the picture there" "$(up)" up
+xdotool key XF86AudioMute; ok "once more: as many as before" "$(shown)" "$b"
+sleep 2.5; ok "gone a moment later" "$(up)" none
+[ $fail = 0 ] && echo "== passed" || echo "== FAILED"; exit $fail

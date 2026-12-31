@@ -14,7 +14,7 @@ import base64, hashlib, http.server, json, os, shutil, socket, statistics, struc
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")); GIVEN = B = os.environ.get("BROWSER"); LONG = float(os.environ.get("LONG", 1)); ONLY = os.environ.get("ONLY", "")
 if not B and not os.environ.get("STREAMS_TEST"):
     sys.exit(subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1024x768x24", "dbus-run-session", sys.executable, *sys.argv], env=dict(os.environ, STREAMS_TEST="1")).returncode)
-T = tempfile.mkdtemp(prefix="streams-", dir=os.environ.get("TMPDIR", "/var/tmp")); bad = 0; said, sent, closed, asks, bodies = {}, {}, {}, {}, {}; more = threading.Semaphore(0); TURNS = 30
+T = tempfile.mkdtemp(prefix="streams-", dir=os.environ.get("TMPDIR", "/var/tmp")); bad = looked = 0; said, sent, closed, asks, bodies = {}, {}, {}, {}, {}; more = threading.Semaphore(0); TURNS = 30
 WAY, HOLD = .1 * LONG, .25
 
 TEXT = "".join(f"{i}: Ärger mit Ölgemälden, 日本語, 🐨 und naïve Smørrebrød. " for i in range(900)).encode(); WHOLE = TEXT[:2400].decode(errors="ignore").encode()      # (it ends with a whole letter)
@@ -144,8 +144,8 @@ class Pages(http.server.BaseHTTPRequestHandler):
 
 
 def ok(good, what):
-    global bad
-    print(("   ok: " if good else "   BAD: ") + what, flush=True); bad += not good
+    global bad, looked
+    print(("   ok: " if good else "   BAD: ") + what, flush=True); bad += not good; looked += 1
 
 
 def start(*urls, **more_env):
@@ -235,4 +235,4 @@ try:
 finally:
     if p and p.poll() is None: p.kill()
     shutil.rmtree(T, ignore_errors=True)
-print("ALL PASSED" if not bad else f"{bad} FAILED"); sys.exit(bool(bad))
+print("NOTHING TESTED: no case has that name" if not looked else "ALL PASSED" if not bad else f"{bad} FAILED"); sys.exit(bool(bad) if looked else 2)

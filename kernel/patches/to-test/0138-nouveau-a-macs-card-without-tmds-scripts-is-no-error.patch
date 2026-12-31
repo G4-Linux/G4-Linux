@@ -1,0 +1,25 @@
+nouveau: a Mac's card without scripts for its digital connection is no error
+
+"Pixel clock comparison table not found" is written as an error, so it stands on the screen while the Mac starts, "quiet" or not. The scripts it looks for
+come with the ROM of a PC's card. Both callers of run_tmds_table() go on without them, and ignore what it gives back. On a Power Macintosh it's only said
+now where debugging is on. A card that does have the table uses it as before.
+
+Seen: iMac G4 of 2002 (PowerMac4,2, NV11), one such line at each start, and the picture is right.
+Tried: compiled for the G4. Not yet on a Mac.
+
+--- a/drivers/gpu/drm/nouveau/nouveau_bios.c
++++ b/drivers/gpu/drm/nouveau/nouveau_bios.c
+@@ -670,6 +670,13 @@
+ 	}
+ 
+ 	if (!clktable) {
++#ifdef CONFIG_PPC_PMAC
++		/* The scripts are a PC's: a Mac's card has none and needs none */
++		if (machine_is(powermac)) {
++			NV_DEBUG(drm, "No scripts for the digital connection\n");
++			return -EINVAL;
++		}
++#endif
+ 		NV_ERROR(drm, "Pixel clock comparison table not found\n");
+ 		return -EINVAL;
+ 	}

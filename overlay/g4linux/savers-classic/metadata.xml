@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project">
+		<name>G4 Linux</name>
+	</maintainer>
+	<longdescription>Six of XScreenSaver's OpenGL screen savers (3D Pipes, Atlantis, Boing Ball, Digital Rain, Moebius Gears and Earth) for G4 Linux's lock screen, without XScreenSaver itself</longdescription>
+</pkgmetadata>

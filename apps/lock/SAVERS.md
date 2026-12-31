@@ -5,7 +5,7 @@ the Mac is left alone. It draws into a window the lock screen gives it, and that
 all it does: it never sees the keyboard, the pointer or the password, and nothing it
 does can unlock the screen or keep it from locking. The lock screen brings one, `drift`
 (the wallpaper, drifting slowly), in `apps/lock/savers/drift.c`: a short example of
-everything below. G4 Linux's own 3D ones (Aurora, the default; Southern Cross, Glass G4)
+everything below. G4 Linux's own 3D ones (Aurora, the default; Southern Cross, Glass G4, Flurry)
 and Photos are in `apps/savers`, sharing `saver.c`.
 
 ## Where it lives
@@ -32,7 +32,8 @@ OpenGL=no
 basic session started with Shift held at the login screen, or the
 `g4linux.graphics=safe`, `basic` or `soft` start-up modes) the saver isn't run:
 `drift` runs instead, which needs no 3D. So does it when the chosen saver isn't
-installed. (If `drift` isn't there either, the screen goes black.)
+installed. (If `drift` isn't there either, the screen goes black.) System Settings
+shows it in grey then, with the reason, and it can't be chosen.
 
 ## Choosing one
 

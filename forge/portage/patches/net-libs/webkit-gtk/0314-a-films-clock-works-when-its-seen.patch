@@ -1,0 +1,106 @@
+A film's clock works only when something of it can be seen (G4 Linux).
+Four times a second WebKit's controls wrote the film's time into all three labels, moved the knob and laid the row out, also while the controls were
+hidden, which is most of a film.
+
+Now nothing of that happens while they're hidden: it's caught up with before they show. While they're shown a label is written when its text is another
+one, that is once a second, and the knob moves when it would move by half a point.
+
+A screen reader finds the time of the moment the controls were hidden until they show again.
+
+No switch.
+
+Test: scripts/tests/browser-film-clock.py
+
+--- a/Source/WebCore/Modules/modern-media-controls/controls/time-control.js
++++ b/Source/WebCore/Modules/modern-media-controls/controls/time-control.js
+@@ -85,7 +85,8 @@
+             return;
+ 
+         this._currentTime = currentTime;
+-        this.needsLayout = true;
++        if (this._currentTimeIsSeen())
++            this.needsLayout = true;
+     }
+ 
+     get loading()
+@@ -151,6 +152,21 @@
+ 
+     // Private
+ 
++    // (G4 Linux) Does the clock show another second, or the knob stand half a point further on? A film says four times a second where it is.
++    _currentTimeIsSeen()
++    {
++        if (this._loading || !this._duration || !this.width || !TimeLabel.showsTheSame(this.elapsedTimeLabel.value, this._currentTime) || this._knobMoves())
++            return true;
++        const showsRemaining = !this._shouldShowDurationTimeLabel || this.element.classList.contains("remaining");
++        return showsRemaining && !TimeLabel.showsTheSame(this.remainingTimeLabel.value, this._currentTime - this._duration);
++    }
++
++    _knobMoves()
++    {
++        const value = this._currentTime / this._duration;
++        return !this.width || !value || value >= 1 || !(Math.abs(value - this.scrubber.value) * this.width < 0.5);
++    }
++
+     _performIdealLayout()
+     {
+         let children = [this._loading ? this.activityIndicator : this.elapsedTimeLabel, this.scrubber, this.remainingTimeLabel];
+@@ -191,7 +207,7 @@
+             }
+         }
+ 
+-        if (this._duration)
++        if (this._duration && this._knobMoves())
+             this.scrubber.value = this._currentTime / this._duration;
+     }
+ 
+@@ -207,6 +223,7 @@
+ 
+         this.element.classList.toggle("duration");
+         this.element.classList.toggle("remaining");
++        this.needsLayout = true;
+     }
+ }
+ 
+--- a/Source/WebCore/Modules/modern-media-controls/controls/time-label.js
++++ b/Source/WebCore/Modules/modern-media-controls/controls/time-label.js
+@@ -71,8 +71,16 @@
+     }
+     set value(value)
+     {
++        // (G4 Linux) It shows whole seconds: anything else is no reason to write it, for the eyes and for the ears, and to lay it out.
++        const isSeen = this._value === undefined || !TimeLabel.showsTheSame(this._value, value);
+         this._value = value;
+-        this.markDirtyProperty("value");
++        if (isSeen)
++            this.markDirtyProperty("value");
++    }
++
++    static showsTheSame(one, other)
++    {
++        return Object.is(Math.sign(one), Math.sign(other)) && Math.floor(Math.abs(one)) === Math.floor(Math.abs(other)) || isNaN(one) && isNaN(other);
+     }
+ 
+     get numberOfDigits()
+--- a/Source/WebCore/Modules/modern-media-controls/media/time-control-support.js
++++ b/Source/WebCore/Modules/modern-media-controls/media/time-control-support.js
+@@ -45,8 +45,18 @@
+         return ["timeupdate", "durationchange"];
+     }
+ 
+-    syncControl()
++    controlsUserVisibilityDidChange()
+     {
++        if (this.control && !this.mediaController.controls.faded)
++            this.syncControl();
++    }
++
++    syncControl(event)
++    {
++        // (G4 Linux) While the controls are hidden their clock stands: each tick was laid out and painted, four times a second, with nothing to be seen.
++        if (event?.type === "timeupdate" && this.mediaController.controls.faded)
++            return;
++
+         const media = this.mediaController.media;
+         this.control.currentTime = media.currentTime;
+         this.control.duration = media.duration;

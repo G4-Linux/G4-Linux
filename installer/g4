@@ -26,6 +26,19 @@ export FEATURES="${FEATURES:-} binpkg-request-signature"
 say() { printf '%s\n' "$*"; }
 die() { printf 'g4: %s\n' "$*" >&2; exit 1; }
 as_root() { [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"; }
+# (An update as one image that was cut off as its files changed places waits for the next start: until then nothing comes or goes. After it nothing waits,
+# but for room on the disk: something may go then, nothing come. An answer that isn't one of these holds nobody up.)
+no_update_half_way() {   # install|remove
+	[ -d /var/lib/g4linux/image ] || return 0
+	/usr/libexec/g4linux/g4-update-image waits 2>/dev/null
+	case "$?$1" in
+		0*) die "restart the Mac first, to finish the update that was cut off" ;;
+		3*) die "an update is being installed: try again once it's through" ;;
+		5install) die "an update that was cut off can't be finished now: restart the Mac first" ;;
+		6install) die "there isn't enough room on the disk to finish the update that was cut off: remove something first" ;;
+	esac
+	return 0
+}
 
 # The repository's list of packages: the copy Portage reads too, checked against the
 # release's signature (g4-update --index, g4-index). Before Software Update has run, an
@@ -174,6 +187,7 @@ for line in sys.stdin:
 	install)
 		[ $# -gt 0 ] || die "install what? (g4 install PACKAGE)"
 		as_root "$cmd" ${watched:+--watched} "$@"
+		no_update_half_way install
 		list=$(resolve "$@") || exit 1
 		mapfile -t atoms <<<"$list"
 		# A companion comes with its package's own first installation, not with a later
@@ -191,6 +205,7 @@ for line in sys.stdin:
 	remove)
 		[ $# -gt 0 ] || die "remove what? (g4 remove PACKAGE)"
 		as_root "$cmd" ${watched:+--watched} "$@"
+		no_update_half_way remove
 		list=$(resolve "$@") || exit 1
 		mapfile -t atoms <<<"$list"
 		# Add-ons from the App Store (g4linux/help, g4linux/mac-look) may go; the core stays.
@@ -205,6 +220,11 @@ for line in sys.stdin:
 		for c in $COMPANIONS; do
 			[[ " ${atoms[*]} " == *" ${c%%:*} "* && " ${atoms[*]} " != *" ${c#*:} "* ]] || continue
 			compgen -G "/var/db/pkg/${c#*:}-[0-9]*" >/dev/null && atoms+=("${c#*:}")
+		done
+		# (An update that waits for room has these still to put in their places: removed now, they'd come back in part.)
+		for a in "${atoms[@]}"; do
+			! grep -qs "^${a//./\\.}-[0-9]" /var/lib/g4linux/image/packages ||
+				die "$a is part of the update that waits for room: remove something else, or restart the Mac once there is some"
 		done
 		chosen=$(grep -xF "$(printf '%s\n' "${atoms[@]}")" /var/lib/portage/world 2>/dev/null)
 		emerge --deselect --ask=n --quiet "${atoms[@]}" >/dev/null 2>&1

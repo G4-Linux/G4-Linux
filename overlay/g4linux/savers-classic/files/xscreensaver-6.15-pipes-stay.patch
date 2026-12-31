@@ -1,0 +1,152 @@
+Pipes: the finished pieces stay in the picture. Each frame drew every piece again, one more
+each time, so it became slower and slower: a 1 GHz G4 with a GeForce FX Go5200 had 8 frames a
+second on average in the first 40 seconds. Where OpenGL can copy the picture to the window
+instead of swapping the two buffers (GLX_MESA_copy_sub_buffer), only the new piece is drawn.
+For that the view stands still while a set of pipes grows; the next set is seen from another
+side, and the finished one fades instead of shrinking. Elsewhere it's as before.
+--- a/hacks/glx/pipes.c	2026-12-31 20:47:17
++++ b/hacks/glx/pipes.c	2026-12-31 20:47:40
+@@ -178,6 +178,13 @@
+ 
+     int fadeout;
+ 
++    /* If the back buffer can be copied to the window (rather than swapped with
++       it), what's in it stays, and each frame draws only the pieces that are new:
++       those before "drawn" are in the picture.  Then the view stands still until
++       the next set of pipes. */
++    void (*copy) (Display *, GLXDrawable, int, int, int, int);
++    int drawn;
++
+ } pipesstruct;
+ 
+ extern struct lwo LWO_BigValve, LWO_PipeBetweenBolts, LWO_Bolts3D;
+@@ -659,6 +666,7 @@
+   glMatrixMode(GL_MODELVIEW);
+ 
+   glClear(GL_COLOR_BUFFER_BIT);
++  pipes[MI_SCREEN(mi)].drawn = 0;	/* all of them again, once */
+ }
+ 
+ ENTRYPOINT Bool
+@@ -682,6 +690,34 @@
+ 
+ 
+ static void generate_system (ModeInfo *);
++
++
++/* The whole picture a little darker. */
++static void
++darken (void)
++{
++  glPushAttrib (GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT |
++                GL_DEPTH_BUFFER_BIT);
++  glDisable (GL_LIGHTING);
++  glDisable (GL_DEPTH_TEST);
++  glDisable (GL_CULL_FACE);
++  glDepthMask (GL_FALSE);
++  glEnable (GL_BLEND);
++  glBlendFunc (GL_ZERO, GL_SRC_COLOR);
++  glColor3f (0.85, 0.85, 0.85);
++  glMatrixMode (GL_PROJECTION);
++  glPushMatrix ();
++  glLoadIdentity ();
++  glMatrixMode (GL_MODELVIEW);
++  glPushMatrix ();
++  glLoadIdentity ();
++  glRectf (-1, -1, 1, 1);
++  glPopMatrix ();
++  glMatrixMode (GL_PROJECTION);
++  glPopMatrix ();
++  glMatrixMode (GL_MODELVIEW);
++  glPopAttrib ();
++}
+ 
+ 
+ ENTRYPOINT void
+@@ -696,6 +732,13 @@
+ 	pp->window = MI_WINDOW(mi);
+ 	if ((pp->glx_context = init_GL(mi)) != NULL) {
+ 
++		const char *ext = glXQueryExtensionsString (MI_DISPLAY(mi),
++							XScreenNumberOfScreen (mi->xgwa.screen));
++		if (ext && strstr (ext, "GLX_MESA_copy_sub_buffer") &&
++		    !MI_IS_WIREFRAME(mi) && !mi->fps_p)
++			pp->copy = (void (*) (Display *, GLXDrawable, int, int, int, int))
++			  glXGetProcAddress ((const GLubyte *) "glXCopySubBufferMESA");
++
+ 		reshape_pipes(mi, MI_WIDTH(mi), MI_HEIGHT(mi));
+ 		if (rotatepipes)
+ 		  pp->initial_rotation = NRAND(180); /* jwz */
+@@ -1068,7 +1111,10 @@
+ 		return;
+ 
+ 	glXMakeCurrent(MI_DISPLAY(mi), MI_WINDOW(mi), *pp->glx_context);
+-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
++    if (!pp->copy)
++      pp->drawn = 0;
++    if (!pp->drawn)
++      glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+ 
+ 	glColor3f(1.0, 1.0, 1.0);
+ 
+@@ -1100,7 +1146,8 @@
+ 
+     glPushMatrix();
+ 
+-    pp->initial_rotation += 0.02;
++    if (!pp->copy)
++      pp->initial_rotation += 0.02;
+ 
+ 	glTranslatef(0.0, 0.0, fisheye ? -3.8 : -4.8);
+ 
+@@ -1115,14 +1162,22 @@
+ 
+     if (pp->fadeout)
+       {
+-        GLfloat s = (pp->fadeout * pp->fadeout) / 10000.0;
+-        glScalef (s, s, s);
+-        glRotatef (90 * (1 - (pp->fadeout/100.0)), 1, 0, 0.1);
++        if (pp->copy)
++          darken ();
++        else
++          {
++            GLfloat s = (pp->fadeout * pp->fadeout) / 10000.0;
++            glScalef (s, s, s);
++            glRotatef (90 * (1 - (pp->fadeout/100.0)), 1, 0, 0.1);
++          }
+         pp->fadeout -= 4;
+         if (pp->fadeout <= 0)
+           {
+             pp->fadeout = 0;
+             generate_system (mi);
++            pp->drawn = 0;
++            if (pp->copy && rotatepipes)
++              pp->initial_rotation = NRAND(180);
+           }
+       }
+     else if (pp->system_index < pp->system_size)
+@@ -1130,18 +1185,22 @@
+     else
+       pp->fadeout = 100;
+ 
+-    for (i = 0; i < pp->system_index; i++)
++    for (i = pp->drawn; i < pp->system_index; i++)
+       {
+         glCallList (pp->dlists[i]);
+         mi->polygon_count += pp->poly_counts[i];
+       }
++    pp->drawn = pp->system_index;
+ 
+     glPopMatrix();
+ 
+     if (mi->fps_p) do_fps (mi);
+     glFinish();
+ 
+-    glXSwapBuffers(display, window);
++    if (pp->copy)
++      pp->copy (display, window, 0, 0, MI_WIDTH(mi), MI_HEIGHT(mi));
++    else
++      glXSwapBuffers(display, window);
+ }
+ 
+ 

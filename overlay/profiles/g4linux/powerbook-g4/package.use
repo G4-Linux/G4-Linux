@@ -160,3 +160,14 @@ net-im/pidgin gnutls -gstreamer -spell -v4l
 net-fs/samba client gnutls -acl -addc -ads -ceph -cluster -cups -glusterfs -json -ldap -pam -python -quota -regedit -snapper -spotlight -syslog -system-mitkrb5 -test -unwind -winbind -zeroconf
 # NumPy, for Inkscape's extensions, does its sums itself: without LAPACK there's no Fortran to bring along.
 dev-python/numpy -lapack
+# Audacity opens and saves what the libraries here can (FFmpeg's, on the disc, for the rest), without LV2
+# plug-ins: five libraries more, for effects nobody ships for PowerPC.
+media-sound/audacity alsa ffmpeg flac id3tag ladspa mpg123 ogg opus twolame vorbis -lv2 -sbsms -vamp -wavpack
+media-libs/portaudio alsa
+# GIMP is built with its picture libraries' introspection data, for plug-ins in other languages.
+media-libs/babl introspection
+media-libs/gegl introspection
+media-libs/gexiv2 introspection
+# Its brush library without its own few translations: with them every Mac would fetch all of gettext
+# (15 MB on the disk) for GIMP, which has names of its own for a brush's settings.
+media-libs/libmypaint -nls

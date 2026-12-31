@@ -221,8 +221,6 @@ void win_open_cmd(Win *w, GList *entries)
 		win_open(w, entries, TRUE);
 }
 
-static void rebuild_sidebars(void);
-
 /* Files' Preferences changed: the sidebars, and every view's names and order. */
 void win_prefs_changed(gboolean sidebar, gboolean views)
 {
@@ -2873,7 +2871,7 @@ static void sidebar_build(Win *w)
 		GIcon *vi = g_volume_get_icon(v);
 		gboolean shown = (prefs.side & (!strcmp(device_glyph(vi), "disc") ? SIDE_DISCS : SIDE_EXTERNAL)) != 0;
 		g_object_unref(vi);
-		if (!m && shown && g_volume_can_mount(v)) {
+		if (!m && shown && g_volume_can_mount(v) && !volume_put_away(v)) {
 			char *name = g_volume_get_name(v);
 			GIcon *icon = g_volume_get_icon(v);
 			add_place(w, loc, name, icon, device_glyph(icon), NULL, NULL, v);
@@ -2933,8 +2931,11 @@ static void on_volume_mounted(GObject *src, GAsyncResult *res, gpointer p)
 	GError *err = NULL;
 	GVolume *v = G_VOLUME(src);
 	if (!g_volume_mount_finish(v, res, &err)) {
-		if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED) && g_list_find(windows, w))
-			show_error(GTK_WINDOW(w->window), _("The disk couldn’t be opened."), err->message);
+		if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED) && g_list_find(windows, w)) {
+			char *why = volume_trouble(err->message);
+			show_error(GTK_WINDOW(w->window), _("The disk couldn’t be opened."), why);
+			g_free(why);
+		}
 		g_clear_error(&err);
 		return;
 	}
@@ -3048,7 +3049,7 @@ static void side_drop_hl(GtkWidget *lb, int x, int y, gboolean on, gpointer data
 		gtk_list_box_drag_unhighlight_row(GTK_LIST_BOX(lb));
 }
 
-static void rebuild_sidebars(void)
+void rebuild_sidebars(void)
 {
 	for (GList *l = windows; l; l = l->next)
 		sidebar_build(l->data);

@@ -1,0 +1,151 @@
+Photoshop's files couldn't be opened on a big-endian processor: "Unsupported compression mode".
+
+The lengths in them are read as 2 or 4 bytes into variables of 4 or 8, and then swapped where that's
+needed. On a big-endian processor the bytes belong at the variable's end, not at its beginning: all
+those lengths came out as 0 or as what was in the memory before.
+--- a/plug-ins/file-psd/psd-image-res-load.c
++++ b/plug-ins/file-psd/psd-image-res-load.c
+@@ -279,7 +279,7 @@
+   else
+     res_a->name[0] = 0x0;
+   g_free (name);
+-  if (psd_read (input, &res_a->data_len, 4, error) < 4)
++  if (psd_read (input, PSD_NUMBER (res_a->data_len, 4), 4, error) < 4)
+     {
+       psd_set_error (error);
+       return -1;
+--- a/plug-ins/file-psd/psd-layer-res-load.c
++++ b/plug-ins/file-psd/psd-layer-res-load.c
+@@ -275,7 +275,7 @@
+       IFDBG(3) g_debug ("PSB: Using block_len_size %d", block_len_size);
+     }
+ 
+-  if (psd_read (input, &res_a->data_len, block_len_size, error) < block_len_size)
++  if (psd_read (input, PSD_NUMBER (res_a->data_len, block_len_size), block_len_size, error) < block_len_size)
+     {
+       psd_set_error (error);
+       return -1;
+--- a/plug-ins/file-psd/psd-load.c
++++ b/plug-ins/file-psd/psd-load.c
+@@ -722,7 +722,7 @@
+ 
+   img_a->color_map_entries = 0;
+   img_a->color_map_len = 0;
+-  if (psd_read (input, &block_len, 4, error) < 4)
++  if (psd_read (input, PSD_NUMBER (block_len, 4), 4, error) < 4)
+     {
+       psd_set_error (error);
+       return -1;
+@@ -808,7 +808,7 @@
+   guint64 block_len = 0;
+   guint64 block_end;
+ 
+-  if (psd_read (input, &block_len, 4, error) < 4)
++  if (psd_read (input, PSD_NUMBER (block_len, 4), 4, error) < 4)
+     {
+       psd_set_error (error);
+       return -1;
+@@ -970,7 +970,7 @@
+               psd_read (input, &lyr_a[lidx]->clipping,  1, error) < 1 ||
+               psd_read (input, &lyr_a[lidx]->flags,     1, error) < 1 ||
+               psd_read (input, &lyr_a[lidx]->filler,    1, error) < 1 ||
+-              psd_read (input, &lyr_a[lidx]->extra_len, 4, error) < 4)
++              psd_read (input, PSD_NUMBER (lyr_a[lidx]->extra_len, 4), 4, error) < 4)
+             {
+               psd_set_error (error);
+               free_lyr_a (lyr_a, img_a->num_layers);
+@@ -1063,7 +1063,7 @@
+             }
+ 
+           /* Layer mask data */
+-          if (psd_read (input, &block_len, 4, error) < 4)
++          if (psd_read (input, PSD_NUMBER (block_len, 4), 4, error) < 4)
+             {
+               psd_set_error (error);
+               free_lyr_a (lyr_a, img_a->num_layers);
+@@ -1291,7 +1291,7 @@
+             }
+ 
+           /* Layer blending ranges */           /* FIXME  */
+-          if (psd_read (input, &block_len, 4, error) < 4)
++          if (psd_read (input, PSD_NUMBER (block_len, 4), 4, error) < 4)
+             {
+               psd_set_error (error);
+               free_lyr_a (lyr_a, img_a->num_layers);
+@@ -1552,7 +1552,7 @@
+       if (total_len >= 4 && ! enclosed_data)
+         {
+           /* Global layer mask info */
+-          if (psd_read (input, &block_len, 4, error) == 4)
++          if (psd_read (input, PSD_NUMBER (block_len, 4), 4, error) == 4)
+             {
+               if (! img_a->ibm_pc_format)
+                 block_len = GUINT32_FROM_BE (block_len);
+@@ -1940,7 +1940,7 @@
+   rle_pack_len = g_malloc ((guint32) row_allocation);
+   for (rowi = 0; rowi < lyr_chn->rows; ++rowi)
+     {
+-      if (psd_read (input, &rle_pack_len[rowi], rle_count_size,
++      if (psd_read (input, PSD_NUMBER (rle_pack_len[rowi], rle_count_size), rle_count_size,
+                     error) < rle_count_size)
+         {
+           psd_set_error (error);
+@@ -3261,7 +3261,7 @@
+                   rle_pack_len[cidx] = g_malloc (img_a->rows * 4); /* Always 4 since this is the data size in memory. */
+                   for (rowi = 0; rowi < img_a->rows; ++rowi)
+                     {
+-                      if (psd_read (input, &rle_pack_len[cidx][rowi], rle_count_size, error) < rle_count_size)
++                      if (psd_read (input, PSD_NUMBER (rle_pack_len[cidx][rowi], rle_count_size), rle_count_size, error) < rle_count_size)
+                         {
+                           psd_set_error (error);
+                           return -1;
+--- a/plug-ins/file-psd/psd-thumb-load.c
++++ b/plug-ins/file-psd/psd-thumb-load.c
+@@ -213,7 +213,7 @@
+   guint64 block_start;
+   guint64 block_end;
+ 
+-  if (psd_read (input, &block_len, 4, error) < 4)
++  if (psd_read (input, PSD_NUMBER (block_len, 4), 4, error) < 4)
+     {
+       psd_set_error (error);
+       return -1;
+@@ -240,7 +240,7 @@
+   guint64 block_len = 0;
+   guint64 block_end;
+ 
+-  if (psd_read (input, &block_len, 4, error) < 4)
++  if (psd_read (input, PSD_NUMBER (block_len, 4), 4, error) < 4)
+     {
+       psd_set_error (error);
+       return -1;
+--- a/plug-ins/file-psd/psd-util.c
++++ b/plug-ins/file-psd/psd-util.c
+@@ -210,7 +210,7 @@
+ {
+   gint block_len_size = (psd_version == 1 ? 4 : 8);
+ 
+-  if (psd_read (input, data, block_len_size, error) < block_len_size)
++  if (psd_read (input, PSD_NUMBER (*data, block_len_size), block_len_size, error) < block_len_size)
+     {
+       psd_set_error (error);
+       return FALSE;
+--- a/plug-ins/file-psd/psd-util.h
++++ b/plug-ins/file-psd/psd-util.h
+@@ -23,6 +23,16 @@
+ 
+ #define PSD_TELL(f)     g_seekable_tell (G_SEEKABLE (input))
+ 
++/* Where to read a number of "count" bytes to, if the variable for it may be
++ * wider: into the half that GUINT16_FROM_BE () and its kind then look at.  On
++ * a big-endian processor that's the end of the variable, not its beginning.
++ */
++#if G_BYTE_ORDER == G_BIG_ENDIAN
++#define PSD_NUMBER(var, count) ((guchar *) &(var) + sizeof (var) - (count))
++#else
++#define PSD_NUMBER(var, count) ((guchar *) &(var))
++#endif
++
+ /*
+  *  Set file read error
+  */

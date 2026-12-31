@@ -1,0 +1,16 @@
+A TIFF's preview was offered as a second picture on a big-endian processor.
+
+What kind of page it is (TIFFTAG_SUBFILETYPE) is a number of 4 bytes, and libtiff wrote it into a
+variable of 2: the upper half, always 0, stayed in it. So the window that asks which pages to open
+didn't know a preview from a page. GIMP puts such a preview into the TIFFs that it saves itself.
+--- a/plug-ins/file-tiff/file-tiff-load.c
++++ b/plug-ins/file-tiff/file-tiff-load.c
+@@ -377,7 +377,7 @@
+       gushort  photomet;
+       gushort  extra;
+       gushort *extra_types;
+-      gushort  file_type = 0;
++      guint32  file_type = 0;
+       gboolean first_page_old_jpeg = FALSE;
+ 
+       if (TIFFSetDirectory (tif, li) == 0)

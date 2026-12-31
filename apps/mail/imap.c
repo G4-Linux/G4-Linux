@@ -675,6 +675,10 @@ Imap *imap_connect(const char *host, int port, gboolean tls, const char *user, c
 	if (!next_line(im, err))
 		goto fail;
 	log_line("S:", im->line->str);
+	if (g_str_has_prefix(im->line->str, "+OK")) {
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_POP3, _("%s answers as a POP3 server there, not as IMAP."), host);
+		goto fail;
+	}
 	if (!g_ascii_strncasecmp(im->line->str, "* BYE", 5) || g_ascii_strncasecmp(im->line->str, "* ", 2)) {
 		g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, _("%s isn’t taking connections: %s"), host, im->line->str);
 		goto fail;

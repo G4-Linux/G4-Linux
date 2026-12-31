@@ -429,6 +429,47 @@ Tools: overlay/.shchk/jsperf (not published).
              process the window ended that process when a frame from another site went that had looked at navigator.locks, or asked
              for a lock: it took the message for one a page may not send. Now it looks first at what the process has loaded.
              The function is the same as in 2.54.5. No switch.
+0302         ours: a short film that goes round in a page (<video loop>) is shown to its end each time and no longer stands still
+             after its first round. WebKit's way without a gap took the last byte's arrival for the end. The picture stands 0.1 to
+             0.3 s at the turn on a 1 GHz G4. Can go once WebKit's own mends (bug 336421 and three before) are in and hold. No switch.
+             scripts/tests/browser-film-loops.py.
+0303         ours: with 0292 and 0293 a page still made three or four steps now and then after an arrow or deleting key had been let
+             go: the key's end came while the window took in a picture, and lay unread when the waiting repeats went off. The window
+             looks for it first now, on X11. Needs 0292 and 0293. No switch. scripts/tests/browser-held-keys.py (ONLY=moment)
+0304         ours: when an arrow, page or deleting key is let go, the page's process hears of it at once, past the main thread's work,
+             and leaves out the repeats that it hasn't come to, which mostly cost one more picture. A key pressed and a key let go
+             still get to the page's scripts, once and in their order. Needs 0292 and 0293. No switch.
+             scripts/tests/browser-held-keys.py (ONLY=moment, ONLY=turns)
+0305         ours: a key that's held goes on counting as held when another is let go or pressed meanwhile. The window forgot it, and
+             its next repeat came to a page as a new press. And one that has taken the focus elsewhere counts as new when it's
+             pressed again. No switch. scripts/tests/browser-held-keys.py (ONLY=other)
+0306         ours: Option with Left or Right goes to the page before or after only if the page has no use for it, as where nothing is
+             written. WebKit's window counts each arrow key as handled; this one it now gives back to the program when the page has
+             left it over. And a page doesn't scroll sideways with it, or change a slider, a radio button, a menu or a date. The
+             Browser needs it for going back with that key. No switch. scripts/tests/browser-option-arrows.py
+0307         ours: a key that's held over a page's menu is still held when the menu has gone. With 0305 the window forgot all keys when
+             the focus went, so Space, held, opened and closed a menu over and over and each time counted as a new press. Now it
+             forgets those that aren't down any more when the focus comes back; the X server says which. Needs 0303 and 0305.
+             No switch. scripts/tests/browser-held-keys.py (ONLY=other)
+0308         ours: a film whose own element has the whole screen is seen. It was black, with its sound: WebKit leaves it to the
+             compositor, and our Browser has none. (A film with a box around it in full screen was painted always.) No switch.
+             scripts/tests/browser-film-full-screen.py
+0309         ours: a film beside a page on the disk plays. The network's process reads it, as it reads the page and its pictures: the
+             page's own can't see the home folder from its sandbox, and GStreamer opened the film there. A page from the web
+             still gets none. No switch. scripts/tests/browser-film-from-disk.py. WebKit bug 293696 (a draft since May 2025).
+0312         ours: when a page's process ends while the page has the whole screen, the window is given back. In the GTK port nobody
+             did it, and the next page in that tab couldn't have the whole screen. No switch.
+             scripts/tests/browser-film-full-screen.py (ONLY=ends)
+0313         ours: what changes in a film's controls is painted, not the whole film. RenderReplaced laid the controls' box, as large as
+             the film, out anew with every second of the clock. No switch. scripts/tests/browser-film-full-screen.py
+0314         ours: the clock and the knob in a film's controls rest while nobody sees them, and a label is written when its text changes,
+             not four times a second. No switch. scripts/tests/browser-film-clock.py
+0315         ours: a film that stands and is put to its very end is at its end, and says that it has ended. It was at its beginning: GStreamer's
+             sinks get the end and no picture then, and name 0 as their place. No switch.
+             scripts/tests/browser-film-clock.py
+0316         ours: what comes in many pieces costs the same from beginning to end. The network process keeps a list of a file's pieces for its
+             store on the disk, and moved the whole list for every piece. WebKit has the same fault on 1 January 2027. No switch.
+             scripts/tests/browser-long-load.py
 
 Styles, tested
 --------------

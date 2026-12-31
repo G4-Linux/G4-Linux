@@ -13,8 +13,9 @@
  *   g4-browser [URL...]     open the URLs (or the start page) in tabs
  *
  * Keys (Ctrl, or the Command key): T new tab, W close tab, L address box, D bookmark,
- * R reload, Shift+R Reader, F find, +/-/0 zoom, Tab next tab, comma settings, Q quit; Alt+Left/Right back
- * and forward; Esc stops loading or closes the find bar.
+ * R reload, Shift+R Reader, F find, +/-/0 zoom, Tab next tab, comma settings, Q quit, [ and ] back and
+ * forward; Alt+Left/Right back and forward too, or a word along where something is being written; Esc stops
+ * loading or closes the find bar.
  */
 #define _GNU_SOURCE   /* (dladdr, for compiler.h) */
 #include <gtk/gtk.h>
@@ -67,6 +68,16 @@ typedef struct {
 	guint silent_soon;
 	GtkWidget *offer_bar;      /* a light edition is offered for this site: lightway.h */
 	char *offer_site;
+	WebKitWebView *whole;      /* this page has the whole screen, or is about to: wholescreen.h */
+	gboolean whole_before, bare;   /* the window was that large before; its bars are gone */
+	GtkWidget *pointer_from;
+	GdkWindow *pointer_window;
+	GdkCursor *no_pointer, *page_pointer;      /* it's hidden now, instead of what the page has */
+	gint64 pointer_moved;
+	guint pointer_soon, whole_late;
+	GtkWidget *whole_notice;   /* whose page it is, and how to leave: for the first seconds */
+	gint64 notice_seen;        /* since then; 0: not drawn yet */
+	guint notice_tick;
 } Browser;
 
 static WebKitWebContext *context;
@@ -215,6 +226,7 @@ static void silent_look(Browser *b);
 static void silent_over(WebKitWebView *v);
 #include "giveway.h"
 #include "noanswer.h"
+#include "wholescreen.h"
 #include "pageends.h"
 
 /* ---- What the person typed: an address, or a search ---- */
@@ -247,8 +259,11 @@ static GtkListStore *visited;     /* the address box's suggestions, newest first
 static GPtrArray *marks;          /* bookmarks, "address<TAB>title", in the order made */
 #define HISTORY_KEEP 2000
 static gboolean bar_on;           /* marksbar.h */
-#define MENU_MARKS 8              /* so many are in the menu itself, which then fits a screen of 768 lines; the others behind "All bookmarks" */
+#define MENU_MARKS 8              /* so many are in the menu itself at most, and MENU_LEAST however low the screen is; the others behind "All bookmarks" */
+#define MENU_LEAST 3
 static void marks_changed(void);  /* bookmarks.h */
+static void icon_drop(const char *uri);   /* markicons.h, and the next */
+static void icon_ask_soon(WebKitWebView *v);
 
 static char *data_path(const char *name)
 {
@@ -418,8 +433,10 @@ static void toggle_mark(Browser *b)
 		return;
 	int i = mark_index(uri);
 	if (i >= 0) {
+		icon_drop(uri);
 		g_ptr_array_remove_index(marks, i);
 	} else {
+		icon_ask_soon(v);
 		g_autofree char *title = one_line(webkit_web_view_get_title(v));
 		g_ptr_array_add(marks, g_strdup_printf("%s\t%s", uri, *title ? title : uri));
 	}
@@ -889,6 +906,7 @@ static void on_open_in_reader(GSimpleAction *act, GVariant *param, Browser *b)
 	new_tab(b, r, NULL, TRUE);
 }
 
+#include "markicons.h"
 #include "lightway.h"
 #include "lastlook.h"
 
@@ -1037,6 +1055,7 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 		rest_of(v)->begun = g_get_monotonic_time() / G_USEC_PER_SEC;
 	}
 	if (ev == WEBKIT_LOAD_COMMITTED) {
+		whole_arrived(v, reading(uri) ? uri + strlen(READER) : uri, b);
 		written_in(v, FALSE);
 		silent_over(v);   /* (another process perhaps, and what the last one was asked has no answer) */
 		g_object_set_data(G_OBJECT(v), "instead-of", NULL);
@@ -1053,6 +1072,7 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 		remember(uri, webkit_web_view_get_title(v));
 	tab_loads(v, ev);
 	look_tells(v, ev);
+	icon_tells(v, ev, uri);
 	if (v == current_view(b))
 		update_chrome(b);
 }
@@ -1075,6 +1095,8 @@ static void on_switch_page(GtkNotebook *nb, GtkWidget *page, guint n, Browser *b
 {
 	(void)nb; (void)n;
 	WebKitWebView *before = current_view(b);
+	if (b->whole && GTK_WIDGET(b->whole) != page)
+		whole_leave(b);
 	if (before && GTK_WIDGET(before) != page && !gtk_widget_in_destruction(GTK_WIDGET(before)))
 		tab_left(before);
 	tab_shown(WEBKIT_WEB_VIEW(page));
@@ -1117,6 +1139,10 @@ static void on_window_gone(GtkWidget *w, Browser *b)
 	(void)w;
 	g_clear_handle_id(&b->first_pages, g_source_remove);
 	g_clear_handle_id(&b->silent_soon, g_source_remove);
+	g_clear_handle_id(&b->whole_late, g_source_remove);
+	notice_goes(b);
+	pointer_stays(b);
+	b->whole = NULL;
 	g_clear_pointer(&b->offer_site, g_free);
 	b->offer_bar = NULL;
 	g_signal_handlers_disconnect_by_func(b->tabs, on_switch_page, b);
@@ -1203,6 +1229,16 @@ static const char *compiler_told(gboolean stays_off)
 	                   "In case turning JavaScript into fast code was the reason, that's off until you open the Browser again.";
 }
 
+/* (once it's known how the page's process ended: it may have been taken back by then) */
+static gboolean compiler_tell(gpointer off)
+{
+	if (compiler.rests) {
+		const char *argv[] = {"notify-send", "-i", "dialog-information", CRASH_WORDS, compiler_told(off != NULL), NULL};
+		g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+	}
+	return G_SOURCE_REMOVE;
+}
+
 /* A page's process crashed. With JavaScript's compiler on it may have been that: then the page is opened once more, without
  * it (compiler.h), and TRUE is the answer. */
 static gboolean without_compiler(WebKitWebView *v, const char *uri)
@@ -1226,10 +1262,8 @@ static gboolean without_compiler(WebKitWebView *v, const char *uri)
 	settings_show();
 	r->plain = now;
 	static gint64 told;
-	if (now - told > COMPILER_SAME) {
-		const char *argv[] = {"notify-send", "-i", "dialog-information", CRASH_WORDS, compiler_told(off), NULL};
-		g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
-	}
+	if (now - told > COMPILER_SAME)
+		g_timeout_add(ENDS_WAIT + 1000, compiler_tell, GINT_TO_POINTER(off));
 	told = now;
 	webkit_web_view_load_uri(v, uri);
 	return TRUE;
@@ -1238,7 +1272,8 @@ static gboolean without_compiler(WebKitWebView *v, const char *uri)
 /* The page's own process died, or somebody stopped it (noanswer.h): say so, rather than leave a blank window. */
 static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, Browser *b)
 {
-	(void)b;
+	if (v == b->whole)
+		whole_over(b);
 	look_gone(v);
 	page_ended(v, rest_of(v), FALSE);
 	silent_over(v);
@@ -1246,14 +1281,16 @@ static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, 
 		return;
 	/* (standstill.h ends the largest page when it's needed, or the kernel does, and WebKit calls that a crash) */
 	gboolean ours = standstill_ended(), kernels = g4_pages_out_of_memory(), memory = ours || kernels || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
-	if (why != WEBKIT_WEB_PROCESS_TERMINATED_BY_API)
-		ends_note(v, why, ours, kernels);
+	PageEnd *end = why != WEBKIT_WEB_PROCESS_TERMINATED_BY_API ? ends_note(v, why, ours, kernels) : NULL;
 	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory)
 		kept_crashed(g_getenv("WEBKIT_SCRIPT_CACHE_DIR"), rest_of(v)->begun, g_get_monotonic_time() / G_USEC_PER_SEC);
 	const char *now = webkit_web_view_get_uri(v), *wanted = g_object_get_data(G_OBJECT(v), "wanted");
 	g_autofree char *uri = g_strdup(now && *now ? now : wanted ? wanted : START_PAGE);
-	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory && without_compiler(v, uri))
+	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory && without_compiler(v, uri)) {
+		if (end)
+			ends_counted(end);
 		return;
+	}
 	if (why == WEBKIT_WEB_PROCESS_TERMINATED_BY_API) {
 		notice(v, uri, "This page was stopped", "inherit", "This page was stopped", "It wasn't answering. The rest of the browser is fine.", "Open Again");
 		return;
@@ -1457,11 +1494,13 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 	g_signal_connect(v, "decide-policy", G_CALLBACK(on_decide_policy), b);
 	g_signal_connect(v, "context-menu", G_CALLBACK(on_context_menu), b);
 	g_signal_connect(v, "print", G_CALLBACK(on_page_prints), b);
+	g_signal_connect(v, "enter-fullscreen", G_CALLBACK(on_whole), b);
+	g_signal_connect(v, "leave-fullscreen", G_CALLBACK(on_whole_left), b);
 
 	gtk_widget_show(GTK_WIDGET(v));
 	int n = gtk_notebook_append_page(b->tabs, GTK_WIDGET(v), box);
 	gtk_notebook_set_tab_reorderable(b->tabs, GTK_WIDGET(v), TRUE);
-	gtk_notebook_set_show_tabs(b->tabs, gtk_notebook_get_n_pages(b->tabs) > 1);
+	tab_row(b);
 	if (focus)
 		gtk_notebook_set_current_page(b->tabs, n);
 	const char *first = uri ? uri : tabs_blank ? BLANK_PAGE : START_PAGE;
@@ -1478,8 +1517,10 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 
 static void on_page_removed(GtkNotebook *nb, GtkWidget *child, guint n, Browser *b)
 {
-	(void)child; (void)n; (void)b;
-	gtk_notebook_set_show_tabs(nb, gtk_notebook_get_n_pages(nb) > 1);
+	(void)nb; (void)n;
+	if ((gpointer)child == b->whole)
+		whole_over(b);
+	tab_row(b);
 }
 
 /* ---- The toolbar and the menu ---- */
@@ -1518,20 +1559,41 @@ static void open_mark(Browser *b, const char *uri)
 	}
 	WebKitWebView *v = current_view(b);
 	if (!v || button == 2 || held & (GDK_CONTROL_MASK | GDK_SUPER_MASK | GDK_MOD4_MASK))
-		new_tab(b, uri, NULL, !v);
+		v = new_tab(b, uri, NULL, !v);
 	else
 		load_in(v, uri);
+	g_object_set_data_full(G_OBJECT(v), "next-mark", g_strdup(uri), g_free);      /* (markicons.h: whatever address it ends at) */
 }
 
 static void on_open_mark(GtkMenuItem *item, Browser *b) { open_mark(b, g_object_get_data(G_OBJECT(item), "uri")); }
+static void mark_menu(Browser *b, const char *uri, const GdkEvent *ev);      /* bookmarks.h */
+
+/* A right click on a bookmark in a menu: that menu goes, and one with what can be done with the bookmark comes. */
+static gboolean on_mark_item_press(GtkWidget *item, GdkEventButton *ev, Browser *b)
+{
+	if (ev->button != 3)
+		return FALSE;
+	g_autofree char *uri = g_strdup(g_object_get_data(G_OBJECT(item), "uri"));
+	gtk_menu_shell_deactivate(GTK_MENU_SHELL(gtk_widget_get_parent(item)));
+	mark_menu(b, uri, (GdkEvent *)ev);
+	return TRUE;
+}
+
 static void on_all_marks(GtkMenuItem *item, Browser *b);
 static void on_import(GtkMenuItem *item, Browser *b);
 
-/* An item for each bookmark from this one on, MENU_MARKS at most (hundreds would take a G4 seconds, and nobody finds theirs
- * among them), and one that leads to all if that isn't all. */
-static void add_marks(GtkWidget *menu, int pos, guint from, Browser *b)
+/* An item for each bookmark from this one on, so many at most (hundreds would take a G4 seconds, and nobody finds theirs
+ * among them), and one that leads to all: in the menu always, since several are renamed or removed there, and behind the
+ * bar's "»" if that isn't all. */
+static void add_marks(GtkWidget *menu, int pos, guint from, guint most, Browser *b)
 {
-	guint to = marks->len - from > MENU_MARKS + 1 ? from + MENU_MARKS : marks->len;      /* (no item in place of a single one) */
+	guint one = from ? 1 : 0;      /* (behind "»" there's no item in place of a single one) */
+	guint to = marks->len - from > most + one ? from + most : marks->len;
+	gboolean icon = FALSE;
+	for (guint i = from; i < to && !icon; i++) {
+		g_autofree char *uri = g_strndup(marks->pdata[i], strcspn(marks->pdata[i], "\t"));
+		icon = icon_of(uri) != NULL;
+	}
 	for (guint i = from; i < to; i++) {
 		const char *line = marks->pdata[i], *tab = strchr(line, '\t');
 		GtkWidget *it = gtk_menu_item_new_with_label(tab + 1);
@@ -1540,13 +1602,15 @@ static void add_marks(GtkWidget *menu, int pos, guint from, Browser *b)
 		gtk_label_set_max_width_chars(GTK_LABEL(label), 40);
 		g_object_set_data(G_OBJECT(it), "bookmark", GINT_TO_POINTER(1));
 		g_object_set_data_full(G_OBJECT(it), "uri", g_strndup(line, tab - line), g_free);
+		icon_beside(it, g_object_get_data(G_OBJECT(it), "uri"), icon);
 		g_signal_connect(it, "activate", G_CALLBACK(on_open_mark), b);
+		g_signal_connect(it, "button-press-event", G_CALLBACK(on_mark_item_press), b);
 		gtk_menu_shell_insert(GTK_MENU_SHELL(menu), it, pos++);
 		gtk_widget_show(it);
 	}
-	if (to == marks->len)
+	if (to == marks->len && (from || !marks->len))
 		return;
-	g_autofree char *all = g_strdup_printf("All %u bookmarks…", marks->len);
+	g_autofree char *all = to < marks->len ? g_strdup_printf("All %u bookmarks…", marks->len) : g_strdup("All bookmarks…");
 	GtkWidget *it = gtk_menu_item_new_with_label(all);
 	g_object_set_data(G_OBJECT(it), "bookmark", GINT_TO_POINTER(1));
 	g_signal_connect(it, "activate", G_CALLBACK(on_all_marks), b);
@@ -1564,6 +1628,21 @@ static void on_clear_history(GtkMenuItem *i, Browser *b)
 }
 
 #include "sitedata.h"
+
+/* So many bookmarks fit into the menu, which has everything else already: into the part of the screen that the menu bar and
+ * the Dock leave, or the menu's last items would be behind an arrow. */
+static guint marks_that_fit(GtkWidget *menu, Browser *b)
+{
+	GdkWindow *win = gtk_widget_get_window(GTK_WIDGET(b->window));
+	GtkWidget *mark = g_object_get_data(G_OBJECT(menu), "mark-item");
+	GdkRectangle free;
+	int high, row;
+	gdk_monitor_get_workarea(gdk_display_get_monitor_at_window(gdk_window_get_display(win), win), &free);
+	gtk_widget_get_preferred_height(gtk_widget_get_toplevel(menu), NULL, &high);
+	gtk_widget_get_preferred_height(mark, NULL, &row);
+	int fit = row > 0 ? (free.height - high) / row - 1 : MENU_MARKS;      /* (one is "All bookmarks…") */
+	return CLAMP(fit, MENU_LEAST, MENU_MARKS);
+}
 
 /* The menu as it opens: the bookmarks as they are now, and whether this page is one. */
 static void on_menu_show(GtkWidget *menu, Browser *b)
@@ -1594,7 +1673,8 @@ static void on_menu_show(GtkWidget *menu, Browser *b)
 	kids = gtk_container_get_children(GTK_CONTAINER(menu));
 	int pos = g_list_index(kids, mark) + 1;
 	g_list_free(kids);
-	add_marks(menu, pos, 0, b);
+	if (gtk_widget_get_realized(GTK_WIDGET(b->window)))      /* (not while the window is being made: they'd be made again when it opens) */
+		add_marks(menu, pos, 0, marks_that_fit(menu, b), b);
 }
 
 static void on_back(GtkButton *x, Browser *b) { (void)x; if (current_view(b)) webkit_web_view_go_back(current_view(b)); }
@@ -1962,6 +2042,17 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 	guint held = mods & ~GDK_SHIFT_MASK;   /* Shift makes the "+", and turns Tab round */
 	gboolean cmd = held == GDK_CONTROL_MASK || held == GDK_SUPER_MASK || held == GDK_MOD4_MASK;
 	WebKitWebView *v = current_view(b);
+	if (b->bare) {
+		guint k = gdk_keyval_to_lower(ev->keyval);
+		if (k == GDK_KEY_Escape || (cmd && (k == GDK_KEY_f || k == GDK_KEY_l)))
+			whole_leave(b);
+		if (k == GDK_KEY_Escape || (cmd && k == GDK_KEY_f))
+			return TRUE;
+		if (cmd && k == GDK_KEY_l) {      /* (the address box is needed now) */
+			b->whole = NULL;
+			whole_look(b);
+		}
+	}
 	if (cmd) {
 		switch (gdk_keyval_to_lower(ev->keyval)) {
 		case GDK_KEY_t: new_tab(b, NULL, NULL, TRUE); return TRUE;
@@ -1983,6 +2074,8 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 		case GDK_KEY_plus: case GDK_KEY_equal: zoom(b, 1.1); return TRUE;
 		case GDK_KEY_minus: zoom(b, 1 / 1.1); return TRUE;
 		case GDK_KEY_0: zoom(b, 0); return TRUE;
+		case GDK_KEY_bracketleft: if (v) webkit_web_view_go_back(v); return TRUE;
+		case GDK_KEY_bracketright: if (v) webkit_web_view_go_forward(v); return TRUE;
 		case GDK_KEY_q: gtk_widget_destroy(GTK_WIDGET(b->window)); return TRUE;
 		case GDK_KEY_Tab: case GDK_KEY_ISO_Left_Tab: {
 			int n = gtk_notebook_get_n_pages(b->tabs);
@@ -1995,10 +2088,6 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 	if (v && !shown_on(v) && !(mods & GDK_MOD1_MASK) && (!cmd || gdk_keyval_to_lower(ev->keyval) == GDK_KEY_v) &&
 	    gdk_keyval_to_unicode(ev->keyval) > ' ' && gtk_window_get_focus(GTK_WINDOW(b->window)) == GTK_WIDGET(v))
 		written_in(v, TRUE);
-	if (mods == GDK_MOD1_MASK && v) {
-		if (ev->keyval == GDK_KEY_Left) { webkit_web_view_go_back(v); return TRUE; }
-		if (ev->keyval == GDK_KEY_Right) { webkit_web_view_go_forward(v); return TRUE; }
-	}
 	if (ev->keyval == GDK_KEY_F5 && v) { webkit_web_view_reload(v); return TRUE; }
 	if (ev->keyval == GDK_KEY_Escape) {
 		if (gtk_search_bar_get_search_mode(b->findbar)) {
@@ -2012,6 +2101,24 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 		}
 	}
 	return FALSE;
+}
+
+/* A key that nothing in the window has taken. Option with Left or Right goes a word along where something is being written, in the
+ * address box as on a page. A page has it first, and it comes here only if neither the page's text nor its scripts had a use for it:
+ * WebKit's window gives it back then, by our engine's patch 0306. */
+static gboolean on_key_left_over(GtkWidget *w, GdkEventKey *ev, Browser *b)
+{
+	(void)w;
+	WebKitWebView *v = current_view(b);
+	if (!v || (ev->state & gtk_accelerator_get_default_mod_mask()) != GDK_MOD1_MASK)
+		return FALSE;
+	if (ev->keyval == GDK_KEY_Left || ev->keyval == GDK_KEY_KP_Left)
+		webkit_web_view_go_back(v);
+	else if (ev->keyval == GDK_KEY_Right || ev->keyval == GDK_KEY_KP_Right)
+		webkit_web_view_go_forward(v);
+	else
+		return FALSE;
+	return TRUE;
 }
 
 /* ---- The window ---- */
@@ -2098,7 +2205,9 @@ static Browser *new_window(GtkApplication *app)
 	g_signal_connect(b->find, "previous-match", G_CALLBACK(on_find_previous), b);
 	g_signal_connect(b->findbar, "notify::search-mode-enabled", G_CALLBACK(on_find_mode), b);
 	g_signal_connect(b->window, "key-press-event", G_CALLBACK(on_key), b);
+	g_signal_connect_after(b->window, "key-press-event", G_CALLBACK(on_key_left_over), b);
 	g_signal_connect(b->window, "destroy", G_CALLBACK(on_window_gone), b);
+	g_signal_connect(b->window, "window-state-event", G_CALLBACK(on_window_state), b);
 	g_signal_connect_after(b->window, "draw", G_CALLBACK(on_window_drawn), b);
 	b->first_pages = g_timeout_add(2000, first_pages, b);   /* (not drawn: on another desktop, or minimised) */
 
@@ -2374,7 +2483,9 @@ static void setup(GApplication *app, gpointer data)
 	g_autoptr(GtkCssProvider) css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, "entry.reading image.left { color: @theme_selected_bg_color; }"
 		".g4-settings .note { font-size: 9pt; opacity: .75; } .g4-settings scale { padding: 4px 12px 0 0; }"
-		".marks-bar { padding: 0 3px 3px; } .marks-bar button { padding: 0 8px; min-height: 22px; }", -1, NULL);
+		".marks-bar { padding: 0 3px 3px; } .marks-bar button { padding: 0 8px; min-height: 22px; }"
+		".whole-notice { background: #2b2b2b; } .whole-notice > box { background: #2b2b2b; color: #f2f2f2; padding: 13px 24px 14px; border: 1px solid #555; }"
+		".whole-notice .site { font-size: 14pt; font-weight: bold; }", -1, NULL);
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 
@@ -2441,12 +2552,17 @@ int main(int argc, char **argv)
 	/* Pages have no way to the message bus: nothing here asks them over it, and the window stood still until each page's
 	 * own proxy to it was ready. (An owner's playerctl doesn't see a film in a page any more.) */
 	g_setenv("WEBKIT_PAGES_WITHOUT_SESSION_BUS", "1", FALSE);
+	/* With two processors the script engine's clean-up waited, for every object it looked at, until both agreed on the memory. Where
+	 * one load must come after another, its address comes from the first, and PowerPC keeps those in order; the rest was for cleaning
+	 * up beside a running script, which this build doesn't do. With one processor the engine leaves it out itself (WebKit patch 0225). */
+	g_setenv("WTF_fenceForOtherProcessors", "0", FALSE);
 	GtkApplication *app = gtk_application_new(APP_ID, G_APPLICATION_HANDLES_OPEN);
 	g_set_prgname("g4-browser");
 	g_signal_connect(app, "startup", G_CALLBACK(setup), NULL);
 	g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
 	g_signal_connect(app, "open", G_CALLBACK(open_uris), NULL);
 	int status = g_application_run(G_APPLICATION(app), argc, argv);
+	icons_end();
 	g_object_unref(app);
 	return status;
 }

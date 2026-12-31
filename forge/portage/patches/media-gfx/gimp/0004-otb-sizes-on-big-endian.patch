@@ -1,0 +1,60 @@
+The width and height of an OTB picture were read wrongly on a big-endian processor.
+
+They're one byte or two. One byte was read into the first half of a variable of two, which is the upper
+half there: 256 times as wide and as high.
+--- a/plug-ins/common/file-wbmp.c
++++ b/plug-ins/common/file-wbmp.c
+@@ -299,6 +299,22 @@
+     fclose (fd);
+ 
+   return image;
++}
++
++/* A width or height of one or two bytes, the high one first */
++static gboolean
++read_otb_size (FILE    *fd,
++               gushort *size,
++               gint     bytes)
++{
++  guchar b[2] = { 0, 0 };
++
++  if (! ReadOK (fd, b + 2 - bytes, bytes))
++    return FALSE;
++
++  *size = (b[0] << 8) | b[1];
++
++  return TRUE;
+ }
+ 
+ GimpImage *
+@@ -344,8 +360,8 @@
+    * If it's anything else, we may read extension byte first */
+   if (magic == 0)
+     {
+-      if (! ReadOK (fd, &width, 1)  ||
+-          ! ReadOK (fd, &height, 1) ||
++      if (! read_otb_size (fd, &width, 1)  ||
++          ! read_otb_size (fd, &height, 1) ||
+           ! ReadOK (fd, &value, 1))
+         {
+           g_set_error (error, G_FILE_ERROR, G_FILE_ERROR_FAILED,
+@@ -372,8 +388,8 @@
+       if (magic & (1 << 4))
+         bytes_to_read = 2;
+ 
+-      if (! ReadOK (fd, &width, bytes_to_read)  ||
+-          ! ReadOK (fd, &height, bytes_to_read) ||
++      if (! read_otb_size (fd, &width, bytes_to_read)  ||
++          ! read_otb_size (fd, &height, bytes_to_read) ||
+           ! ReadOK (fd, &value, 1))
+         {
+           g_set_error (error, G_FILE_ERROR, G_FILE_ERROR_FAILED,
+@@ -381,8 +397,6 @@
+                        gimp_file_get_utf8_name (file));
+           goto out;
+         }
+-      width  = GUINT16_FROM_BE (width);
+-      height = GUINT16_FROM_BE (height);
+     }
+ 
+   if (width == 0 || height == 0)

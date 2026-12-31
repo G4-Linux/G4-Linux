@@ -200,12 +200,6 @@ static void count_again(void)
 	g_task_run_in_thread(t, count_scripts);
 }
 
-/* Where the compiler isn't for now (the question that compiler.h asks). */
-static gboolean both_processors(void)
-{
-	return g_get_num_processors() > 1;
-}
-
 /* Everything as the settings have it. Also called when something else changed it: a page that crashed, the menu. */
 static void settings_show(void)
 {
@@ -217,12 +211,10 @@ static void settings_show(void)
 		choice = g_key_file_get_string(k, "engine", "compiler", NULL);
 		off = g_key_file_get_string(k, "engine", "compiler-off", NULL);
 	}
-	gboolean two = both_processors(), jit = jit_wanted(), stays = !g_strcmp0(off, compiler_engine(NULL));
-	CompilerMode m = two ? COMPILER_OFF : compiler_word(choice, COMPILER_DEFAULT);
+	gboolean jit = jit_wanted(), stays = !g_strcmp0(off, compiler_engine(NULL));
+	CompilerMode m = compiler_word(choice, COMPILER_DEFAULT);
 	if (!jit)
 		state = g_strdup_printf("%s: %s", JIT_WORDS, "Off");
-	else if (two)
-		state = g_strdup("Not yet available while this Mac uses both processors.");
 	else if (m != COMPILER_OFF && (stays || compiler.rests))
 		state = g_strdup_printf("%s. %s", CRASH_WORDS, compiler_told(stays));
 	if (m == COMPILER_ALWAYS)     /* (written into the file by hand: compiler.h says why there's no choice for it) */
@@ -232,9 +224,8 @@ static void settings_show(void)
 	for (int i = 0; i < 3; i++) {
 		if (!prefs.mode[i])
 			continue;
-		gboolean can = jit && (!two || i == COMPILER_OFF);
-		gtk_widget_set_sensitive(prefs.mode[i], can);
-		gtk_widget_set_sensitive(prefs.mode_note[i], can);
+		gtk_widget_set_sensitive(prefs.mode[i], jit);
+		gtk_widget_set_sensitive(prefs.mode_note[i], jit);
 	}
 	show_words(prefs.state, state);
 	if (!prefs.write_soon) {     /* (or somebody is just moving the slider) */
@@ -251,7 +242,7 @@ static void settings_show(void)
 static void on_compiler(GtkToggleButton *b, gpointer mode)
 {
 	static const char *const WORDS[] = {"off", "auto", "always"};
-	if (prefs.showing || !gtk_toggle_button_get_active(b) || both_processors())
+	if (prefs.showing || !gtk_toggle_button_get_active(b))
 		return;
 	g_autofree char *path = settings_path();
 	compiler_note(path, "compiler", WORDS[GPOINTER_TO_INT(mode)]);

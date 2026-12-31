@@ -1,0 +1,4 @@
+# G4 Linux: cards for the PC Card slot. The kernel gives a card a driver by the makers and models it
+# knows. For one it doesn't know, such as many CompactFlash adapters, it may go by what the card says
+# it is ("a disk"), but only once it's told so here.
+ACTION=="add", SUBSYSTEM=="pcmcia", ENV{MODALIAS}=="?*", ATTR{allow_func_id_match}="1"

@@ -6,13 +6,23 @@ Started as root on a Mac with someone logged in at the desktop, with `steps` and
 
     setsid -f nohup python3 -I /var/tmp/radeon-freeze/radeon-freeze.py > /dev/null 2>&1
 
-One kind of drawing after the other in a small window, then two games, about three minutes. Each step is on the disk
-before it begins. If the chip stands still for two seconds, whatever draws is stopped (so that nothing asks the kernel
-to reset the chip, which can freeze the whole Mac), the chip's registers are saved, and the Mac restarts by itself.
+One kind of drawing after the other in a small window, then two games, about three minutes. Everything is on the disk
+before a step begins. If the chip stands still for two seconds, whatever draws is stopped (so that nothing asks the kernel
+to reset the chip, which can freeze the whole Mac), the chip's registers are saved, and all that isn't on the disk yet is
+written. After 20 seconds more every other program is stopped too. The picture stands still from the beginning of this.
+
+THE MAC DOESN'T RESTART BY ITSELF. Tell its owner before: when the picture stands still, wait for a whole minute, then
+hold the power button until the Mac is off, and start it as usual.
+
 Started once more after that, it goes on with the step that failed: with all of the driver's switches off, then with
 all but one off. The one it fails with is the one that matters. At most two or three restarts.
 
+It doesn't begin when the disk has an error noted on it (up to kernel r24 such a Mac may not start again once it went down
+like this), nor with a disk mounted that needs a program or a network to be written to. The disk is never forced to
+read-only: that is what kept a Mac from starting.
+
     radeon-freeze.py            the next part, whichever it is
+    radeon-freeze.py restarts   the same, but the Mac restarts by itself after it has saved everything
     radeon-freeze.py results    what is known so far (from /var/tmp/radeon-freeze/data)
     radeon-freeze.py live       only after a start with radeon.lockup_timeout=0: the step that failed once more, and then
                                 a minute of looking whether the Mac goes on with its chip standing still
@@ -26,7 +36,8 @@ DATA = os.environ.get("FREEZE_DATA", "/var/tmp/radeon-freeze/data")
 LOG, STATE = DATA + "/log.txt", DATA + "/state.json"
 LISTS = os.environ.get("FREEZE_SHM", "/dev/shm") + "/radeon-freeze.lists"
 LEAST = 12                      # seconds for a step that failed before, now that it may run
-STILL, BUDGET = 2.0, 8.0        # seconds without progress that are a stall; and until the Mac has to be on its way down (the kernel resets the chip after 10)
+STILL, BUDGET = 2.0, 8.0        # seconds without progress that are a stall; and until everything should be on the disk (the kernel resets the chip after 10)
+READ, DOWN = 20, 30             # seconds for whoever is connected to read the end of the log, before all stops; and for an orderly restart
 START = open("/proc/sys/kernel/random/boot_id").read().strip() if os.path.exists("/proc/sys/kernel/random/boot_id") else "?"
 TEST = os.environ.get("FREEZE_TEST")            # a file that stands in for the registers; nothing is restarted
 
@@ -163,41 +174,64 @@ def look(p):                    # a process's state: T stopped, D waiting in the
         return "gone"
 
 
-def read_only():
-    try:
-        return any(l.split()[1] == "/" and l.split()[3].split(",")[0] == "ro" for l in open("/proc/mounts") if l.split()[2] != "rootfs")
-    except (OSError, IndexError):
-        return False
-
-
-def sysrq(key):
+def sysrq(key):                 # s and b only. Never u: a disk forced to read-only while deleted files are in use is marked as faulty, and up to r24 the Mac never starts again
     with open("/proc/sysrq-trigger", "w") as f:
         f.write(key)
 
 
-def restart(log, deadline):     # the disks in order, then down: the kernel's orderly way, and its short one if that isn't through in time
-    if TEST:
-        log.now("(a test: the Mac would restart now)")
-        return
-    os.kill(-1, signal.SIGSTOP)         # (all other programs: nothing is written any more, and nobody asks the chip for anything)
-    if not os.fork():           # (this one sees to it, whatever becomes of the other)
-        while time.monotonic() < deadline:
-            time.sleep(0.05)
-        sysrq("b")
-        time.sleep(1)
+def written(seconds):           # everything on the disk? By a process of its own, as a disk may not answer
+    p = os.fork()
+    if not p:
+        os.sync()
         os._exit(0)
-    sysrq("s")
-    sysrq("u")
-    while not read_only() and time.monotonic() < deadline - 1.5:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if os.waitpid(p, os.WNOHANG)[0]:
+            return True
         time.sleep(0.05)
-    time.sleep(0.6)             # (it says so a moment before the last of it is written)
-    libc = ctypes.CDLL(None)
-    libc.reboot(0x01234567)     # RB_AUTOBOOT
-    time.sleep(10)
-    sysrq("b")
+    return False
 
 
-def stalled(log, chip, state, step, began, say, live):
+def unfit():                    # why this Mac's disks aren't fit for being switched off in the middle, or None
+    for f in sorted(glob.glob(os.environ.get("FREEZE_EXT4", "/sys/fs/ext4") + "/*/errors_count")):
+        try:
+            n = open(f).read().strip()
+        except OSError:
+            continue
+        if n != "0":
+            return "%s has an error noted on it (%s). It must be checked first, and until then the Mac must not be switched off with the power button" % (f.split("/")[-2], n)
+    for l in open(os.environ.get("FREEZE_MOUNTS", "/proc/mounts")):
+        dev, at, kind = l.split()[:3]
+        if kind in ("fuseblk", "nfs", "nfs4", "cifs", "smb3", "afs", "ceph", "9p"):
+            return "%s is mounted at %s (%s). Eject it first" % (dev, at.replace("\\040", " "), kind)
+    return None
+
+
+def leave(log, stuck, itself):  # everything is saved: all other programs stop, and the owner switches the Mac off, or it restarts by itself
+    if written(4):
+        log.now("everything is on the disk: the Mac can be switched off")
+    else:
+        log.now("the disk hasn't taken everything yet: wait a minute before the Mac is switched off")
+    if TEST:
+        log.now("(a test: all other programs would stop now%s)" % (", and the Mac restart" if itself else ""))
+        return
+    if not stuck:               # (with one stuck in the kernel, the whole Mac may freeze at any moment: no time for this)
+        time.sleep(READ)
+        written(4)
+    os.kill(-1, signal.SIGSTOP)
+    sysrq("s")                  # (what the others wrote in the last moment)
+    time.sleep(3)
+    if itself:
+        if not os.fork():       # (this one sees to it, should the orderly way hang on the chip)
+            time.sleep(DOWN)
+            sysrq("b")
+            time.sleep(60)
+        ctypes.CDLL(None).reboot(0x01234567)       # RB_AUTOBOOT: as "b", but the machine is told
+    while True:
+        time.sleep(60)
+
+
+def stalled(log, chip, state, step, began, say, live, itself):
     who = drawers()
     for p in () if live else who:
         try:
@@ -251,12 +285,11 @@ def stalled(log, chip, state, step, began, say, live):
         state["lives"] = True
         save(state)
         began = time.monotonic()
-    log.now("saved; the Mac restarts now (%.1f s after the last progress)" % (time.monotonic() - began))
-    stuck = any(look(p) == "D" for p in who)       # (one that waits in the kernel, and can't be stopped, would ask for the reset itself; without one there's time for the disk)
-    restart(log, began + BUDGET if stuck else max(began + BUDGET, time.monotonic() + BUDGET / 2))
+    log.now("saved (%.1f s after the last progress)" % (time.monotonic() - began))
+    leave(log, any(look(p) == "D" for p in who), itself)       # (one that waits in the kernel, and can't be stopped, will ask for the reset itself)
 
 
-def run(log, chip, state, name, seconds, command, env, who, live=False):       # one step: "well", "ended early", or it doesn't come back
+def run(log, chip, state, name, seconds, command, env, who, live=False, itself=False):       # one step: "well", "ended early", or it doesn't come back
     user, base = who
     program = shutil.which(command[0], path="%s:/usr/bin:/usr/games/bin" % HERE)
     if not program:
@@ -288,6 +321,7 @@ def run(log, chip, state, name, seconds, command, env, who, live=False):       #
             os.setuid(user.pw_uid)
     state["done"].append({"step": name, "how": "began", "start": START})
     save(state)
+    os.sync()                   # (then there's little left to write if this one stops the chip)
     log.now("step %s begins (%s)" % (name, " ".join("%s=%s" % (k, env[k]) for k in ("RADEON_DEBUG", "RADEON_NOOP", "vblank_mode") if k in env) or "as ever"))
     with open(said, "w") as f:
         p = subprocess.Popen([program] + command[1:], stdin=subprocess.DEVNULL, stdout=f, stderr=f, env=env, cwd="/", preexec_fn=become)
@@ -306,7 +340,7 @@ def run(log, chip, state, name, seconds, command, env, who, live=False):       #
                 high, moved, last = max(high, now - moved), now, r
             still = now - moved
             if still > STILL:
-                stalled(log, chip, state, name, moved, say, live)
+                stalled(log, chip, state, name, moved, say, live, itself)
                 return "stalled"
             if still > 0.5 and moved > told:
                 told = now
@@ -370,7 +404,8 @@ def verdict(state):
 
 
 def main():
-    way = sys.argv[1] if len(sys.argv) > 1 else ""
+    way, itself = sys.argv[1] if len(sys.argv) > 1 else "", "restarts" in sys.argv[1:]
+    way = "" if way == "restarts" else way
     if way == "results":
         print(verdict(load()) + "\n")
         for f in [LOG] + sorted(glob.glob(DATA + "/stall-*.txt")):
@@ -384,6 +419,10 @@ def main():
         raise SystemExit(__doc__)
     if os.getuid() and not TEST:
         raise SystemExit("radeon-freeze: this has to be root's (the chip's registers).")
+    why = unfit()
+    if why:
+        Log().now("not begun: %s." % why)          # (what it says itself is thrown away by the command above)
+        raise SystemExit("radeon-freeze: not begun: %s." % why)
     chip, who, log, state = Chip(), person(), Log(), load()
     try:
         never = open("/sys/module/radeon/parameters/lockup_timeout").read().strip() == "0"
@@ -426,9 +465,10 @@ def main():
     log.now("radeon-freeze, %s, Linux %s, %s; the kernel resets the chip: %s; who draws: %s; screen %s\n         now: %s" % (
         time.strftime("%Y-%m-%d"), platform.release(), " ".join(re.findall(r"\S*(?:radeon|agpmode)\S*", open("/proc/cmdline").read())) or "nothing about radeon on the kernel's line",
         "never" if never else "after 10 s", ", ".join(sorted(set(drawers().values()))) or "?", was[2] if was else "?", ", ".join(v[0] for v in plan)))
-    os.sync()
+    began = [l for l in subprocess.run(["dmesg"], capture_output=True, text=True, errors="replace").stdout.split("\n") if "EXT4-fs" in l and re.search("recover|orphan|error", l)]
+    log.now("the disk at this start of the Mac: " + ("\n         ".join(began[:6]) or "nothing to put right"))
     for name, seconds, command, env in plan:
-        how = run(log, chip, state, name, seconds, command, env, who, way == "live")
+        how = run(log, chip, state, name, seconds, command, env, who, way == "live", itself)
         now = re.search(r"^(\S+) connected[^\n]*\n(?:[ \t][^\n]*\n)*?\s+(\d+x\d+)[^\n]*\*", screen(), re.M)
         if was and now and now[2] != was[2]:
             screen("--output", was[1], "--mode", was[2])

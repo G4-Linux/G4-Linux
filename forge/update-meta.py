@@ -4,6 +4,8 @@
 
   update-meta.py OUT POLICY PREVIOUS VERSION REVISION BINHOST REPOS NOTES NAME SHOWN DOWNLOAD INSTALLED INDEX \
                  [REPOS_SIZE SETTINGS SETTINGS_SIZE GENTOO]
+  update-meta.py --images UPDATE.JSON LIST...      names these images (forge/update-image.py) for the release they're of;
+                 sign UPDATE.JSON again after it. Until then Software Update takes the packages everywhere
 
 OUT        the update.json to write (unsigned; release.sh signs it)
 POLICY     forge/update-policy.conf
@@ -131,7 +133,26 @@ def main(out, policy, previous, version, revision, binhost, repos, notes, name, 
           f"Software Update before format 2 sees {legacy['version']}")
 
 
+def images(path, lists):
+    """The Macs an image is for take it instead of the packages, once this names it."""
+    d = json.load(open(path))
+    for l in lists:
+        name = os.path.basename(l).removesuffix(".list")
+        m = re.fullmatch(r"image-([\d.]+)-u(\d+)-from-u(\d+)-(up|smp)", name)
+        e = m and next((e for e in d.get("releases", []) if (e["version"], int(e.get("revision", 0))) == (m[1], int(m[2]))), None)
+        if not e:
+            sys.exit(f"update-meta: {l} is for no release that {path} has")
+        for f in (l + ".sig", l.removesuffix(".list") + ".data"):
+            if not os.path.isfile(f):
+                sys.exit(f"update-meta: {f} isn't there")
+        e.setdefault("images", {})[name] = hashlib.sha512(open(l, "rb").read()).hexdigest()
+    d["made"] = max(int(time.time()), d.get("made", 0))
+    json.dump(d, open(path, "w"), indent=1)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 3 and sys.argv[1] == "--images":
+        sys.exit(images(sys.argv[2], sys.argv[3:]))
     if len(sys.argv) not in (14, 18):
         sys.exit(__doc__)
     main(*sys.argv[1:])

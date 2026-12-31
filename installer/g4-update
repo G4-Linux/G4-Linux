@@ -243,6 +243,62 @@ brings_said() {
 			!known ? "" : b == 0 ? ", downloaded already" : b < 1e6 ? sprintf(", %.0f KB to download", b / 1e3) : sprintf(", %.0f MB to download", b / 1e6) }'
 }
 
+# ---- An update as one image (g4-update-image) ----
+# Only if update.json names one for this update, from the one this Mac has, for its kind of kernel. (Or for a trial, if G4_UPDATE_IMAGE
+# says so: 1, for the image beside the release's packages, or the folder or address it's in. 0: never.) It is for a Mac in exactly
+# the state it was made for. Anything else, and anything about it that isn't right or sure: 1, and it's the packages, as ever
+# (why is in the log). Otherwise the update is in place, with all that comes after one.
+# One that was cut off as its files change places, by whatever, waits for the next start, which finishes it (g4-update-boot): until then nothing is begun
+# here. After that start it's in nobody's way: finished, or left to the packages, as below. (System Settings knows the first words: pane-update.c.)
+half_way() {
+	local said code
+	[ -d /var/lib/g4linux/image ] || return 0
+	# (What it says goes to the file that's named, if one is, or only what went wrong, to the log. Written afterwards: on a full disk that may be
+	# impossible, and it's still to be known what waits here.)
+	if [ -n "${1:-}" ]; then said=$("$LIBEXEC/g4-update-image" waits 2>&1); code=$?; else { said=$("$LIBEXEC/g4-update-image" waits 2>&1 >&3); code=$?; } 3>&1; fi
+	[ -z "$said" ] || printf '%s\n' "$said" 2>/dev/null >> "${1:-$LOG}"
+	case $code in
+		0) fail "restart the Mac to finish the update." ;;
+		3) fail "something else is being installed. Try again once that's through." ;;
+		5) fail "the update that was cut off can't be finished now. Restart the Mac, and try again." ;;
+		6) fail "there isn't enough room on the disk to finish the update. Make some room, and try again." ;;
+	esac
+	return 0
+}
+AGAIN=/var/lib/g4linux/image-packages     # (of an image that couldn't be finished: its packages)
+image() {
+	local at="${G4_UPDATE_IMAGE:-}" tool="$LIBEXEC/g4-update-image" dir="$CACHE/image" name sum why code=1
+	# (A big file: given up only when next to nothing has come for two minutes, not after a time, and taken up again where it stopped.)
+	whole() {
+		local n
+		for n in 1 2 3 4 5; do
+			curl -fsSL -C - --connect-timeout 60 --speed-limit 500 --speed-time 120 -o "$2" "$1" && return 0
+			[ $? != 33 ] || rm -f "$2"      # (this server can't begin in the middle)
+			[ -s "$2" ] || [ "$n" -lt 3 ] || return 1
+			sleep "$n"
+		done
+		return 1
+	}
+	rm -rf "${dir:?}"       # (one that was being fetched as the power went)
+	name="image-$U_VERSION-u$U_REVISION-from-u$(revision)-$("$LIBEXEC/g4-kernel-flavour")"
+	sum=$(printf '%s\n' ${U_IMAGES:-} | awk -F= -v n="$name" '$1 == n { print $2 }')
+	[ -n "$at$sum" ] && [ "$at" != 0 ] && [ -x "$tool" ] && [ ! -e "$AGAIN" ] || return 1
+	case "$at" in ""|1) at=$U_BINHOST ;; /*) at="file://$at" ;; esac
+	mkdir -p "$dir" || return 1
+	why=$({ fetch "$at/$name.list" "$dir/$name.list" && fetch "$at/$name.list.sig" "$dir/$name.list.sig"; } 2>&1) &&
+		{ signed "$dir/$name.list" || { why="its list isn't signed with G4 Linux's key"; false; }; } &&
+		{ [ -z "$sum" ] || [ "$(sha512sum < "$dir/$name.list")" = "$sum  -" ] || { why="its list isn't the one that update.json names"; false; }; } &&
+		why=$(G4_EMERGE="$BINARY $KEEP_LOCAL" "$tool" fits "$dir/$name.list" "$CACHE/index/Packages" 2>&1) && export G4_ASKED="$why" &&
+		say "Downloading the update..." && why=$(whole "$at/$name.data" "$dir/$name.data" 2>&1) &&
+		say "Installing it..." && { why=$("$tool" apply "$dir/$name.list" "$dir/$name.data" "$CACHE/index/Packages" 2>&1); code=$?; }
+	rm -rf "${dir:?}"
+	[ -z "$why" ] || printf '(%s: %s)\n' "$name" "$why" >> "$LOG"
+	[ "$code" != 6 ] || fail "there isn't enough room on the disk to finish the update. Make some room, and restart the Mac."
+	# (However it ended, killed too: once files have begun to change places, not by Portage. One that hadn't got there is taken back.)
+	half_way "$LOG"
+	return "$code"
+}
+
 yes=0 auto=0 local_only=0 action=update
 for a in "$@"; do
 	case "$a" in
@@ -306,6 +362,7 @@ if major_busy; then
 	exit 0
 fi
 settle
+half_way
 describe || exit $?
 pending || { say "G4 Linux is up to date ($U_THIS_SHOWN)."; [ -n "$U_INSTALL_VERSION" ] && say "$U_INSTALL_NAME is available as a new install: $U_INSTALL_URL"; exit 0; }
 offer
@@ -347,22 +404,57 @@ rm -f /etc/portage/binrepos.conf/gentoo.conf
 kernels() { ls -d /var/db/pkg/sys-kernel/g4linux-kernel-* 2>/dev/null | sed 's|.*/||' | sort -V; }
 
 before="$(kernels)"
+# GRUB's menu: the kernels it names, and whether this Mac's newest is one of them, to the menu's last line (the kernel's package has it made).
+# (With a kernel on trial, which is somewhere else in /boot, the menu is as it should be.)
+MENU=/boot/grub/grub.cfg
+named() { sed -n 's|^[[:blank:]]*linux[[:blank:]].*/vmlinux-\([^[:blank:]]*\).*|\1|p' "$MENU" | sort -u; }
+has_newest() {
+	local k
+	[ -f "$MENU" ] && [ ! -e /boot/g4-start-kit ] && [ ! -e /boot/g4-trial ] && k="$("$LIBEXEC/g4-kernel-flavour" --newest)" && [ -n "$k" ] || return 0
+	named | grep -xF "$k" >/dev/null && tail -n 1 "$MENU" | grep -q '^### END '
+}
+# Somebody's own, not one that grub-mkconfig made.
+own_menu() { [ -n "$(named)" ] && ! grep -q '^# DO NOT EDIT THIS FILE' "$MENU"; }
 
 # 4. Everything up to date: ready-built packages only.
 say "Updating (this downloads only what changed)..."
-[ -d /etc/portage/g4linux-gnupg ] || fail "this machine has no keyring for G4 Linux's signatures (/etc/portage/g4linux-gnupg)."
-[ ! -x "$LIBEXEC/g4-after-packages" ] || "$LIBEXEC/g4-after-packages" put-off $$
-emerge --update --deep --newuse --with-bdeps=n $BINARY $KEEP_LOCAL --ask=n --quiet-build=y --color=n @world ||
-	fail "the update did not finish; run it again (what was done is kept)."
-emerge --depclean --with-bdeps=n --ask=n --quiet --color=n >/dev/null 2>&1
-emerge $BINARY $KEEP_LOCAL --ask=n --quiet --color=n @preserved-rebuild >/dev/null 2>&1
-after_packages
-rm -rf "${REPOS:?}/gentoo.old" "${REPOS:?}/g4linux.old"
-# The settings G4 Linux keeps in other packages' files, as this release has them. (And the
-# plain defaults other packages bring for G4 Linux's own files go: g4-setup's "settled".)
-/usr/libexec/g4linux/g4-setup --update >/dev/null || say "(could not reapply G4 Linux's settings: run sudo /usr/libexec/g4linux/g4-setup --update)"
-# Settings a release moves (its migrate.d scripts), once each.
-[ -x "$LIBEXEC/g4-migrate" ] && "$LIBEXEC/g4-migrate" --system --quiet
+unmade=
+if ! image; then
+	[ -d /etc/portage/g4linux-gnupg ] || fail "this machine has no keyring for G4 Linux's signatures (/etc/portage/g4linux-gnupg)."
+	[ ! -x "$LIBEXEC/g4-after-packages" ] || "$LIBEXEC/g4-after-packages" put-off $$
+	# (After an image that couldn't be finished: what looks done of it is installed once more, for whatever didn't come to its place.)
+	again=; [ ! -e "$AGAIN" ] || again=$("$LIBEXEC/g4-update-image" again "$CACHE/index/Packages")
+	world() { emerge --update --deep --newuse --with-bdeps=n $BINARY $KEEP_LOCAL --ask=n --quiet-build=y --color=n @world; }
+	# (The kernel's package fails if GRUB's menu can't be made, and Portage stops there: then the others once more, without it.)
+	world || { ! has_newest && world; } ||
+		fail "the update did not finish; run it again (what was done is kept).$(has_newest || echo " GRUB's menu could not be made: is the disk full?")"
+	# (Of these every file was in its place before its entry was, as far as anybody can tell. So one that can't be installed again holds nothing up.)
+	[ -z "$again" ] || emerge --oneshot --keep-going $BINARY $KEEP_LOCAL --ask=n --quiet-build=y --color=n $again || say "(Not all that was looked at once more could be installed again: the reasons are above.)"
+	rm -f "$AGAIN"
+	# An older kernel goes only once the newest is in GRUB's menu. Where that couldn't be made it's tried once more; as long as it can't be, every kernel
+	# that the menu there is names stays (or all, if it names none), and the update isn't done.
+	stay=()
+	if ! has_newest; then
+		own_menu || grub-mkconfig -o "$MENU" || unmade=1
+		if ! has_newest; then
+			stay=(--exclude "$(named | sed -n 's|^\([0-9.]*\)-g4linux\(-smp\)\{0,1\}\(-r[0-9]*\)\{0,1\}$|sys-kernel/g4linux-kernel\2:\1\3|p' | paste -sd ' ')")
+			[ -n "${stay[1]}" ] || stay[1]="sys-kernel/g4linux-kernel sys-kernel/g4linux-kernel-smp"
+		fi
+	fi
+	emerge --depclean --with-bdeps=n "${stay[@]}" --ask=n --quiet --color=n >/dev/null 2>&1
+	emerge $BINARY $KEEP_LOCAL --ask=n --quiet --color=n @preserved-rebuild >/dev/null 2>&1
+	after_packages
+	rm -rf "${REPOS:?}/gentoo.old" "${REPOS:?}/g4linux.old"
+	# The settings G4 Linux keeps in other packages' files, as this release has them. (And the
+	# plain defaults other packages bring for G4 Linux's own files go: g4-setup's "settled".)
+	/usr/libexec/g4linux/g4-setup --update >/dev/null || say "(could not reapply G4 Linux's settings: run sudo /usr/libexec/g4linux/g4-setup --update)"
+	# Settings a release moves (its migrate.d scripts), once each.
+	[ -x "$LIBEXEC/g4-migrate" ] && "$LIBEXEC/g4-migrate" --system --quiet
+else
+	rm -rf "${REPOS:?}/gentoo.old" "${REPOS:?}/g4linux.old"
+	has_newest || own_menu || unmade=1      # (the image has tried twice, and has kept the older kernels: g4-update-image)
+fi
+[ -z "$unmade" ] || fail "GRUB's menu could not be made, so this Mac goes on starting the kernel it had. Is the disk full?"
 
 # Which package update this machine now has.
 mkdir -p "$(dirname "$REVISION_FILE")" && echo "$U_REVISION" > "$REVISION_FILE"
@@ -370,5 +462,5 @@ now="$(shown)"
 say "" "G4 Linux is now $now."
 # A restart only if this update brought a kernel (not one an earlier run did, already started).
 newest="$(kernels | grep -vxF -f <(printf '%s\n' "$before") | tail -n 1)"
-[ -n "$newest" ] && say "A new kernel ($newest) is installed: restart to start it."
+[ -n "$newest" ] && has_newest && say "A new kernel ($newest) is installed: restart to start it."
 exit 0

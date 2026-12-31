@@ -39,7 +39,7 @@ DIR = os.environ.get("G4_HELP_DIR", "/var/lib/g4-help")
 PIDFILE = os.path.join(DIR, "agent.pid")
 SESSION = os.path.join(DIR, "session")       # the id, secret and progress: root's alone
 # For g4-help and the menu bar to show (plain lines anyone may read): the session
-# (key=value), the team's notes (kind TAB text) and the log (what ran, and how it went).
+# (key=value), the team's notes (kind TAB text, with BREAK for a new line) and the log (what ran, and how it went).
 STATE, NOTES, LOG = (os.path.join(DIR, f) for f in ("state", "notes", "log"))
 HOURS = 4                                    # unless help.conf says hours=N (1 to 48)
 # Help's window puts what its owner writes here: a socket, there only while the team can read it, and
@@ -47,6 +47,8 @@ HOURS = 4                                    # unless help.conf says hours=N (1 
 REPLY = os.path.join(DIR, "reply")
 ASKS = "# answers:"                          # (g4-remote's first words, when it asks for answers)
 WORDS = 580                                  # the most characters in one, as in a note from the team
+LINES = 12                                   # ...and the most lines, in one from the team
+BREAK = "\u2028"                             # what stands between them in the notes, where each note is one line
 KEPT = 200000                                # bytes of them, as JSON: the website cuts off a result's start at 256 K
 CONF = os.environ.get("G4_HELP_CONF", "/etc/g4linux/help.conf")
 # Portage's record of a package has this name until all of it is on the disk (and the old one
@@ -116,8 +118,19 @@ def words(data):
     return "".join(c for c in text if c.isprintable())[:WORDS].strip()
 
 
+def as_written(note):
+    """A note from the team as its lines, LINES at most: what's more goes on with the last one. From a g4-remote that
+    knows no lines, or that has only one, it's in "text"."""
+    lines = note.get("lines")
+    if not isinstance(lines, list) or not lines:
+        lines = [note.get("text", "")]
+    lines = "\n".join(str(l) for l in lines)[:600].split("\n")
+    return lines[:LINES - 1] + [" ".join(lines[LINES - 1:])] if len(lines) > LINES else lines
+
+
 def append(path, *fields):
-    line = "\t".join(plain(f) for f in fields)
+    """A line, of fields; one that's a list is several lines of text, and stays one line here."""
+    line = "\t".join(BREAK.join(plain(l) for l in f) if isinstance(f, list) else plain(f) for f in fields)
     with open(path, "a") as f:
         f.write(line + "\n")
     os.chmod(path, 0o644)
@@ -502,7 +515,7 @@ class Agent:
                 note = json.loads(m["payload"])
             except ValueError:
                 note = {"kind": "info", "text": m["payload"]}
-            append(NOTES, note.get("kind", "info"), str(note.get("text", ""))[:600])
+            append(NOTES, note.get("kind", "info"), as_written(note))
             return
         if kind == "run" and m["payload"].startswith(ASKS):
             self.open_box(seq)

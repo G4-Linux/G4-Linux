@@ -527,6 +527,17 @@ still_ready() {
 	return 1
 }
 
+# Of the programs that run as root, or as another group, whoever starts them, the previous system has
+# files of its own: Portage refuses to replace one that has a second name anywhere ("suspicious hardlinks").
+its_own() {   # FOLDER
+	local f
+	while IFS= read -r -d '' f; do
+		cp -a "$f" "$f.g4-own" && mv -f "$f.g4-own" "$f" || return 1
+	done < <(find "$1" -xdev -type f -perm /6000 -links +1 -print0)
+	# (Asked once more: it's sure only if none is left.)
+	[ -z "$(find "$1" -xdev -type f -perm /6000 -links +1 -print -quit)" ]
+}
+
 # The previous system, aside: hard links to every file under /usr and /Applications
 # (a file the update replaces keeps its old contents there, as Portage puts each new
 # file in place of the old one rather than writing into it), and copies of /etc and the
@@ -546,7 +557,7 @@ snapshot() {
 	for t in $(present); do
 		mkdir -p "$SNAP.partial/$(dirname "$t")"
 		case " $LINKED " in
-			*" $t "*) cp -al --one-file-system "/$t" "$SNAP.partial/$t" ;;
+			*" $t "*) cp -al --one-file-system "/$t" "$SNAP.partial/$t" && its_own "$SNAP.partial/$t" ;;
 			*) cp -a --one-file-system "/$t" "$SNAP.partial/$t" ;;
 		esac || { note "snapshot of /$t failed"; rm -rf "$SNAP.partial"; rm -f "$PROGRESS"
 			put state=failed why="there wasn't room to keep the previous system aside: nothing was changed"
@@ -712,6 +723,9 @@ rebuild_caches() {
 	[ -x /usr/libexec/g4linux/g4-applications-sync ] && /usr/libexec/g4linux/g4-applications-sync >/dev/null 2>&1
 }
 
+# All that was written is where GRUB finds it.
+on_disk() { sync; "${LIBEXEC:-/usr/libexec/g4linux}/g4-on-disk" /boot/grub 2>/dev/null; true; }
+
 # GRUB's menu, from the stage it is at (/etc/grub.d/45_g4linux_update reads it). Only on an
 # installed Mac (the live CD and the system image have none).
 grub_menu() {
@@ -721,12 +735,14 @@ grub_menu() {
 	if grub-mkconfig -o /boot/grub/grub.cfg.new >> "$LOG" 2>&1 &&
 	   grep -qE '^[[:space:]]*linux[[:space:]].* root=(/dev/|UUID=|PARTUUID=)' /boot/grub/grub.cfg.new &&
 	   ! grep -qE '^[[:space:]]*linux[[:space:]].* root=([^/UP]|/[^d])' /boot/grub/grub.cfg.new; then
-		sync && mv -f /boot/grub/grub.cfg.new /boot/grub/grub.cfg
+		# (The old one has another name until the new one is in its place on the disk, so that nothing else is written where GRUB still finds it.)
+		on_disk && ln -f /boot/grub/grub.cfg /boot/grub/grub.cfg.g4-old; mv -f /boot/grub/grub.cfg.new /boot/grub/grub.cfg
 	else
 		rm -f /boot/grub/grub.cfg.new
 		note "could not write GRUB's menu (kept the one it had)"
 	fi
-	sync
+	on_disk
+	rm -f /boot/grub/grub.cfg.g4-old
 }
 
 reboot_now() {

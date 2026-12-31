@@ -52,7 +52,7 @@ ifeq ($(lastword $(FIRST)),stop)
 $(error first-libraries is out of date)
 endif
 
-CORE = util.c mime.c build.c tls.c imap.c smtp.c store.c account.c oauth.c sync.c
+CORE = util.c mime.c build.c tls.c imap.c pop.c smtp.c store.c popbox.c account.c oauth.c sync.c
 UI = main.c icons.c window.c viewer.c invite.c compose.c prefs.c notify.c contacts.c
 OBJ = $(CORE:.c=.o) $(UI:.c=.o)
 

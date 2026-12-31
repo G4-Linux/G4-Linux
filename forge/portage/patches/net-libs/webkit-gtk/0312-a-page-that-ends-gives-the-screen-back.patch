@@ -1,0 +1,54 @@
+A page that ends while it has the whole screen gives it back (G4 Linux).
+When a page's process crashes in full screen, or is stopped, WebKit asks the window to close full screen, and in the GTK port that did nothing.
+The window's part went on as if it were full: the next page in that tab could not have the whole screen, F and Escape were taken for the way out of it and
+never came to the page, and the screen was kept from going dark.
+
+Now the window is made small again, unless it was that large before, and all of that is as it is for a new tab.
+
+Test: scripts/tests/browser-film-full-screen.py (ONLY=ends)
+
+--- a/Source/WebKit/UIProcess/API/gtk/PageClientImpl.cpp
++++ b/Source/WebKit/UIProcess/API/gtk/PageClientImpl.cpp
+@@ -399,7 +399,8 @@
+ 
+ void PageClientImpl::closeFullScreenManager()
+ {
+-    notImplemented();
++    if (m_viewWidget)
++        webkitWebViewBaseCloseFullScreen(WEBKIT_WEB_VIEW_BASE(m_viewWidget));
+ }
+ 
+ bool PageClientImpl::isFullScreen()
+--- a/Source/WebKit/UIProcess/API/gtk/WebKitWebViewBase.cpp
++++ b/Source/WebKit/UIProcess/API/gtk/WebKitWebViewBase.cpp
+@@ -2748,6 +2748,20 @@
+     return priv->fullScreenState == WebFullScreenManagerProxy::FullscreenState::EnteringFullscreen || priv->fullScreenState == WebFullScreenManagerProxy::FullscreenState::InFullscreen;
+ 
+ }
++
++// (G4 Linux) The page has ended while it had the whole screen: its process crashed, or the next page is in another one. Nobody else gives the screen back,
++// and the view went on as if it were full: no page of it could have the whole screen again, F and Escape went nowhere, and the screen never went dark.
++void webkitWebViewBaseCloseFullScreen(WebKitWebViewBase* webkitWebViewBase)
++{
++    WebKitWebViewBasePrivate* priv = webkitWebViewBase->priv;
++    if (priv->fullScreenState == WebFullScreenManagerProxy::FullscreenState::NotInFullscreen)
++        return;
++
++    priv->fullScreenState = WebFullScreenManagerProxy::FullscreenState::NotInFullscreen;
++    priv->sleepDisabler = nullptr;
++    if (priv->toplevelOnScreenWindow && !priv->windowWasAlreadyInFullScreen)
++        gtk_window_unfullscreen(priv->toplevelOnScreenWindow->window());
++}
+ #endif // ENABLE(FULLSCREEN_API)
+ 
+ void webkitWebViewBaseSetInspectorViewSize(WebKitWebViewBase* webkitWebViewBase, unsigned size)
+--- a/Source/WebKit/UIProcess/API/gtk/WebKitWebViewBasePrivate.h
++++ b/Source/WebKit/UIProcess/API/gtk/WebKitWebViewBasePrivate.h
+@@ -63,6 +63,7 @@
+ void webkitWebViewBaseWillExitFullScreen(WebKitWebViewBase*, CompletionHandler<void()>&&);
+ void webkitWebViewBaseExitFullScreen(WebKitWebViewBase*);
+ bool webkitWebViewBaseIsFullScreen(WebKitWebViewBase*);
++void webkitWebViewBaseCloseFullScreen(WebKitWebViewBase*);
+ #endif
+ void webkitWebViewBaseSetInspectorViewSize(WebKitWebViewBase*, unsigned size);
+ #if ENABLE(CONTEXT_MENUS)

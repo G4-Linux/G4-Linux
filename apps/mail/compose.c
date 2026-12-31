@@ -539,7 +539,9 @@ static gboolean on_delete(GtkWidget *w, GdkEvent *ev, Compose *c)
 	}
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(c->win), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
 					      _("Do you want to save this message as a draft?"));
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), _("It’s kept in the Drafts mailbox, on your mail server too."));
+	Account *a = chosen_account(c);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", a && a->pop ? _("It’s kept in the Drafts mailbox, on this computer.")
+											 : _("It’s kept in the Drafts mailbox, on your mail server too."));
 	gtk_dialog_add_buttons(GTK_DIALOG(d), c->draft_acct ? _("Delete Draft") : _("Don’t Save"), GTK_RESPONSE_REJECT, _("Cancel"),
 			       GTK_RESPONSE_CANCEL, _("Save"), GTK_RESPONSE_ACCEPT, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);

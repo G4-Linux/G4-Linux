@@ -21,7 +21,7 @@ ATOMS=("$@")
 	media-sound/audacity media-sound/hydrogen media-gfx/gimp net-irc/hexchat net-im/pidgin net-p2p/transmission
 	games-engines/scummvm games-emulation/dosbox-staging games-emulation/dosbox
 	games-board/aisleriot games-board/gnome-mines games-puzzle/gnome-sudoku
-	app-emulation/sheepshaver app-emulation/basiliskii app-emulation/basilisk2 app-emulation/minivmac
+	app-emulation/sheepshaver app-emulation/basilisk2 app-emulation/minivmac
 	games-fps/sauerbraten games-fps/doom games-fps/freedoom-data games-fps/chocolate-doom games-fps/quake games-fps/quake2 games-fps/quake3 games-arcade/supertux games-sports/neverball games-simulation/openttd
 	games-strategy/wesnoth games-strategy/freeciv games-simulation/lincity-ng games-strategy/lgeneral
 	games-action/chromium-bsu games-action/maelstrom games-arcade/opentyrian games-puzzle/frozen-bubble games-puzzle/pingus
@@ -31,6 +31,8 @@ ATOMS=("$@")
 	# G4 Linux's own add-ons that aren't on the disc (the disc's build makes the rest): Dictionary's words,
 	# and Windows shares in Files (it goes with the disc's GVfs: the same version, always).
 	g4linux/dictionary-data g4linux/files-smb
+	# Six of XScreenSaver's, for the lock screen.
+	g4linux/savers-classic
 )
 LOAD="${ADDON_MAKEOPTS:+MAKEOPTS='$ADDON_MAKEOPTS' }${ADDON_NICE:+nice -n $ADDON_NICE }"
 JOBS="${ADDON_JOBS:+--jobs=$ADDON_JOBS}"

@@ -60,6 +60,8 @@ root)
 	printf '#!/bin/sh\nexit 3\n' > $R/usr/libexec/g4linux/savers/cube; chmod +x $R/usr/libexec/g4linux/savers/cube
 	printf '[Saver]\nName=Spinning Cube\nComment=A cube of your pictures, turning (3D).\nOpenGL=yes\n' > $R/usr/libexec/g4linux/savers/cube.saver
 	printf '[Saver]\nName=Not Here\n' > $R/usr/libexec/g4linux/savers/ghost.saver
+	# A graphics driver, or none (G4S_NO_3D=1): then the cube is grey in the list and can't be chosen.
+	[ -n "${G4S_NO_3D:-}" ] || { mkdir -p $R/dev/dri && touch $R/dev/dri/card0; }
 	printf 'adapter = automatic\nbattery = reduced\n' > $R/etc/g4linux/energy
 	cp $REPO/apps/dm/login.conf $R/etc/g4linux/login.conf
 	cp $REPO/branding/system/os-release $R/etc/os-release

@@ -45,7 +45,8 @@ def look(top):
             h = m[3] or m[4]
             if h in LIBRARY: continue
             d = defined.get(h, [])
-            d = [x for x in d if x[0] == f] or d
+            # (Another program may have one of the same name.)
+            d = [x for x in d if x[0] == f] or [x for x in d if os.path.dirname(x[0]) == os.path.dirname(f)] or d
             at = f"{f}:{s[:m.start()].count(chr(10)) + 1}: {m[2]} -> {h}"
             if not d: wrong.append(at + " (not found)")
             elif any(x[1] == "void" for x in d): wrong.append(at + " is void")
@@ -93,6 +94,13 @@ void g(GtkWidget *w)
     r = look(t)
     ok("a made-up bad one: the void handler and the one that isn't there", r == (["bad.c:6: key-press-event -> on_key is void",
        "bad.c:7: button-press-event -> elsewhere (not found)"], 5), r)
+with tempfile.TemporaryDirectory() as t:
+    for d, one in ("one", "gboolean"), ("two", "void"):
+        os.mkdir(os.path.join(t, d))
+        for name, text in ("part.h", f"static {one} on_whole(GtkWidget *w, gpointer u)\n{{\n}}\n"), ("main.c", '#include "part.h"\nvoid f(GtkWidget *w)\n{\n\tg_signal_connect(w, "enter-fullscreen", G_CALLBACK(on_whole), NULL);\n}\n'):
+            open(os.path.join(t, d, name), "w").write(text)
+    r = look(t)
+    ok("two programs with a handler of the same name: only the one that is void", r == (["two/main.c:4: enter-fullscreen -> on_whole is void"], 2), r)
 wrong, n = look(ROOT)
 ok(f"the programs' {n} connections to signals that want an answer: each handler gives one", not wrong and n > 500, "\n   ".join(["", *wrong]))
 print(f"{bad} faults")

@@ -28,13 +28,14 @@
  * already in it (g4-shell starting again, a corner just chosen) starts so too: it doesn't
  * lock the screen as the session starts.
  *
- * A window opened later lies over the corners. At the screen's foot there's seldom one, with
- * the Dock there. Beside a Dock at the side, or with one that hides, every zoomed window
- * reaches them: then they're raised over new windows (hc_over).
+ * They're above every window, and have to be put there again whenever windows came or another is
+ * in front: g4-wm lays all the others right below a new window that comes on top, so above the
+ * corners, the desktop's too, which covers the whole screen. While a film or a game is in front
+ * that fills the screen, they're below everything (hotcorners_stack), and the pointer is its own.
  *
- * A corner that's reached looks what is there, and does nothing over a film or a game that
- * fills the screen (hc_covered). The upper corners need that with any Dock: the menu bar can
- * come over a film, and they're on it.
+ * And a corner that's reached looks what is there, and does nothing over whatever fills the
+ * screen (hc_covered): a film behind another window, or an old game that asks no window
+ * manager, which nobody hears of here.
  */
 
 #define HC_NEAR 6
@@ -43,6 +44,9 @@ static const char *const hc_names[4] = {"top-left", "top-right", "bottom-left", 
 static Window hc_win[4];
 static char *hc_action[4];
 static gboolean hc_spent[4];                /* acted: waiting for the pointer to go */
+static Window hc_front;                     /* the window in front */
+
+static gboolean hc_any(void) { return hc_win[0] || hc_win[1] || hc_win[2] || hc_win[3]; }
 
 /* The corner's window: one pixel, or HC_NEAR square once it has acted. */
 static void hc_place(int i, int size)
@@ -83,9 +87,6 @@ static void hc_act(const char *what)
 	}
 }
 
-/* Kept above the windows, or left where they come to lie. */
-static gboolean hc_over(void) { return dock_hides || dock_side != SIDE_BOTTOM; }
-
 /* Is there a window at the corner that fills the screen, whoever put it there? Through all of them, not the topmost
  * alone: the menu bar or the Dock may have been brought over a film. (Only what can be seen and takes the pointer:
  * not the other corners, the Dock's edge, nor the compositor's own window; and the desktop's doesn't count, dh_fills.) */
@@ -110,10 +111,14 @@ static gboolean hc_covered(int i)
 	return covered;
 }
 
+static void hotcorners_stack(void);
+
 static GdkFilterReturn hc_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 {
 	(void)e; (void)u;
 	XEvent *ev = (XEvent *)x;
+	if (ev->type == PropertyNotify && hc_front && ev->xproperty.window == hc_front && ev->xproperty.atom == atom("_NET_WM_STATE"))
+		hotcorners_stack();
 	if (ev->type != EnterNotify && ev->type != LeaveNotify)
 		return GDK_FILTER_CONTINUE;
 	for (int i = 0; i < 4; i++)
@@ -146,12 +151,29 @@ static void hotcorners_moved(void)
 			hc_place(i, hc_spent[i] ? HC_NEAR : 1);
 }
 
-/* Windows came: a new one is above everything. */
-static void hotcorners_raise(void)
+/* Above every window; or, while a film or a game is in front and fills the screen, below them all. */
+static void hotcorners_stack(void)
 {
-	for (int i = 0; hc_over() && i < 4; i++)
+	if (!hc_any())
+		return;
+	gboolean film = hc_front && dh_fills(hc_front);      /* (g4-wm gives a window its size before it says "full screen", or "not any more") */
+	for (int i = 0; i < 4; i++)
 		if (hc_win[i])
-			XRaiseWindow(dpy, hc_win[i]);
+			(film ? XLowerWindow : XRaiseWindow)(dpy, hc_win[i]);
+	XFlush(dpy);
+}
+
+/* This window is in front now (None: nothing is). It says when it fills the screen, or no longer does. */
+static void hotcorners_front(Window w)
+{
+	if (w && w != hc_front && hc_any()) {
+		gdk_x11_display_error_trap_push(gdk_display_get_default());
+		XWindowAttributes at;
+		if (XGetWindowAttributes(dpy, w, &at) && !(at.your_event_mask & PropertyChangeMask))
+			XSelectInput(dpy, w, at.your_event_mask | PropertyChangeMask);
+		gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+	}
+	hc_front = w;
 }
 
 static void hotcorners_load(void)
@@ -191,5 +213,8 @@ static void hotcorners_load(void)
 			filtering = TRUE;
 		}
 	}
+	hc_front = None;                    /* (nothing asked of it while there was no corner) */
+	hotcorners_front(last_active);
+	hotcorners_stack();
 	XFlush(dpy);
 }

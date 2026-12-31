@@ -5395,9 +5395,17 @@ static void help_note(const char *dir)
 	for (char **l = lines; *l; l++)
 		if (strchr(*l, '\t') && !g_str_has_prefix(*l, "you\t"))
 			news = strchr(*l, '\t') + 1;
-	if (!news)
+	if (!news || !*news)
 		return;
-	g_autofree char *body = g_markup_escape_text(news, -1);
+	/* Its lines (U+2028 between them), as many as a notification has room for: four of some 44 letters. The rest is in the window. */
+	g_auto(GStrv) parts = g_strsplit(news, "\u2028", -1);
+	g_autoptr(GString) begin = g_string_new(parts[0]);
+	int rows = 1 + g_utf8_strlen(parts[0], -1) / 44, k = 1;
+	for (; parts[k] && rows < 4; rows += 1 + g_utf8_strlen(parts[k++], -1) / 44)
+		g_string_append_printf(begin, "\u2028%s", parts[k]);
+	if (parts[k])
+		g_string_append(begin, " …");
+	g_autofree char *body = g_markup_escape_text(begin->str, -1);
 	g_autoptr(GdkPixbuf) icon = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "help-browser", 40, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
 	shown = note_send(shown, "Help Improve G4 Linux", _("The G4 Linux team wrote to you"), body, icon, open_it, -1, 12000, help_open, NULL, NULL);
 	if (!note_dnd() && !note_screen_locked())
@@ -5454,6 +5462,15 @@ static gboolean draw_help(GtkWidget *w, cairo_t *cr, gpointer u)
 	return TRUE;
 }
 
+/* (Asked first: it stands beside the item that shows the window, and a slip of the pointer ended a session.) */
+static void on_help_stop(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	if (confirm(_("Stop the help session now?"), _("The G4 Linux team can't do anything on this computer after that, until you start a new one."),
+		    _("Stop Session")))
+		run("pkexec /usr/libexec/g4linux/g4-help-stop");
+}
+
 static void on_help_menu(GtkWidget *menu, gpointer u)
 {
 	(void)u;
@@ -5469,7 +5486,8 @@ static void on_help_menu(GtkWidget *menu, gpointer u)
 	gtk_widget_set_sensitive(menu_add(menu, say, NULL, NULL), FALSE);
 	menu_line(menu);
 	menu_add(menu, _("Show Help Improve G4 Linux…"), G_CALLBACK(on_run), "g4-help");
-	menu_add(menu, _("Stop Session"), G_CALLBACK(on_run), "pkexec /usr/libexec/g4linux/g4-help-stop");
+	menu_line(menu);
+	menu_add(menu, _("Stop Session…"), G_CALLBACK(on_help_stop), NULL);
 	gtk_widget_show_all(menu);
 }
 
@@ -5986,6 +6004,7 @@ static GtkWidget *panel(const char *role)
 #include "keynav.h"
 #include "dockhide.h"
 #include "backup.h"
+#include "diskcheck.h"
 
 static void make_bar(void)
 {
@@ -6225,6 +6244,7 @@ static void update_active(void)
 		gm_front(a);
 		cc_front(a);
 		dockhide_front(a);
+		hotcorners_front(a);
 	} else {
 		/* Nothing in front: only the G4 menu. */
 		last_active = None;
@@ -6232,6 +6252,7 @@ static void update_active(void)
 		gm_front(None);
 		cc_front(None);
 		dockhide_front(None);
+		hotcorners_front(None);
 	}
 }
 
@@ -6245,11 +6266,11 @@ static gboolean later(gpointer u)
 	 * in front, and the Dock's windows are as they were */
 	if (list_changed) {
 		list_changed = FALSE;
-		hotcorners_raise();
 		dockhide_raise();
 		update_windows();
 	}
 	update_active();
+	hotcorners_stack();
 	return FALSE;
 }
 
@@ -6920,6 +6941,7 @@ int main(int argc, char **argv)
 	ready_begin();                        /* the Dock's programs started ahead of time, if that's on (ready.h) */
 	tick(NULL);
 	g_timeout_add_seconds(5, tick, NULL);
+	g_timeout_add_seconds(g_getenv("G4_DISK_ERRORS") ? 2 : 20, disk_look, NULL);       /* (diskcheck.h) */
 	g_timeout_add_seconds(2, trust_applications, GINT_TO_POINTER(0));
 	g_timeout_add(1500, welcome_once, NULL);
 	wifi_start();

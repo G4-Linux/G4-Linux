@@ -166,6 +166,7 @@ src_install() {
 	# The same trackpads' true height: libinput took a finger below their top third for a resting thumb.
 	insinto /usr/lib/udev/rules.d
 	doins desktop/61-g4linux-trackpads.rules
+	doins system/62-g4linux-cards.rules
 	# How text is drawn on an LCD, and the desktop's fonts for any program that
 	# asks for sans-serif or monospace.
 	insinto /etc/fonts/conf.d

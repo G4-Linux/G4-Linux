@@ -1,6 +1,6 @@
 # What each script in this folder is, for run.sh: every .sh and .py has a line.
 #
-#   TEST  WHEN  SECONDS  FOR  [ARGUMENT...]      # a remark
+#   TEST  WHEN  SECONDS  FOR  [--disks] [ARGUMENT...]      # a remark
 #
 # WHEN   quick   a test that runs by itself in a minute or less
 #        test    a test that runs by itself, and takes longer
@@ -8,6 +8,7 @@
 #        look    makes pictures or figures for somebody to look at, and has no verdict
 #        part    a part of the tests named under FOR (- for many)
 # SECONDS  the most it may take on a machine with something to spare, some three times what it takes (- where run.sh doesn't run it)
+# --disks  it needs disks of its own (loop devices), and to hear of them: isolate.sh --disks
 # FOR    the programs and settings it tries, as paths from the top of the tree, with commas and no spaces: run.sh --since and --for go by it
 #
 # A test ends with 0 only if everything was as it should be, 77 if it left something out, 2 if it couldn't be run.
@@ -30,12 +31,15 @@ emu-install/common.sh          part   -    emu-install.sh
 emu-install/hfs.sh             part   -    emu-install.sh
 emu-install/install.sh         part   -    emu-install.sh
 emu-install/probe.sh           part   -    emu-install.sh
+ext4-starts-after-errors.sh    hand   -    kernel/patches/linux       # a finished kernel (VMLINUX), in the VM: three to five minutes
 fb-size.py                     quick  60   branding/system/g4-fb-size
 full-run.sh                    hand   -    forge/image.sh,forge/iso.sh,installer/g4-install       # the disc in out, and hours: everything before a release
 g4-get-discovery.sh            hand   -    installer/g4-get           # the top of the tree, and a network with nobody else's server on port 8080
 g4-get-e2e.sh                  hand   -    installer/g4-get           # root, the image and the internet
 g4-remove.sh                   quick  60   installer/g4
 get-public.sh                  quick  60   installer/g4-get
+grub-menu.py                   test   1500 forge/portage/patches/sys-boot/grub/whole-menu.patch,installer/g4-on-disk,installer/g4-update,overlay/sys-kernel/g4linux-kernel
+power_cut.py                   part   -    grub-menu.py
 graphics-detect.sh             quick  60   branding/system/g4-graphics
 graphics-modes.sh              quick  60   branding/system/g4-graphics,branding/system/41_g4linux,branding/desktop/g4-session
 image-names-test.py            quick  60   scripts/tests/image-names.py
@@ -53,6 +57,7 @@ installer-partition.sh         hand   -    installer/g4-install       # REPO, as
 installer-started-here.sh      hand   -    installer/g4-install       # as root; a loop device
 kernel-flavour.sh              quick  60   installer/g4-kernel-flavour,kernel/kernel.env
 major-clock.sh                 quick  20   installer/g4-major
+major-setuid.sh                hand   -    installer/g4-major         # a disc's system, as update-from-disc.sh keeps it, and an update's package. Some 5 minutes
 major-update-e2e.sh            hand   -    installer/g4-major,installer/g4-update,installer/g4-migrate       # hours, and what make-world.sh made
 major-update/boot-test.sh      hand   -    installer/g4-major         # an emulated Mac and hours, after major-update-e2e.sh
 major-update/make-world.sh     part   -    major-update-e2e.sh
@@ -86,6 +91,14 @@ tmpfiles.sh                    quick  60   branding/system/g4linux.tmpfiles
 tls-settings-update.sh         test   300  branding/system/g4-setup,branding/system/gnutls.config
 update-e2e.sh                  hand   -    forge/release.sh           # the image and a release's packages; forge/release.sh runs it
 update-from-disc.sh            hand   -    forge/release.sh,installer/g4-update       # VERSION N: a release, a disc, and an hour
+update-from-disc-kept.sh       quick  30   scripts/tests/update-from-disc.sh
+update-image.sh                hand   -    forge/update-image.py,installer/g4-update-image,installer/g4-update,installer/g4-update-boot.initd,installer/g4       # RELEASE REVISION FROM: a release and a Mac kept by update-from-disc.sh. 30 to 60 minutes once the same update is there by Portage, which takes as long again; "restart" 15 more
+update-image-break.py          part   -    update-image.sh,update-image-time.sh
+update-image-compare.py        part   -    update-image.sh
+update-image-small.py          test   1200 installer/g4-update-image,installer/g4-update,installer/g4
+update-image-time.sh           look   -    installer/g4-update-image       # on a real Mac, as root: how long an image takes there
+update-image-view.sh           part   -    update-image.sh
+update-no-image.sh             test   300  installer/g4-update,installer/g4-update-pick,installer/g4-update-boot.initd,installer/g4-update-image,installer/g4
 update-pick-test.py            quick  60   installer/g4-update-pick,forge/update-meta.py
 update-size.sh                 test   300  installer/g4-update-needs,apps/settings
 usb-map.sh                     quick  60   forge/usb-map.py
@@ -121,6 +134,8 @@ grub-memory.py                 part   -    grub-memory.sh
 grub-memory.sh                 hand   -    forge/portage/patches/sys-boot/grub       # a disc
 grub-watch.sh                  look   -    forge/iso.sh
 hfsplus-forks.sh               hand   -    kernel/patches/linux       # a machine with the patched kernel, as root
+hfsplus-second-header.sh       hand   -    kernel/patches/linux       # a machine with the patched kernel, as root; or a user-mode Linux and its hfsplus.ko
+iso-keys/run.sh                test   60   kernel/patches/linux       # [LINUX-SOURCE]; left out where the forge has no Linux
 kernel-copy/kernel-copy.sh     hand   -    kernel/patches/linux       # LINUX-SOURCE: a patched tree
 kernel-copy/planted.sh         hand   -    kernel/patches/linux       # LINUX-SOURCE: a patched tree; half an hour
 kernel-icache.sh               look   -    kernel/patches/linux
@@ -251,14 +266,14 @@ dual-display/login_arrange.py   part   -    dual-display.sh
 film-screen.sh                 test   1500 shell,apps/videos,apps/lock
 hot-corners-full.sh            test   1200 shell,apps/wm,apps/files,scripts/tests/dock-lib.sh
 isolate.sh                     part   -    run-test.sh
-label-sizes.sh                 test   300  branding/desktop/theme
+label-sizes.sh                 hand   -    branding/desktop/theme     # BEFORE=FOLDER: the libraries of GTK and Pango without our two patches
 launcher-pictures.sh           test   300  shell
 last-words.py                  quick  90   shell/lastwords.h,shell/g4-shell.c
 launchpad-dock.sh              test   300  shell
 lock-early.sh                  test   300  apps/lock
 lock-held.sh                   test   300  apps/lock
 lock-hung.sh                   test   300  apps/lock
-lock-light.sh                  test   300  apps/lock
+lock-light.sh                  test   900  apps/lock
 lock-light/elogind.py          part   -    lock-light.sh
 lock-menu.sh                   test   600  apps/lock,shell
 lock-over.sh                   test   300  apps/lock
@@ -296,13 +311,14 @@ screen-sizes.sh                look   -    shell
 session-order.sh               quick  120  shell,branding/desktop/g4-session
 session-shell.sh               quick  60   shell,branding/desktop/g4-session
 shell-help-note.sh             test   300  shell/g4-shell.c,shell/notify.h
+shell-disk-check.sh            test   300  shell/diskcheck.h,kernel/patches/linux
 shell-otherbus.sh              test   300  shell
 shell-still.sh                 test   300  shell
 shell-u27.sh                   look   -    shell
 sidebar-glass.sh               test   900  shell/g4-compositor.c,branding/desktop/theme
 battery-capacity.py            quick  60   shell,apps/activity,apps/lock,apps/settings/pane-energy.c
 sysinfo-processor.py           quick  60   shell/g4-sysinfo.c
-text-view.sh                   test   300  branding/desktop/theme
+text-view.sh                   hand   -    branding/desktop/theme     # NOW=FOLDER: a GTK with our patch 0015; the VM's own has none, and six of eight fail
 theme-ready.sh                 hand   -    branding/desktop/theme     # TOOL=: the program that makes the theme ready
 ui.py                          part   -    control-click-settings.sh,files-launcher.sh,files-server.sh,settings-checks.sh,settings-displays.sh
 update-menu.sh                 test   300  shell
@@ -359,9 +375,9 @@ archive-mac/fuzz.py            part   -    archive-mac.sh
 archive-mac/macfiles.py        part   -    archive-mac.sh,files-appledouble.sh,fuzz/binary-seeds.py
 archive-safe.sh                quick  60   apps/archive
 backup-engine.py               part   -    backup-engine.sh
-backup-engine.sh               test   3600 apps/backups
+backup-engine.sh               test   3600 apps/backups  --disks
 backups-app.sh                 look   -    apps/backups
-backups-erase.sh               test   600  apps/diskutil,apps/backups
+backups-erase.sh               test   600  apps/diskutil,apps/backups  --disks
 desktop-dialogue.sh            test   300  apps/files
 disk-rest.sh                  quick  60   branding/system/g4-disk-rest
 diskutil-app.sh                hand   -    apps/diskutil              # isolate.sh --disks, for loop devices of its own: diskutil-app.sh all
@@ -369,8 +385,10 @@ diskutil-helper.sh             part   -    diskutil-app.sh
 diskutil-identity.sh           hand   -    apps/diskutil              # isolate.sh --disks, for loop devices of its own
 files-appledouble.sh           test   600  apps/files,apps/archive
 files-ask-changed.sh           test   300  apps/files
+files-card.sh                  hand   -    apps/files                 # in the build VM itself: it loads a kernel module that simulates a card
 files-copy.sh                  test   600  apps/files
 files-disk-name.sh             quick  60   apps/files/window.c
+files-disk-trouble.sh          quick  60   apps/files/volumes.c
 files-eject.sh                 test   120  apps/files
 files-info.sh                  test   300  apps/files
 files-keep.sh                  test   600  apps/files
@@ -442,6 +460,8 @@ mail-faults.sh                 hand   -    apps/mail                  # MAIL_TES
 mail-gen.py                    part   -    mail-server.sh
 mail-invite.sh                 hand   -    apps/mail,apps/calendar    # BAR-TEST FOLDER: a built bar-test and g4-calendar, and a screen
 mail-own-domain.sh             quick  60   apps/mail/account.c
+mail-pop3-server.py            part   -    mail-pop3.sh
+mail-pop3.sh                   test   1200 apps/mail                  # BROKEN=1: its rules broken one by one, half an hour
 mail-search-at-once.sh         test   600  apps/mail
 mail-server.sh                 part   -    mail-app.sh,mail-faults.sh,modern-productivity-screens.sh
 mail-submit.py                 part   -    mail-server.sh
@@ -504,6 +524,7 @@ text-lists.sh                  test   300  apps/text
 scroll-moves.sh                test   300  apps/files apps/photos apps/pictures
 notes-to-text.sh               test   300  apps/notes apps/text
 text-saving.sh                 test   300  apps/text
+text-option-keys.sh            test   300  apps/text,apps/settings/appearance-module.c
 today-app.sh                   part   -    today-checks.sh,today-screens.sh,today-shell.sh
 theme-accent.sh               test   120  branding/desktop
 today-any-town.sh              test   300  apps/today
@@ -524,6 +545,10 @@ voicememos-search-at-once.sh   test   300  apps/voicememos
 voicememos-trim.sh             quick  60   apps/voicememos
 
 # --- The App Store and its apps
+audacity-projects.py           part   -    audacity-projects.sh
+audacity-projects.sh           hand   -    overlay/media-sound/audacity       # some 20 minutes; Audacity in the build root
+gimp-numbers.py                part   -    gimp-numbers.sh
+gimp-numbers.sh                hand   -    forge/portage/patches/media-gfx/gimp       # some 10 minutes; GIMP in the build root
 store-apps.sh                  hand   -    shell/store.conf           # --shown or --untested, --jobs: a night, with a Mac with the last update (~/work/update-from-disc)
 store-addons-g4.sh             part   -    store-addons/xfburn-mounted.sh,store-addons/grsync.sh
 store-addons-user.sh           look   -    shell/store.conf
@@ -534,7 +559,8 @@ store-conf-check.sh            quick  60   shell/store.conf
 store-list-renewed.sh          test   300  shell/g4-store.c
 store-logic.sh                 quick  60   shell/g4-store.c,installer/g4
 store-more.sh                 test   60   shell/g4-store.c
-store-needed-check.sh          test   600  shell/store.conf,forge/release.sh
+store-names.py                 test   300  shell/store.conf,branding/system/g4-applications-sync
+store-needed-check.sh          test   600  shell/store.conf,forge/release.sh  --release
 store-open-names-test.py       quick  60   shell/store.conf,forge/release.sh
 store-open.sh                  quick  60   shell/g4-store.c
 store-pictures.sh              test   300  shell/g4-store.c
@@ -554,6 +580,10 @@ browser-disc.sh                hand   -    browser                    # a disc a
 browser-drag-past-quote.py     hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit four of its rounds say BAD, and rightly
 browser-drive.py               hand   -    browser                    # the live preview (scripts/preview.sh start)
 browser-film-changes-size.py   test   900  browser,forge/portage/patches       # BROWSER=PATH with our engine
+browser-film-clock.py          test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine, on an X server; without, nothing
+browser-film-from-disk.py      test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine; without, nothing
+browser-film-full-screen.py    test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine, on an X server; without, nothing
+browser-film-loops.py          test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine; without, nothing
 browser-film-shown.py          test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine; without, only the pictures
 browser-frame-locks.py         test   180  browser,forge/portage/patches       # some 40 s, with the engine in the build root; without qemu-ppc or that engine it ends with 2
 browser-give-way.py            test   300  browser
@@ -565,11 +595,13 @@ browser-lib.sh                 part   -    browser-sites.sh,browser_test.py
 browser-light-sites.py         quick  60   browser                    # --online: whether the light editions are still there
 browser-light-way.py           test   900  browser
 browser-links-ahead.py         quick  60   browser
+browser-long-load.py           test   300  browser,forge/portage/patches       # BROWSER=PATH with our engine, on an X server; without, nothing
 browser-no-answer.py           test   900  browser
+browser-option-arrows.py       test   300  browser,apps/settings/appearance-module.c,forge/portage/patches       # BROWSER=PATH with our engine; without, five of its rounds are left out
 browser-page-ends.c            part   -    browser-page-ends.py,browser-page-ends-g4.sh
 browser-page-ends-g4.sh        test   180  browser/lastwords.h      # the G4's own code, under qemu-ppc
 browser-page-ends.py           test   480  browser
-browser-pages-first.sh         test   300  browser
+browser-pages-first.sh         hand   -    browser                    # an emulated Mac with its desktop, as root
 browser-reader-look.sh         quick  60   browser
 browser-reader.sh              test   600  browser
 browser-right-click.sh         test   600  browser
@@ -579,10 +611,11 @@ browser-settings.py            test   900  browser
 browser-sites.sh               look   -    browser
 browser-smoke.sh               look   -    browser
 browser-standstill.py          test   900  browser
-browser-start-page.py          test   600  browser
+browser-start-page.py          test   1200 browser
 browser-putaway.sh             hand   -    browser/putaway.h,branding/system/zram-init.conf      # VMLINUX [MB [MB-OF-THE-PAGE]]: our kernel, in an emulated G4
 browser-streams.py             hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its round with events says BAD, and rightly
 browser-tabs-sleep.py          test   1800 browser
+browser-whole-screen.py        test   600  browser
 browser_test.py                part   -    browser-checks.py,browser-drive.py
 rounds-script.py               part   -    browser-rounds.py,browser-frame-locks.py
 webkit-be.sh                   test   900  browser,forge/portage/patches

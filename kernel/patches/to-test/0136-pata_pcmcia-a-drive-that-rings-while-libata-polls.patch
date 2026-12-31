@@ -1,0 +1,64 @@
+pata_pcmcia: a drive that asks for an interrupt while libata polls gets an answer
+
+libata polls while it finds out what a drive is, and tells it to keep its interrupt to itself (nIEN). The Toshiba XM-7002Bc in a Sony PCGA-CD51
+doesn't. Nobody answered: 100,000 interrupts within 0.7 seconds, then the kernel switched the slot's interrupt off for good.
+
+Now the driver reads the status register, which is the answer to a drive's interrupt.
+
+Tested: compiled for the G4, not tried on a Mac yet.
+
+--- a/drivers/ata/pata_pcmcia.c
++++ b/drivers/ata/pata_pcmcia.c
+@@ -177,6 +177,43 @@
+ }
+ 
+ /**
++ *	pcmcia_interrupt	-	interrupt of a PCMCIA drive
++ *	@irq: interrupt
++ *	@dev_instance: the ATA host
++ *
++ *	Some drives ask for an interrupt although they've been told not to
++ *	(nIEN), as they are while libata polls. Nobody else would answer it.
++ *	Reading the status register does.
++ */
++
++static irqreturn_t pcmcia_interrupt(int irq, void *dev_instance)
++{
++	irqreturn_t ret = ata_sff_interrupt(irq, dev_instance);
++	struct ata_host *host = dev_instance;
++	unsigned long flags;
++	int p;
++
++	if (ret != IRQ_NONE)
++		return ret;
++
++	spin_lock_irqsave(&host->lock, flags);
++	for (p = 0; p < host->n_ports; p++) {
++		struct ata_port *ap = host->ports[p];
++		struct ata_queued_cmd *qc;
++
++		qc = ata_qc_from_tag(ap, ap->link.active_tag);
++		if (!qc || !(qc->tf.flags & ATA_TFLAG_POLLING))
++			continue;
++		if (ioread8(ap->ioaddr.altstatus_addr) & ATA_BUSY)
++			continue;
++		ioread8(ap->ioaddr.status_addr);
++		ret = IRQ_HANDLED;
++	}
++	spin_unlock_irqrestore(&host->lock, flags);
++	return ret;
++}
++
++/**
+  *	pcmcia_init_one		-	attach a PCMCIA interface
+  *	@pdev: pcmcia device
+  *
+@@ -265,7 +302,7 @@
+ 	}
+ 
+ 	/* activate */
+-	ret = ata_host_activate(host, pdev->irq, ata_sff_interrupt,
++	ret = ata_host_activate(host, pdev->irq, pcmcia_interrupt,
+ 				IRQF_SHARED, &pcmcia_sht);
+ 	if (ret)
+ 		goto failed;
