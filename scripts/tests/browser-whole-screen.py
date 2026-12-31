@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""A page that takes the whole screen, as a film does (browser/wholescreen.h): the address, the tabs and the bookmarks go and come back as they were, the pointer goes after three seconds, and every way out. The real Browser with our window
-manager on a virtual screen, with real keys and clicks; about two and a half minutes.
+"""A page that takes the whole screen, as a film does (browser/wholescreen.h): the address, the tabs and the bookmarks go and come back as they were, the pointer goes after three seconds, the notice of whose page it is, and every way out. The real Browser with our window
+manager on a virtual screen, with real keys and clicks; about three minutes.
 
   browser-whole-screen.py                     the checks; on Linux with WebKitGTK, Xvfb, xdotool, a compiler, and the build root's icons if they're there
   browser-whole-screen.py --pictures FOLDER   the window before, meanwhile and after
 """
-import http.server, json, os, shlex, shutil, signal, subprocess, sys, tempfile, threading, time
+import ctypes, http.server, json, os, shlex, shutil, signal, subprocess, sys, tempfile, threading, time, urllib.parse
 sys.dont_write_bytecode = True
 PICTURES = os.path.abspath(sys.argv[2]) if sys.argv[1:2] == ["--pictures"] else ""
 if "WHOLE_TEST" not in os.environ:
@@ -16,6 +16,7 @@ ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 SPY = r"""#define main browser_main
 #include "g4-browser.c"
 #undef main
+#include <gdk/gdkx.h>
 static void tell(GtkWidget *w, gpointer f)
 {
 	GtkAllocation a; int x = 0, y = 0;
@@ -24,13 +25,20 @@ static void tell(GtkWidget *w, gpointer f)
 	fprintf(f, ",\n[\"%s\", %d, %d, %d, %d]", G_OBJECT_TYPE_NAME(w), x + (gtk_widget_get_has_window(w) ? 0 : a.x), y + (gtk_widget_get_has_window(w) ? 0 : a.y), a.width, a.height);
 	if (GTK_IS_CONTAINER(w) && !WEBKIT_IS_WEB_VIEW(w)) gtk_container_forall(GTK_CONTAINER(w), tell, f);
 }
+static const char *notice_says(Browser *b)   /* its window, where it is, and its words */
+{
+	static char s[600]; GtkWidget *n = b->whole_notice; int x = 0, y = 0, w = 0, h = 0;
+	if (!n || !gtk_widget_get_mapped(n)) return "null";
+	GList *k = gtk_container_get_children(GTK_CONTAINER(gtk_bin_get_child(GTK_BIN(n)))); gdk_window_get_origin(gtk_widget_get_window(n), &x, &y); gtk_window_get_size(GTK_WINDOW(n), &w, &h);
+	snprintf(s, sizeof s, "[%lu, %d, %d, %d, %d, \"%s\", \"%s\"]", (unsigned long)GDK_WINDOW_XID(gtk_widget_get_window(n)), x, y, w, h, gtk_label_get_text(k->data), gtk_label_get_text(k->next->data)); g_list_free(k); return s;
+}
 static gboolean asked(gpointer u)
 {
 	FILE *f = fopen(ANSWER ".new", "w"); fprintf(f, "{\"windows\": [null");
 	for (GList *l = gtk_application_get_windows(GTK_APPLICATION(g_application_get_default())); l; l = l->next) {
 		Browser *b = g_object_get_data(l->data, "browser"); if (!b) continue;
 		WebKitWebView *v = current_view(b); GdkWindow *w = v ? gtk_widget_get_window(GTK_WIDGET(v)) : NULL; GdkCursor *c = w ? gdk_window_get_cursor(w) : NULL; GtkWidget *has = gtk_window_get_focus(l->data);
-		fprintf(f, ", {\"whole\": %d, \"timers\": %d, \"pointer\": %d, \"focus\": \"%s\", \"title\": \"%s\", \"shown\": [null", window_is_whole(b), b->whole_late || b->pointer_soon, !(c && gdk_cursor_get_cursor_type(c) == GDK_BLANK_CURSOR), has ? G_OBJECT_TYPE_NAME(has) : "", v && webkit_web_view_get_title(v) ? webkit_web_view_get_title(v) : "");
+		fprintf(f, ", {\"whole\": %d, \"timers\": %d, \"pointer\": %d, \"focus\": \"%s\", \"title\": \"%s\", \"notice\": %s, \"shown\": [null", window_is_whole(b), b->whole_late || b->pointer_soon, !(c && gdk_cursor_get_cursor_type(c) == GDK_BLANK_CURSOR), has ? G_OBJECT_TYPE_NAME(has) : "", v && webkit_web_view_get_title(v) ? webkit_web_view_get_title(v) : "", notice_says(b));
 		tell(gtk_bin_get_child(l->data), f); fprintf(f, "]}");
 	}
 	fprintf(f, "]}\n"); fclose(f); g_rename(ANSWER ".new", ANSWER); return TRUE;
@@ -40,9 +48,9 @@ static gboolean marks_bar(gpointer u) { bar_on = !bar_on; bars_again(); return T
 static gboolean large(gpointer u) { gtk_window_fullscreen(gtk_application_get_active_window(GTK_APPLICATION(g_application_get_default()))); return FALSE; }
 int main(int argc, char **argv) { if (g_getenv("LARGE")) g_timeout_add(2500, large, NULL); g_unix_signal_add(SIGUSR2, asked, NULL); g_unix_signal_add(SIGWINCH, second, NULL); g_unix_signal_add(SIGHUP, marks_bar, NULL); return browser_main(argc, argv); }
 """
-PAGE = """<!DOCTYPE html><title>%s</title><body style="margin: 0; background: #fff"><button style="position: fixed; inset: 0; width: 100%%; height: 100%%">to the whole screen</button><input style="position: fixed; left: 9px; top: 9px"><script>
+PAGE = """<!DOCTYPE html><title>%s</title><body style="margin: 0; background: #fff"><button style="position: fixed; inset: 0; width: 100%%; height: 100%%">to the whole screen</button><input style="position: fixed; left: 9px; top: 9px"><select style="position: fixed; left: 380px; top: 20px; width: 260px"><option>a list<option>over<option>the notice<option>to hide it</select><script>
 const name = "%s", film = document.documentElement; let sizes = 0; const say = () => { document.title = name + " " + innerWidth + " x " + innerHeight + (document.fullscreenElement ? " whole" : "") + " typed " + document.querySelector("input").value; }; onresize = () => { sizes++; fetch("/size?" + name + "-" + innerWidth + "x" + innerHeight); say(); }; document.onfullscreenchange = say; oninput = say;
-document.querySelector("button").onclick = () => { if (!document.fullscreenElement) film.requestFullscreen(); else if (name === "leaves") document.exitFullscreen(); else if (name === "hangs") for (;;); else if (name === "goes") location.href = "/after"; else if (name === "far") location.href = "http://localhost:" + location.port + "/after"; else if (name === "arrows") setTimeout(() => { document.querySelector("button").style.cursor = "crosshair"; document.querySelector("button").style.top = "1px"; }, 4500); };
+document.querySelector("button").onclick = () => { if (!document.fullscreenElement) film.requestFullscreen(); else if (name === "leaves") document.exitFullscreen(); else if (name === "hangs") for (;;); else if (name === "goes") location.href = "/after"; else if (name === "asks") location.href = "/never"; else if (name === "lists") document.querySelector("select").showPicker(); else if (name === "far") location.href = "http://localhost:" + location.port + "/after"; else if (name === "arrows") setTimeout(() => { document.querySelector("button").style.cursor = "crosshair"; document.querySelector("button").style.top = "1px"; }, 4500); };
 </script>"""
 
 
@@ -62,7 +70,7 @@ def until(what, seconds=15):
 sizes = []
 class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(s):
-        name, _, rest = s.path[1:].partition("?"); rest and sizes.append(rest); body = (PAGE % (name, name)).encode(); s.send_response(200); s.send_header("Content-Type", "text/html; charset=utf-8"); s.send_header("Content-Length", str(len(body))); s.end_headers(); s.wfile.write(body)
+        name, _, rest = s.path[1:].partition("?"); rest and sizes.append(rest); name == "never" and time.sleep(60); body = (PAGE % (name, name)).encode(); s.send_response(200); s.send_header("Content-Type", "text/html; charset=utf-8"); s.send_header("Content-Length", str(len(body))); s.end_headers(); s.wfile.write(body)
     def log_message(s, *a): pass
 
 
@@ -93,9 +101,10 @@ def pages():     # the page processes of this test's Browser
     return out
 
 
-def start(*names):
+def start(*names): start_(names, *(f"{SITE}/{n}" for n in names))
+def start_(names, *addresses):
     global browser
-    browser = subprocess.Popen([T + "/g4-browser", *(f"{SITE}/{n}" for n in names)], env=dict(env, SECOND=SITE + "/second"), stdout=open(T + "/log", "a"), stderr=subprocess.STDOUT)
+    names = [names] if isinstance(names, str) else names; browser = subprocess.Popen([T + "/g4-browser", *addresses], env=dict(env, SECOND=SITE + "/second"), stdout=open(T + "/log", "a"), stderr=subprocess.STDOUT)
     ok(until(lambda: x("search", "--onlyvisible", "--class", "g4-browser") and now() and title().startswith(names[0]), 40), f"({' and '.join(names)}: there)"); time.sleep(1.2)
 
 
@@ -105,10 +114,27 @@ def back_as(before, seconds=5): good = until(lambda: is_small() and shown() == b
 def out(name, how, before, seconds=5): ok(go() and page_only(), f"{name}: the page alone has the whole screen"); how(); ok(back_as(before, seconds) and not now()["timers"] and now()["pointer"], f"{name}: out of it, and the window is as it was")
 
 
+def above():   # the windows of the screen that are there, the uppermost last
+    X = ctypes.CDLL("libX11.so.6"); X.XOpenDisplay.restype = ctypes.c_void_p; X.XDefaultRootWindow.restype = ctypes.c_ulong; d = ctypes.c_void_p(X.XOpenDisplay(None)); r, p, k, n = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.POINTER(ctypes.c_ulong)(), ctypes.c_uint()
+    X.XQueryTree(d, ctypes.c_ulong(X.XDefaultRootWindow(d)), *map(ctypes.byref, (r, p, k, n))); a = (ctypes.c_long * 40)(); out = [q for q in k[:n.value] if X.XGetWindowAttributes(d, ctypes.c_ulong(q), a) and ctypes.cast(a, ctypes.POINTER(ctypes.c_int))[23] == 2]; X.XCloseDisplay(d); return out   # map_state
+
+
+def notice(): return now()["notice"]
+def notices():
+    host = SITE[7:]; how = "Press Escape to leave full screen."; print("-- the notice: whose page it is, and how to leave", flush=True); start("one"); ok(notice() is None, "in the window: none"); click(); until(is_whole, 8); t = time.time(); n = notice()
+    ok(n and n[5:] == [host, how], f"it says {n and n[5:]}"); ok(n and abs(n[1] + n[3] / 2 - 512) < 2 and 0 < n[2] < 60, f"at the top, in the middle: {n and n[1:5]}"); ok(n and above()[-1] == n[0], "and above everything"); time.sleep(max(0, 1.8 - (time.time() - t))); ok(notice() is not None, "still there two seconds later"); ok(until(lambda: notice() is None, 3) and time.time() - t < 4.5, f"gone after {time.time() - t:.1f} s, and the page has the screen: {is_whole()}")
+    key("Escape"); until(is_small, 5); go(); ok(notice() is not None, "once more to full screen: it's there again"); key("Escape"); ok(until(lambda: is_small() and notice() is None, 5), "Escape: it goes along"); go(); key("ctrl+w"); ok(until(lambda: browser.poll() is not None, 10) and browser.returncode == 0, "the window closed meanwhile: no harm")
+    start("leaves"); click(); until(is_whole, 8); n = notice(); n and click(n[1] + n[3] // 2, n[2] + n[4] // 2); ok(n and until(is_small, 5), "a click on it reaches the page"); end()
+    start("lists"); click(); until(is_whole, 8); time.sleep(.2); click(500, 600); time.sleep(.6); n = notice(); a = above(); ok(n and a[-1] == n[0], f"a page opens a list at the same place: the notice is above it ({len(a)} windows)"); time.sleep(3.2); key("Escape"); time.sleep(.5); key("Escape"); until(is_small, 5); end()
+    start("asks"); click(); until(is_whole, 8); click(500, 600); time.sleep(.5); n = now(); ok(n["notice"][5] == host if n["whole"] and n["notice"] else not n["whole"], "a page asks for another address and stays: " + (f"it's still called {n['notice'][5]}" if n["whole"] and n["notice"] else "it has lost the screen at once" if not n["whole"] else "nothing says whose it is")); end()
+    f = H + "/a film & more.html"; open(f, "w").write(PAGE % ("disk", "disk")); start_("disk", "file://" + urllib.parse.quote(f)); click(); until(is_whole, 8); n = notice(); ok(n and n[5] == "a film & more.html", f"a page from the disk: {n and n[5]}"); end()
+
+
 def picture(name): time.sleep(.5); f = f"{PICTURES}/{name}.png"; subprocess.run(["import", "-window", "root", f]); print(f, flush=True)
 
 
 def checks():
+    if os.environ.get("ONLY") == "notice": notices(); return
     print("-- there and back", flush=True); start("one"); b = shown(); ok(go() and page_only(), f"the page alone: {[w for w in shown() if w[0] == 'WebKitWebView']}"); ok(sizes[-1:] == ["one-1024x768"] and len(sizes) == 1, f"laid out once: {sizes}"); sizes.clear(); key("Escape"); ok(back_as(b), "Escape: as it was"); ok(len(sizes) == 1, f"laid out once: {sizes}")
     out("Ctrl and F", lambda: key("ctrl+f"), b); out("Command and F", lambda: key("super+f"), b); out("F", lambda: key("f"), b); ok(go(), "again"); key("ctrl+l"); ok(back_as(b) and now()["focus"] == "GtkEntry", f"Ctrl and L: as it was, and the address box has the keyboard ({now()['focus']})")
     click(100, 700); ok(until(is_whole), "again, from the page"); key("Escape"); back_as(b); end()
@@ -128,6 +154,7 @@ def checks():
     print("-- a window that was as large before", flush=True); env["LARGE"] = "1"; start("one"); ok(until(lambda: now()["whole"], 8), "(it is)"); time.sleep(.6); b = shown(); ok(any(v[0] == "GtkEntry" for v in b), "with its bars"); go(); ok(page_only(), "the page alone"); key("Escape"); ok(until(lambda: now()["whole"] and shown() == b, 5), "out of it: as large as before, with its bars"); end()
     for n in ("goes", "far"): start(n); until(lambda: now()["whole"], 8); time.sleep(.6); b = shown(); go(); ok(page_only(), "the page alone"); click(); ok(until(lambda: title().startswith("after") and now()["whole"] and shown() == b, 5), f"{n}: the next page has the bars"); end()
     start("one"); until(lambda: now()["whole"], 8); time.sleep(.6); b = shown(); go(); ok(page_only(), "the page alone"); os.kill(pages()[0], signal.SIGKILL); ok(until(lambda: now()["whole"] and shown() == b, 6), "the page ends: the bars are there"); end()
+    del env["LARGE"]; notices()
     said = [l for l in open(T + "/log", errors="replace").read().split("\n") if "CRITICAL" in l or "g4-browser" in l and "WARNING" in l]; ok(not said, f"no complaint from GTK {said[:3]}")
 
 
@@ -140,7 +167,7 @@ try:
     env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}; env.update(HOME=H, XDG_DATA_DIRS=f"{T}/share:{SHARE}:/usr/local/share:/usr/share", WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS="1", NO_AT_BRIDGE="1", GSETTINGS_BACKEND="memory", LC_ALL="C.UTF-8")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site); server.daemon_threads = True; threading.Thread(target=server.serve_forever, daemon=True).start(); SITE = f"http://127.0.0.1:{server.server_port}"
     wm = subprocess.Popen([T + "/wm/g4-wm"], env=env, stdout=open(T + "/wm.log", "w"), stderr=subprocess.STDOUT); time.sleep(2)
-    if PICTURES: os.makedirs(PICTURES, exist_ok=True); start("one", "leaves"); picture("1-before"); go(); picture("2-whole"); key("Escape"); time.sleep(1); picture("3-after"); end(); raise SystemExit
+    if PICTURES: os.makedirs(PICTURES, exist_ok=True); start("one", "leaves"); picture("1-before"); go(); picture("2-notice"); time.sleep(4); picture("2-whole"); key("Escape"); time.sleep(1); picture("3-after"); end(); raise SystemExit
     checks()
 finally:
     for p in (browser, wm):

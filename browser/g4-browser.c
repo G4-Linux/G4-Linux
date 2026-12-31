@@ -75,6 +75,9 @@ typedef struct {
 	GdkCursor *no_pointer, *page_pointer;      /* it's hidden now, instead of what the page has */
 	gint64 pointer_moved;
 	guint pointer_soon, whole_late;
+	GtkWidget *whole_notice;   /* whose page it is, and how to leave: for the first seconds */
+	gint64 notice_seen;        /* since then; 0: not drawn yet */
+	guint notice_tick;
 } Browser;
 
 static WebKitWebContext *context;
@@ -1052,6 +1055,7 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 		rest_of(v)->begun = g_get_monotonic_time() / G_USEC_PER_SEC;
 	}
 	if (ev == WEBKIT_LOAD_COMMITTED) {
+		whole_arrived(v, reading(uri) ? uri + strlen(READER) : uri, b);
 		written_in(v, FALSE);
 		silent_over(v);   /* (another process perhaps, and what the last one was asked has no answer) */
 		g_object_set_data(G_OBJECT(v), "instead-of", NULL);
@@ -1136,6 +1140,7 @@ static void on_window_gone(GtkWidget *w, Browser *b)
 	g_clear_handle_id(&b->first_pages, g_source_remove);
 	g_clear_handle_id(&b->silent_soon, g_source_remove);
 	g_clear_handle_id(&b->whole_late, g_source_remove);
+	notice_goes(b);
 	pointer_stays(b);
 	b->whole = NULL;
 	g_clear_pointer(&b->offer_site, g_free);
@@ -2478,7 +2483,9 @@ static void setup(GApplication *app, gpointer data)
 	g_autoptr(GtkCssProvider) css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, "entry.reading image.left { color: @theme_selected_bg_color; }"
 		".g4-settings .note { font-size: 9pt; opacity: .75; } .g4-settings scale { padding: 4px 12px 0 0; }"
-		".marks-bar { padding: 0 3px 3px; } .marks-bar button { padding: 0 8px; min-height: 22px; }", -1, NULL);
+		".marks-bar { padding: 0 3px 3px; } .marks-bar button { padding: 0 8px; min-height: 22px; }"
+		".whole-notice { background: transparent; } .whole-notice > box { background: #2b2b2b; color: #f2f2f2; padding: 13px 24px 14px; border: 1px solid #555; }"
+		".whole-notice .site { font-size: 14pt; font-weight: bold; }", -1, NULL);
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 

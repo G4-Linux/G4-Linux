@@ -10,10 +10,16 @@
  * it themselves; a film with WebKit's doesn't.) The page may ask for its arrow again meanwhile, when it's laid out anew: that waits
  * for the pointer's next move too.
  *
+ * With the address gone a page can look like anything, a login window or the desktop. So for the first seconds a notice says whose page
+ * it is and how to leave. It's a window of its own above the Browser's: no page can draw over it, move it or end it, and clicks go through it.
+ * The name is that of the page that's really there: the address box shows the next one as soon as it's asked for, and a page may ask for
+ * any address and stay.
+ *
  * Out of it: Escape, Command with F or Ctrl with F, another tab, and the address box's own key. WebKit asks the page, which is the one that
  * leaves; one that doesn't answer has two seconds. A tab that's closed, or whose process has ended, gives the screen back at once. */
 #define POINTER_STAYS 3        /* seconds without a move */
 #define PAGE_LEAVES 2          /* seconds a page has to leave the whole screen */
+#define NOTICE_STAYS 3         /* seconds, from when it's drawn */
 
 static gboolean window_is_whole(Browser *b)
 {
@@ -100,6 +106,93 @@ static void bar_comes(GtkWidget *bar)
 		gtk_widget_show(bar);
 }
 
+/* A site by its name, without what an address may have before it ("bank.example@"); a page from the disk by its file's. */
+static char *whole_name(const char *uri)
+{
+	g_autoptr(GUri) u = uri ? g_uri_parse(uri, G_URI_FLAGS_NONE, NULL) : NULL;
+	const char *host = u ? g_uri_get_host(u) : NULL, *path = u ? g_uri_get_path(u) : NULL;
+	if (u && !strcmp(g_uri_get_scheme(u), "file") && path)
+		return g_path_get_basename(path);
+	if (!host || !*host)
+		return g_strdup("This page");
+	return g_uri_get_port(u) > 0 ? g_strdup_printf("%s:%d", host, g_uri_get_port(u)) : g_strdup(host);
+}
+
+static void notice_goes(Browser *b)
+{
+	g_clear_handle_id(&b->notice_tick, g_source_remove);
+	g_clear_pointer(&b->whole_notice, gtk_widget_destroy);
+}
+
+static gboolean notice_drawn(GtkWidget *w, cairo_t *cr, Browser *b)
+{
+	(void)w; (void)cr;
+	if (!b->notice_seen)
+		b->notice_seen = g_get_monotonic_time();
+	return FALSE;
+}
+
+/* A page's own menus and questions are windows too: it's above them again at once. */
+static gboolean notice_stays(gpointer data)
+{
+	Browser *b = data;
+	if (b->notice_seen && g_get_monotonic_time() - b->notice_seen >= NOTICE_STAYS * G_USEC_PER_SEC) {
+		b->notice_tick = 0;
+		notice_goes(b);
+		return G_SOURCE_REMOVE;
+	}
+	gdk_window_raise(gtk_widget_get_window(b->whole_notice));
+	return G_SOURCE_CONTINUE;
+}
+
+static void notice_comes(Browser *b)
+{
+	const char *name = g_object_get_data(G_OBJECT(b->whole), "whole-name");
+	GtkWidget *page = GTK_WIDGET(b->window), *w = gtk_window_new(GTK_WINDOW_POPUP), *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3), *site = gtk_label_new(name ? name : "This page"), *how = gtk_label_new("Press Escape to leave full screen.");
+	GdkVisual *clear = gdk_screen_get_rgba_visual(gtk_widget_get_screen(w));
+	GdkRectangle screen;
+	int width, height;
+	notice_goes(b);
+	b->whole_notice = w;
+	b->notice_seen = 0;
+	if (clear && gdk_screen_is_composited(gtk_widget_get_screen(w)))
+		gtk_widget_set_visual(w, clear);
+	gtk_window_set_type_hint(GTK_WINDOW(w), GDK_WINDOW_TYPE_HINT_NOTIFICATION);
+	gtk_window_set_transient_for(GTK_WINDOW(w), GTK_WINDOW(b->window));
+	gtk_window_set_accept_focus(GTK_WINDOW(w), FALSE);
+	gtk_style_context_add_class(gtk_widget_get_style_context(w), "whole-notice");
+	gtk_style_context_add_class(gtk_widget_get_style_context(site), "site");
+	gtk_label_set_ellipsize(GTK_LABEL(site), PANGO_ELLIPSIZE_START);   /* (whose site it is stands at a name's end) */
+	gtk_label_set_max_width_chars(GTK_LABEL(site), 48);
+	gtk_container_add(GTK_CONTAINER(box), site);
+	gtk_container_add(GTK_CONTAINER(box), how);
+	gtk_container_add(GTK_CONTAINER(w), box);
+	g_signal_connect_after(w, "draw", G_CALLBACK(notice_drawn), b);
+	gtk_widget_show_all(box);
+	gdk_monitor_get_geometry(gdk_display_get_monitor_at_window(gtk_widget_get_display(page), gtk_widget_get_window(page)), &screen);
+	gtk_window_get_size(GTK_WINDOW(w), &width, &height);
+	gtk_window_move(GTK_WINDOW(w), screen.x + (screen.width - width) / 2, screen.y + 36);
+	gtk_widget_show(w);
+	cairo_region_t *none = cairo_region_create();
+	gdk_window_input_shape_combine_region(gtk_widget_get_window(w), none, 0, 0);   /* (GTK sets its own while the window is shown) */
+	cairo_region_destroy(none);
+	b->notice_tick = g_timeout_add(150, notice_stays, b);
+#if ATK_CHECK_VERSION(2, 50, 0)
+	g_autofree char *spoken = g_strdup_printf("%s. %s", gtk_label_get_text(GTK_LABEL(site)), gtk_label_get_text(GTK_LABEL(how)));
+	g_signal_emit_by_name(gtk_widget_get_accessible(page), "notification", spoken, ATK_LIVE_ASSERTIVE);
+#endif
+}
+
+/* A page has arrived in a tab. */
+static void whole_arrived(WebKitWebView *v, const char *uri, Browser *b)
+{
+	char *name = whole_name(uri);
+	gboolean other = g_strcmp0(name, g_object_get_data(G_OBJECT(v), "whole-name"));
+	g_object_set_data_full(G_OBJECT(v), "whole-name", name, g_free);
+	if (other && b->bare && v == b->whole)
+		notice_comes(b);
+}
+
 /* As it has to be now: called whenever the page's wish or the window has changed. */
 static void whole_look(Browser *b)
 {
@@ -118,7 +211,9 @@ static void whole_look(Browser *b)
 		b->pointer_from = GTK_WIDGET(g_object_ref(b->whole));
 		g_signal_connect(b->pointer_from, "motion-notify-event", G_CALLBACK(on_pointer), b);
 		on_pointer(NULL, NULL, b);
+		notice_comes(b);
 	} else {
+		notice_goes(b);
 		pointer_stays(b);
 	}
 }
