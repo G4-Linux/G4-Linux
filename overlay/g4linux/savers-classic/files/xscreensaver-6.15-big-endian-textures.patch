@@ -1,0 +1,68 @@
+Pictures loaded for OpenGL had swapped colours on a big-endian processor: a red Earth, purple
+"Matrix" characters. The loader kept each pixel in the processor's own order (A, B, G, R in memory
+on a G4), and the savers give it to OpenGL as GL_RGBA, GL_UNSIGNED_BYTE: R, G, B, A in memory.
+Now it's that everywhere. On a little-endian processor nothing changes.
+--- a/hacks/ximage-loader.c	2026-12-31 19:39:01.161365793 +1300
++++ b/hacks/ximage-loader.c	2026-12-31 19:39:01.181591326 +1300
+@@ -57,15 +57,6 @@
+ # define fprintf(S, ...) Log(__VA_ARGS__)
+ #endif
+ 
+-static Bool
+-bigendian (void)
+-{
+-  union { int i; char c[sizeof(int)]; } u;
+-  u.i = 1;
+-  return !u.c[0];
+-}
+-
+-
+ #ifdef HAVE_GDK_PIXBUF
+ 
+ /* Loads the image to an XImage, RGBA -- GDK Pixbuf version.
+@@ -138,12 +129,11 @@
+     image = XCreateImage (dpy, visual, 32, ZPixmap, 0, 0, w, h, 32, 0);
+     image->data = (char *) malloc(h * image->bytes_per_line);
+ 
+-    /* Set the bit order in the XImage structure to whatever the
+-       local host's native bit order is.
++    /* R, G, B, A in memory on every processor: the callers give this to
++       OpenGL as GL_RGBA, GL_UNSIGNED_BYTE.
+     */
+     image->bitmap_bit_order =
+-      image->byte_order =
+-      (bigendian() ? MSBFirst : LSBFirst);
++      image->byte_order = LSBFirst;
+ 
+     if (!image->data)
+       {
+@@ -394,12 +384,11 @@
+                           width, height, 32, 0);
+     image->data = (char *) malloc (height * image->bytes_per_line);
+ 
+-    /* Set the bit order in the XImage structure to whatever the
+-       local host's native bit order is.
++    /* R, G, B, A in memory on every processor: the callers give this to
++       OpenGL as GL_RGBA, GL_UNSIGNED_BYTE.
+      */
+     image->bitmap_bit_order =
+-      image->byte_order =
+-        (bigendian() ? MSBFirst : LSBFirst);
++      image->byte_order = LSBFirst;
+ 
+     if (!image->data)
+       {
+@@ -558,11 +547,8 @@
+   decode_mask (sgmsk, &sgpos, &sgsiz);
+   decode_mask (sbmsk, &sbpos, &sbsiz);
+ 
+-  /* 'in' is RGBA in client endianness.  Convert to what the server wants. */
+-  if (bigendian())
+-    crpos = 24, cgpos = 16, cbpos =  8, capos =  0;
+-  else
+-    crpos =  0, cgpos =  8, cbpos = 16, capos = 24;
++  /* 'in' has R in the lowest byte of a pixel.  Convert to what the server wants. */
++  crpos =  0, cgpos =  8, cbpos = 16, capos = 24;
+ 
+   for (y = 0; y < in->height; y++)
+     for (x = 0; x < in->width; x++)
