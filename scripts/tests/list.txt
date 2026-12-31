@@ -575,6 +575,7 @@ browser-disc.sh                hand   -    browser                    # a disc a
 browser-drag-past-quote.py     hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit four of its rounds say BAD, and rightly
 browser-drive.py               hand   -    browser                    # the live preview (scripts/preview.sh start)
 browser-film-changes-size.py   test   900  browser,forge/portage/patches       # BROWSER=PATH with our engine
+browser-film-clock.py          test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine, on an X server; without, nothing
 browser-film-from-disk.py      test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine; without, nothing
 browser-film-full-screen.py    test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine, on an X server; without, nothing
 browser-film-loops.py          test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine; without, nothing
@@ -589,6 +590,7 @@ browser-lib.sh                 part   -    browser-sites.sh,browser_test.py
 browser-light-sites.py         quick  60   browser                    # --online: whether the light editions are still there
 browser-light-way.py           test   900  browser
 browser-links-ahead.py         quick  60   browser
+browser-long-load.py           test   300  browser,forge/portage/patches       # BROWSER=PATH with our engine, on an X server; without, nothing
 browser-no-answer.py           test   900  browser
 browser-option-arrows.py       test   300  browser,apps/settings/appearance-module.c,forge/portage/patches       # BROWSER=PATH with our engine; without, five of its rounds are left out
 browser-page-ends.c            part   -    browser-page-ends.py,browser-page-ends-g4.sh

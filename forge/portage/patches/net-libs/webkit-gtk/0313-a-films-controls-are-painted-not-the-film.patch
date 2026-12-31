@@ -1,0 +1,47 @@
+What changes in a film's controls is painted, not the whole film (G4 Linux).
+WebKit's controls lie in a box as large as the film. RenderReplaced laid that box out anew whenever anything in it had changed, and what is laid
+out anew by itself is painted anew, all of it: with each new second of the clock the film's whole place, on a Mac without a compositor.
+
+Now the box is only marked when its size changes. What changed inside it is laid out and painted for itself.
+
+A 480p film in a window with its controls shown, by the pictures counted on the screen of a 1 GHz G4 with today's way of painting films: 3.0 and 3.4
+a second, 1.0 and 1.8 before. At 360p there it makes no difference (7.1).
+
+No switch.
+
+Test: scripts/tests/browser-film-full-screen.py
+
+--- a/Source/WebCore/rendering/RenderReplaced.cpp
++++ b/Source/WebCore/rendering/RenderReplaced.cpp
+@@ -978,14 +978,16 @@
+ {
+     for (auto& renderBox : childrenOfType<RenderBox>(*this)) {
+         auto newSize = contentBoxRect().size();
++        bool onlyInside = false;
+ 
+         if (is<RenderImage>(this)) {
+             bool childNeedsLayout = renderBox.needsLayout();
++            onlyInside = childNeedsLayout && newSize == oldSize;
+             // If the region chain has changed we also need to relayout the children to update the region box info.
+             // FIXME: We can do better once we compute region box info for RenderReplaced, not only for RenderBlock.
+-            if (CheckedPtr fragmentedFlow = enclosingFragmentedFlow(); fragmentedFlow && !childNeedsLayout) {
+-                if (fragmentedFlow->pageLogicalSizeChanged())
+-                    childNeedsLayout = true;
++            if (CheckedPtr fragmentedFlow = enclosingFragmentedFlow(); fragmentedFlow && fragmentedFlow->pageLogicalSizeChanged()) {
++                childNeedsLayout = true;
++                onlyInside = false;
+             }
+ 
+             if (newSize == oldSize && !childNeedsLayout)
+@@ -1002,7 +1004,10 @@
+         renderBox.mutableStyle().setHeight(Style::PreferredSize::Fixed { newSize.height() / usedZoom.value });
+         renderBox.mutableStyle().setWidth(Style::PreferredSize::Fixed { newSize.width() / usedZoom.value });
+ 
+-        renderBox.setNeedsLayout(MarkOnlyThis);
++        // (G4 Linux) A box that's marked itself is painted again as a whole, and this one, a film's controls, is as large as the film: it was painted four times
++        // a second, for the seconds in a corner. Where only something inside has changed, that alone is laid out and painted.
++        if (!onlyInside)
++            renderBox.setNeedsLayout(MarkOnlyThis);
+         renderBox.layout();
+     }
+ 

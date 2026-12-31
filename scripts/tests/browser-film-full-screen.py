@@ -71,8 +71,9 @@ def seen(name=None, l=None, t=None, w=None, h=None):   # which of the film's col
 
 
 def do(what, *how):   # what only a person may do waits for a click
+    global clicked
     n = state["turn"]; orders.append([what, *how])
-    if what in ("go", "play"): time.sleep(.5 * LONG); click(W // 2, H * 3 // 4)
+    if what in ("go", "play"): time.sleep(.5 * LONG); clicked = time.time(); click(W // 2, H * 3 // 4)
     until(lambda: state["turn"] > n, 40, what); time.sleep(.5 * LONG)
 
 
@@ -89,7 +90,10 @@ def round_(name):
     global p, state
     state = {}; orders.clear(); home = tempfile.mkdtemp(dir=T); env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=home + "/.config", XDG_CACHE_HOME=home + "/.cache", XDG_DATA_HOME=home + "/.local/share"); p = subprocess.Popen([B, f"http://127.0.0.1:{server.server_port}/"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     until(lambda: "turn" in state, 60, "the page is there"); time.sleep(2 * LONG); do("load", POSTER if name == "poster" else "")
-    if name in ("own", "old", "box"): do("play"); do("go", name); ok(state["inner"][0] == W, f"{name}: the page is {state['inner']} on a screen of {W} x {H}"); plays(f"{name} in full screen"); do("leave")
+    if name in ("own", "old", "box"):
+        do("play"); do("go", name)
+        while state["inner"][0] != W and time.time() < clicked + 6 * LONG: time.sleep(.05)   # (it says that it's in full screen before the window has grown)
+        ok(state["inner"][0] == W, f"{name}: the page is {state['inner']} on a screen of {W} x {H}, {time.time() - clicked:.1f} s after the click"); plays(f"{name} in full screen"); do("leave")
     elif name == "waiting": do("go", "own"); is_("full screen before it has begun", "red"); do("play"); plays("begun in full screen"); do("leave")
     elif name == "paused": do("to", 1.5); do("go", "own"); is_("full screen while it stands still", "blue"); do("to", 2.5); is_("another place in the film", "green"); do("play"); plays("goes on in full screen"); do("pause"); do("to", 3.5); is_("paused in full screen", "yellow"); do("leave")
     elif name == "poster": do("go", "own"); is_("the poster in full screen", "the poster's violet"); do("play"); plays("begun after the poster"); do("leave")
