@@ -711,6 +711,46 @@ static void s_setup_keys_after(void)
 	check(asked_to_end, "and Mail has ended");
 }
 
+/* A message that takes its time: after two seconds the window says that it's being sent, and how large it is. */
+static gboolean seen(const char *words)
+{
+	GPtrArray *all = all_in(main_window);
+	gboolean yes = FALSE;
+	for (guint i = 0; i < all->len; i++)
+		yes |= GTK_IS_LABEL(all->pdata[i]) && strstr(gtk_label_get_text(all->pdata[i]), words) && gtk_widget_get_mapped(all->pdata[i]);
+	g_ptr_array_free(all, TRUE);
+	return yes;
+}
+
+static int s_sending(int n)
+{
+	static int fd;
+	static gint64 begun;
+	switch (n) {
+	case 0:
+		((Account *)accounts->pdata[0])->smtp_port = silent_port(&fd);
+		send_something();
+		begun = g_get_monotonic_time();
+		return 1;
+	case 1:
+		for (guint i = 0; i < accounts->len; i++)       /* (nobody's IMAP server is there, and a problem comes first) */
+			g_clear_pointer(&((Account *)accounts->pdata[i])->status, g_free);
+		window_show_status(NULL);
+		if (!seen("Sending a message") && g_get_monotonic_time() - begun < 8 * G_USEC_PER_SEC)
+			return 1;
+		check(seen("Sending a message, 191 bytes…") && g_get_monotonic_time() - begun >= 2 * G_USEC_PER_SEC, "after two seconds the window says that a message is being sent");
+		g_unix_set_fd_nonblocking(fd, TRUE, NULL);
+		begun = g_get_monotonic_time();
+		return 2;
+	case 2:
+		hang_up(fd);
+		if (seen("Sending a message") && g_get_monotonic_time() - begun < 8 * G_USEC_PER_SEC)
+			return 2;
+		check(!seen("Sending a message") && count(TO_SEND) == 1, "the server hangs up: it says so no more, and the message is kept");
+	}
+	return DONE;
+}
+
 /* A message in the Outbox opened to change it, and closed as it was. */
 static int s_outbox(int n)
 {
@@ -865,6 +905,7 @@ static const struct {
 	{"twice", s_twice, NULL},
 	{"setup", s_setup, NULL},
 	{"setup-keys", s_setup_keys, s_setup_keys_after},
+	{"sending", s_sending, NULL},
 	{"outbox", s_outbox, NULL},
 	{"off", s_off, s_off_after},
 	{"closed", s_closed, NULL},
