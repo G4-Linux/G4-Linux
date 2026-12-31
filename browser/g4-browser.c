@@ -2552,6 +2552,10 @@ int main(int argc, char **argv)
 	/* Pages have no way to the message bus: nothing here asks them over it, and the window stood still until each page's
 	 * own proxy to it was ready. (An owner's playerctl doesn't see a film in a page any more.) */
 	g_setenv("WEBKIT_PAGES_WITHOUT_SESSION_BUS", "1", FALSE);
+	/* With two processors the script engine's clean-up waited, for every object it looked at, until both agreed on the memory. Where
+	 * one load must come after another, its address comes from the first, and PowerPC keeps those in order; the rest was for cleaning
+	 * up beside a running script, which this build doesn't do. With one processor the engine leaves it out itself (WebKit patch 0225). */
+	g_setenv("WTF_fenceForOtherProcessors", "0", FALSE);
 	GtkApplication *app = gtk_application_new(APP_ID, G_APPLICATION_HANDLES_OPEN);
 	g_set_prgname("g4-browser");
 	g_signal_connect(app, "startup", G_CALLBACK(setup), NULL);
