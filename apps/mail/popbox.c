@@ -45,6 +45,7 @@
 #include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <glib/gstdio.h>
@@ -59,9 +60,12 @@
 #define EARLIER_SERVER (3650LL * DAY)   /* and so much longer if it's the account that has another server now */
 #define TROUBLE_MOST 3                  /* a message that can't be fetched is tried so often, until something else changes there */
 #define KEEP_FOUND 30                   /* what was found to be here twice is kept so many days */
+#define MUCH 4096                       /* bytes: if more than these, and a quarter of a message, don't come, it isn't how the server counts */
+#define CUTS_FOR 30                     /* a server that has sent less than there was is taken for one so many days */
 #define NEW_DAY (20 * 3600)             /* a visit so long after another is on another day */
 #define LOOK_AGAIN ((gint64)3600 * G_USEC_PER_SEC)   /* the whole list, even if nothing seems to have changed */
 #define WORDS_MOST (128 << 10)
+#define DISK_FULL (1 << 20)             /* with less room than this it is */
 #define NO_CLOCK 1735689600             /* (2025: a clock that says less hasn't been set) */
 #define FOUND "found-again"
 #define ASIDE "set-aside"
@@ -300,19 +304,19 @@ static gboolean write_all(int fd, const char *d, gsize n)
 	return TRUE;
 }
 
-static gboolean disk_error(GError **err)
+/* If the disk is full, that's what is said, whatever couldn't be done for it: it's what somebody can see to. */
+static gboolean disk_says(GError **err, const char *else_this)
 {
+	struct statvfs s;
+	const gboolean full = statvfs(dir_data(), &s) == 0 && (guint64)s.f_bavail * s.f_frsize < DISK_FULL;
 	if (err && !*err)
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_DISK, _("Mail couldn’t save a message. The disk may be full."));
+		g_set_error_literal(err, MAIL_ERROR, MAIL_ERR_DISK, full ? _("This computer’s disk is full, and Mail can’t save anything. It will try again.") : else_this);
 	return FALSE;
 }
 
-static gboolean cant_read(GError **err)
-{
-	if (err && !*err)
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_DISK, _("Mail couldn’t read what it keeps on this computer. It will try again."));
-	return FALSE;
-}
+static gboolean disk_error(GError **err) { return disk_says(err, _("Mail couldn’t save a message. The disk may be full.")); }
+
+gboolean popbox_cant_read(GError **err) { return disk_says(err, _("Mail couldn’t read what it keeps on this computer. It will try again.")); }
 
 /* ---- One Mail at a time ---- */
 
@@ -331,7 +335,7 @@ static GMutex holds_lock;
 gboolean popbox_ours(PopBox *b, GError **err)
 {
 	if (!store_on_disk(b->db))      /* (an empty one: everything would be fetched again, and be lost with it) */
-		return cant_read(err);
+		return popbox_cant_read(err);
 	g_mutex_lock(&holds_lock);
 	Hold *h = g_hash_table_lookup(holds, b->a->id);
 	gboolean other = FALSE;
@@ -1256,7 +1260,7 @@ gboolean popbox_prepare(PopBox *b, gboolean (*go_on)(gpointer u), gpointer u, GE
 	gboolean others_now = FALSE;            /* other messages in the list than there were */
 	if (set_stuck(b, !after_a_fall(b, go_on, u) || !leave_aside(b, &others_now))) {
 		g_mutex_unlock(&taking);
-		return !go_on(u) || cant_read(err);
+		return !go_on(u) || popbox_cant_read(err);
 	}
 	store_begin(b->db);
 	for (gsize i = 0; i < G_N_ELEMENTS(BOXES) - 1; i++)     /* (the Archive when it's wanted) */
@@ -1330,7 +1334,7 @@ gboolean popbox_prepare(PopBox *b, gboolean (*go_on)(gpointer u), gpointer u, GE
 		good = recount(b) && good;
 	}
 	g_mutex_unlock(&taking);
-	return good || !go_on(u) || cant_read(err);
+	return good || !go_on(u) || popbox_cant_read(err);
 }
 
 /* What has been put aside, for whoever's at the computer to know: the first line says it, the rest more about it. NULL: nothing that
@@ -1413,7 +1417,7 @@ static void move_uid(PopBox *b, gint64 from, guint32 uid, gint64 to)
 static gboolean no_box(GError **err)
 {
 	if (!store_well())              /* (it may be there) */
-		return cant_read(err);
+		return popbox_cant_read(err);
 	g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("The mailbox to move them to is gone."));
 	return FALSE;
 }
@@ -1678,7 +1682,9 @@ typedef struct {
 	gint64 got, row;        /* bytes that came, */
 	gint64 bare;            /* the line ends among them without a CR */
 	char last;
-	gboolean shorter;       /* the server says there's more of it */
+	gboolean shorter;       /* the server says there's more of it, */
+	gboolean much;          /* and a lot more */
+	gboolean rest;          /* less of it was here than has come now */
 	gboolean named;         /* its file has its name */
 	gboolean dropped;       /* it isn't kept after all */
 	gboolean check;         /* only whether the server's names are still right */
@@ -1708,7 +1714,8 @@ typedef struct {
 	gboolean numbers;               /* the names there are only the messages' numbers */
 	gboolean unread;                /* something in the store couldn't be read: nothing is concluded from that */
 	gboolean look;                  /* the whole list is to be gone through */
-	int shorter;                    /* messages that came shorter than they should, for the first time */
+	int shorter, much;              /* messages that came shorter than they should, for the first time; those with a lot missing */
+	gboolean cuts;                  /* some came short, and whole later: so the server does know how long they are */
 	gboolean estimates;             /* that's only how the server counts, */
 	const Had *sample;              /* and this one is asked for all the same */
 	gboolean hourly, daily;         /* it's time to ask for such again (ask_again); */
@@ -1754,17 +1761,19 @@ static gboolean begin_visit(Visit *v, GError **err)
 	char *server = g_ascii_strdown(who, -1), *was = NULL;
 	gboolean failed = FALSE;
 	gint64 now = now_s(), day_at = 0;
-	int days = 0;
-	sqlite3_stmt *s = with(b->db, "SELECT days, day_at, look, server FROM popboxes WHERE account=?1", a->id, 0, 0, 0);
+	int days = 0, cuts = 0;
+	sqlite3_stmt *s = with(b->db, "SELECT days, day_at, look, server, cuts FROM popboxes WHERE account=?1", a->id, 0, 0, 0);
 	if (store_row(s, &failed)) {
 		days = sqlite3_column_int(s, 0);
 		day_at = sqlite3_column_int64(s, 1);
 		v->look = sqlite3_column_int(s, 2) != 0;
 		was = g_strdup((const char *)sqlite3_column_text(s, 3));
+		cuts = sqlite3_column_int(s, 4);
 	}
 	sqlite3_finalize(s);
 	gboolean day = now > NO_CLOCK && (now >= day_at + NEW_DAY || now < day_at), other = g_strcmp0(was, server) != 0;
 	gboolean ok = !failed;
+	v->cuts = cuts && !other && days - cuts < CUTS_FOR;
 	if (ok && (day || other)) {
 		ok = store_begin(b->db);
 		do_sql(b->db, "INSERT OR IGNORE INTO popboxes(account) VALUES(?1)", a->id, 0, 0, 0);
@@ -1774,7 +1783,7 @@ static gboolean begin_visit(Visit *v, GError **err)
 			do_sql(b->db, "UPDATE popboxes SET days=?2, day_at=?3 WHERE account=?1", a->id, days, now, 0);
 		}
 		if (other) {
-			sqlite3_stmt *u = with(b->db, "UPDATE popboxes SET server=?2 WHERE account=?1", a->id, 0, 0, 0);
+			sqlite3_stmt *u = with(b->db, "UPDATE popboxes SET server=?2, cuts=0 WHERE account=?1", a->id, 0, 0, 0);
 			sqlite3_bind_text(u, 2, server, -1, SQLITE_TRANSIENT);
 			store_run(u);
 			sqlite3_finalize(u);
@@ -1794,7 +1803,7 @@ static gboolean begin_visit(Visit *v, GError **err)
 	g_free(who);
 	g_free(server);
 	g_free(was);
-	return ok || (failed ? cant_read(err) : disk_error(err));
+	return ok || (failed ? popbox_cant_read(err) : disk_error(err));
 }
 
 /* All that has been fetched. NULL: it can't be read (and what isn't known would be fetched once more). */
@@ -1878,7 +1887,7 @@ static void look_for_estimates(Visit *v)
 		if (!h->gone && (!v->sample || h->part < v->sample->part))
 			v->sample = h;
 	}
-	v->estimates = !v->m->cuts && n > SHORT_MOST && n * 4 > v->had->len;
+	v->estimates = !v->cuts && n > SHORT_MOST && n * 4 > v->had->len;
 }
 
 /* W is one that was fetched before: under this name now. PART: what's known now about how much of it is here. (If that can't be
@@ -1895,8 +1904,9 @@ static void is_known(Visit *v, Want *w, Had *h, int part)
 	store_begin(db);
 	if (moved)
 		do_sql(db, "UPDATE popped SET uidl=NULL, gone=?2 WHERE id=?1", NULL, w->same->id, now, 0);
-	sqlite3_stmt *s = with(db, "UPDATE popped SET size=?2, part=?3, gone=0, uidl=?4 WHERE id=?1", NULL, h->id, w->size, part);
+	sqlite3_stmt *s = with(db, "UPDATE popped SET size=?2, part=?3, gone=0, uidl=?4, lost=?5 WHERE id=?1", NULL, h->id, w->size, part);
 	sqlite3_bind_text(s, 4, w->uidl, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int(s, 5, h->lost);
 	store_run(s);
 	sqlite3_finalize(s);
 	if (!store_commit(db))
@@ -2002,7 +2012,7 @@ static gboolean save_batch(Visit *v, GError **err)
 	guint n = v->batch->len;
 	if (!n)
 		return TRUE;
-	gboolean ok = TRUE;
+	gboolean ok = TRUE, cuts = FALSE;
 	for (guint i = 0; i < n; i++) {
 		Want *w = v->batch->pdata[i];
 		ok = ok && fsync(w->fd) == 0;
@@ -2059,6 +2069,7 @@ static gboolean save_batch(Visit *v, GError **err)
 				sqlite3_bind_text(s, 5, w->whole, -1, SQLITE_TRANSIENT);
 				store_run(s);
 				sqlite3_finalize(s);
+				cuts |= w->rest && !w->shorter;
 				continue;
 			}
 			if (w->same && !w->same->num)   /* (that name was another message's before) */
@@ -2067,6 +2078,8 @@ static gboolean save_batch(Visit *v, GError **err)
 			w->row = sqlite3_last_insert_rowid(b->db);
 		}
 		reading(b, 0);
+		if (cuts)
+			do_sql(b->db, "UPDATE popboxes SET cuts=MAX(days, 1) WHERE account=?1", acct, 0, 0, 0);
 		if (ok)
 			store_folder_grew(b->db, v->inbox, ids->len);
 		else
@@ -2074,6 +2087,7 @@ static gboolean save_batch(Visit *v, GError **err)
 		ok = store_commit(b->db) && ok;
 	}
 	store_durable(b->db, FALSE);
+	v->cuts |= ok && cuts;
 	if (ok)
 		g_mutex_unlock(&taking);
 	for (guint i = 0; i < n; i++) {
@@ -2093,7 +2107,6 @@ static gboolean save_batch(Visit *v, GError **err)
 			h->lost = FALSE;
 			continue;
 		}
-		v->m->cuts |= h && h->part > 0 && !w->shorter;  /* (so it says how long they are, and has sent less) */
 		if (!h) {
 			h = g_new0(Had, 1);
 			h->id = w->row;
@@ -2106,6 +2119,7 @@ static gboolean save_batch(Visit *v, GError **err)
 			g_ptr_array_add(v->had, h);
 			v->saved++;
 			v->shorter += w->shorter ? 1 : 0;
+			v->much += w->much ? 1 : 0;
 		} else {
 			/* (what it was known by is in the tables of this visit still) */
 			g_ptr_array_add(v->old, h->head);
@@ -2235,7 +2249,7 @@ static gboolean take_top(Visit *v, Want *w, gboolean *enough, GError **err)
 	w->top = NULL;
 	if (v->unread) {
 		g_clear_error(&e);
-		return cant_read(err);
+		return popbox_cant_read(err);
 	}
 	if (!ok && !pop_usable(v->p)) {
 		g_propagate_error(err, e);
@@ -2267,6 +2281,12 @@ static gboolean came_short(const Want *w, const char *d, gsize n)
 	return w->size > w->got + w->bare && !says_its_end(d, n);
 }
 
+static gboolean a_lot(const Want *w)
+{
+	const gint64 missing = w->size - w->got - w->bare;
+	return missing > MUCH && missing > w->size / 4;
+}
+
 /* What's here of H may not be all of it: it came short, or it's a file that was found, and nobody knows. */
 static gboolean may_be_more(const Had *h) { return h->uid && (h->part > 0 || (h->size < 0 && !h->part)); }
 
@@ -2277,7 +2297,7 @@ static Had *which_is(Visit *v, const Want *w, const char *d, gsize n)
 	Had *h = w->same && load_ids(v, w->same) && !g_strcmp0(w->same->whole, w->whole) ? w->same : find_loose(v->wholes, w->whole, -1);
 	if (!h && w->again && !v->numbers && !another_letter(v, w->same, d, n, FALSE))
 		h = w->same;
-	if (!h && w->tells && w->same && w->same->uid && (w->same->lost || w->same->part > 0) && !g_strcmp0(w->same->head, w->head))
+	if (!h && w->tells && w->same && !g_strcmp0(w->same->head, w->head))
 		h = w->same;
 	GPtrArray *a = !h && w->tells && v->heads ? g_hash_table_lookup(v->heads, w->head) : NULL;
 	for (guint i = 0; a && i < a->len && !h; i++) {
@@ -2288,13 +2308,24 @@ static Had *which_is(Visit *v, const Want *w, const char *d, gsize n)
 	return h;
 }
 
+/* How long the file of message UID is. -1: there is none. (If that can't be told, it's longer than any: it stays.) */
 static gint64 bytes_here(const char *acct, guint32 uid)
 {
 	struct stat st;
 	char *f = file_of(acct, uid, FALSE);
-	gint64 n = lstat(f, &st) == 0 ? (gint64)st.st_size : -1;
+	gint64 n = lstat(f, &st) == 0 ? (gint64)st.st_size : errno == ENOENT ? -1 : G_MAXINT64 / 2;
 	g_free(f);
 	return n;
+}
+
+/* H's file couldn't be read before. Can it be now, and is there as much of it as has come of W? */
+static gboolean here_again(const char *acct, const Had *h, const Want *w)
+{
+	GBytes *b = popbox_read(acct, h->uid);
+	const gboolean yes = b && (gint64)g_bytes_get_size(b) >= w->got;
+	if (b)
+		g_bytes_unref(b);
+	return yes;
 }
 
 static gboolean take_message(Visit *v, Want *w, gboolean *enough, GError **err)
@@ -2330,17 +2361,27 @@ static gboolean take_message(Visit *v, Want *w, gboolean *enough, GError **err)
 		const char *d = g_bytes_get_data(m, &n);
 		w->tells = ids_of(d ? d : "", n, w->head, w->whole);
 		w->shorter = came_short(w, d, n);
+		w->much = w->shorter && a_lot(w);
 		Had *h = which_is(v, w, d, n);
 		g_bytes_unref(m);
 		if (v->unread) {
 			remove_file(acct, w->uid, TRUE);
-			return cant_read(err);
+			return popbox_cant_read(err);
 		}
-		const gint64 more = h && may_be_more(h) ? w->got - bytes_here(acct, h->uid) : -1;
-		/* a new one; one whose file is lost; or more than what's here of it, or as much and that's all */
-		const gboolean better = !h || h->lost || more > 0 || (!more && !w->shorter && h->part > 0);
+		const gboolean back = h && h->lost && w->shorter && here_again(acct, h, w);
+		if (back)
+			h->lost = FALSE;
+		const gboolean open = back || (h && may_be_more(h)), differs = h && g_strcmp0(h->whole, w->whole);
+		/* (the server has another length for it now: it may not have had all of it before, though it seemed so) */
+		const gboolean other = h && h->uid && !h->part && h->size >= 0 && h->size != w->size && differs;
+		const gint64 more = open || other ? w->got - bytes_here(acct, h->uid) : -1;
+		/* a new one; one whose file is lost; more than what's here of it; or as much, and that's all, if what's here was short or
+		 * isn't the same (a file that was found: the disk may have damaged it) */
+		const gboolean better = !h || h->lost || more > 0 || (open && !more && !w->shorter && (h->part > 0 || differs));
+		w->rest = h && open && (more > 0 || h->part > 0);
+		/* (until the better one is saved, what's here isn't known to be all) */
 		if (h)
-			is_known(v, w, h, better ? MAX(h->part, more > 0) : h->part > 0 || (!more && w->shorter) ? MIN(h->part + 1, PART_MOST) : h->part);
+			is_known(v, w, h, better ? MAX(h->part, !h->lost) : open && (h->part > 0 || w->shorter) ? MIN(h->part + 1, PART_MOST) : h->part);
 		if (!h || (v->numbers && h != w->same))
 			names_moved(v, w, w->whole);
 		save = better && !v->anew;
@@ -2481,7 +2522,15 @@ static gboolean compare(Visit *v, guint count, GPtrArray *names, GArray *sizes)
 		put_loose(v->wholes, h->whole, h);
 	}
 	sqlite3_finalize(s);
-	return !failed;
+	/* (a name whose message has another length now: names may go by the place, and then the one that had it has another) */
+	for (guint i = 0; i < v->wants->len && !v->numbers && !v->m->doubt; i++) {
+		const Want *w = v->wants->pdata[i];
+		if (w->same && !w->again && !w->check && w->same->uidl && !w->same->gone && load_ids(v, w->same)) {
+			put_loose(v->heads, w->same->head, w->same);
+			put_loose(v->wholes, w->same->whole, w->same);
+		}
+	}
+	return !failed && !v->unread;
 }
 
 /* The next messages first where there are many (what's new is on top at once), those that have made trouble last. */
@@ -2590,7 +2639,7 @@ static gboolean visit(Visit *v, gboolean *again, GError **err)
 	m->settled = FALSE;
 	v->had = load_had(b);
 	if (!v->had)
-		return cant_read(err);
+		return popbox_cant_read(err);
 	look_for_estimates(v);
 	v->hourly = !m->hour_at || began - m->hour_at >= LOOK_AGAIN;
 	v->daily = !m->day_at || began - m->day_at >= 24 * LOOK_AGAIN;
@@ -2599,7 +2648,7 @@ static gboolean visit(Visit *v, gboolean *again, GError **err)
 	GPtrArray *names = NULL;
 	GArray *sizes = NULL;
 	gboolean ok = !count || get_lists(v, &count, &names, &sizes, err);
-	ok = ok && (compare(v, count, names, sizes) || cant_read(err));
+	ok = ok && (compare(v, count, names, sizes) || popbox_cant_read(err));
 	if (ok && v->wants->len)
 		dbg("%s: %u messages there, %u to look at", b->a->id, count, v->wants->len);
 	ok = ok && fetch(v, err);
@@ -2639,7 +2688,7 @@ gboolean popbox_check(PopBox *b, PopMemory *m, const PopWatch *w, char **note, G
 	if (!popbox_ours(b, err))
 		return FALSE;
 	if (is_stuck(b))
-		return cant_read(err);
+		return popbox_cant_read(err);
 	if (!b->tidied) {
 		/* (what's left of messages that didn't come whole, if Mail was stopped just then) */
 		GArray *parts = g_array_new(FALSE, FALSE, sizeof(guint32));
@@ -2664,7 +2713,7 @@ gboolean popbox_check(PopBox *b, PopMemory *m, const PopWatch *w, char **note, G
 		v.wants = g_ptr_array_new_with_free_func(want_free);
 		v.batch = g_ptr_array_new();
 		v.old = g_ptr_array_new_with_free_func(g_free);
-		ok = v.inbox ? visit(&v, &again, err) : cant_read(err);
+		ok = v.inbox ? visit(&v, &again, err) : popbox_cant_read(err);
 		cut = v.cut;
 		if (ok && w->online)
 			w->online(pop_tls_summary(p), w->u);
@@ -2679,8 +2728,10 @@ gboolean popbox_check(PopBox *b, PopMemory *m, const PopWatch *w, char **note, G
 		if (note && v.trouble && !*note)
 			*note = g_strdup_printf(v.lasting == 1 ? _("A message at %s couldn’t be fetched: %s") : _("Some messages at %s couldn’t be fetched: %s"),
 						b->a->imap_host, v.trouble);
-		if (note && v.shorter && !v.estimates && !*note)
-			*note = g_strdup_printf(v.shorter == 1 ? _("A message at %s came shorter than it should be. Mail keeps what came, and will ask for the rest again.")
+		/* (some servers only estimate: but not by so much) */
+		const int cut_short = v.estimates ? v.much : v.shorter;
+		if (note && cut_short && !*note)
+			*note = g_strdup_printf(cut_short == 1 ? _("A message at %s came shorter than it should be. Mail keeps what came, and will ask for the rest again.")
 							       : _("Some messages at %s came shorter than they should be. Mail keeps what came, and will ask for the rest again."),
 						b->a->imap_host);
 		for (guint i = 0; i < v.wants->len; i++)

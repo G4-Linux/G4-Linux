@@ -1662,8 +1662,8 @@ static gpointer visitor_main(gpointer p)
 				failed = 0;
 				if (note)
 					status(w, MAIL_ERR_PROTO, "%s", note);
-				else if (g_atomic_int_get(&w->cant_read))
-					status(w, MAIL_ERR_DISK, "%s", _("Mail couldn’t read what it keeps on this computer. It will try again."));
+				else if (g_atomic_int_get(&w->cant_read) && !popbox_cant_read(&e))
+					status(w, e->code, "%s", e->message);
 				tell_aside(w, b);
 			} else {
 				unreachable = is_net(e) || e->code == MAIL_ERR_CANCELLED;

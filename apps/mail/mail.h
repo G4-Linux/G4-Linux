@@ -575,6 +575,7 @@ typedef struct PopBox PopBox;                 /* one for each thread, with its o
 PopBox *popbox_open(Account *a, sqlite3 *db);
 void popbox_close(PopBox *b);
 gboolean popbox_has(const char *acct);        /* there's mail of this account in files here */
+gboolean popbox_cant_read(GError **err);        /* what's said if its files or the store can't be read; FALSE */
 gboolean popbox_ours(PopBox *b, GError **err);  /* FALSE: another Mail that's running sees to this account's */
 gboolean popbox_unreadable(PopBox *b, gint64 msg);      /* this message's file can't be read. TRUE: it will be fetched again */
 GHashTable *popbox_accounts(void);            /* char*: the ids of all that have */
@@ -598,7 +599,6 @@ typedef struct {                              /* what a visit to the server leav
 	int delay;                            /* seconds the server wants between two visits */
 	GHashTable *trouble;                  /* messages that couldn't be fetched -> how often */
 	gboolean doubt;                       /* its names for messages (UIDL) go from one to another */
-	gboolean cuts;                        /* messages came short, and whole later: so the server does know how long they are */
 	gint64 hour_at, day_at;               /* when messages that had come short were last asked for (popbox.c's ask_again) */
 } PopMemory;
 void popbox_memory_clear(PopMemory *m);

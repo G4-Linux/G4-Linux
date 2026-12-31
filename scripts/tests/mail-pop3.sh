@@ -15,7 +15,7 @@ end() { exec 9>&-; [ -z "${srv:-}" ] || kill "$srv" 2> /dev/null; [ -n "${KEEP:-
 trap end EXIT
 CORE="util mime build tls imap pop smtp store popbox account oauth sync"
 SAN=${SAN--fsanitize=address,undefined}
-WRAP=$(printf -- '-Wl,--wrap=%s ' sqlite3_step sqlite3_exec sqlite3_prepare_v2 sqlite3_open_v2 g_get_monotonic_time link read write open open64 close fsync rename unlink mkdir readdir readdir64 g_rename g_unlink g_get_real_time connect mime_parse)
+WRAP=$(printf -- '-Wl,--wrap=%s ' sqlite3_step sqlite3_exec sqlite3_prepare_v2 sqlite3_open_v2 lstat statvfs g_get_monotonic_time link read write open open64 close fsync rename unlink mkdir readdir readdir64 g_rename g_unlink g_get_real_time connect mime_parse)
 build() {       # build FOLDER [FILE.c]: the program from the source in it (of FILE only, if the rest is built)
 	local f=$1 c=$CORE d='-DMAIL_OAUTH_CONF="/none"'; [ -n "${2:-}" ] && c=${2%.c}
 	# shellcheck disable=SC2046,SC2086
@@ -93,28 +93,44 @@ hidden	popbox.c	good = store_show_hidden(b->db, acct) && good;	;
 short	popbox.c	if (w->is) {            /* (one whose file was missing or bad, or that came short) */	if (0) {
 short	popbox.c	return w->size > w->got + w->bare && !says_its_end(d, n);	return FALSE;
 short	popbox.c	&& !says_its_end(d, n);	;
-short	popbox.c	|| h->lost || more > 0 || (!more && !w->shorter && h->part > 0);	|| h->lost || h->part > 0;
-short	popbox.c	better ? MAX(h->part, more > 0) :	better ? h->part :
-short	popbox.c	|| (!more && w->shorter) ? MIN(	? MIN(
+short	popbox.c	|| h->lost || more > 0 || (open && !more && !w->shorter && (h->part > 0 || differs));	|| h->lost || h->part > 0;
+short	popbox.c	better ? MAX(h->part, !h->lost) :	better ? h->part :
+found	popbox.c	open && (h->part > 0 || w->shorter) ? MIN(	h->part > 0 ? MIN(
 short	popbox.c	begins = !complete && old && len <= n && !memcmp(old, d, len);	begins = FALSE;
 short	popbox.c	if (!h->uid || h->part <= 0 || v->asked)	if (1)
 short	popbox.c	(h->part < PART_MOST ? v->hourly : v->daily)	(h->part < PART_MOST && v->hourly)
-short	popbox.c	v->estimates = !v->m->cuts && n > SHORT_MOST && n * 4 > v->had->len;	v->estimates = FALSE;
-short	popbox.c	v->estimates = !v->m->cuts && n >	v->estimates = n >
+short	popbox.c	v->estimates = !v->cuts && n > SHORT_MOST && n * 4 > v->had->len;	v->estimates = FALSE;
+short	popbox.c	v->estimates = !v->cuts && n >	v->estimates = n >
 short	popbox.c	v->daily && h == v->sample :	0 :
 short	popbox.c	if (!h && w->again && !v->numbers && !another_letter(v, w->same, d, n, FALSE))	if (!d && !n)
 short	popbox.c	ok = keeps >= 0 && (!over || same_file(acct, w->uid, w->to) || put_apart(b, w->to, TRUE));	ok = keeps >= 0;
 short	popbox.c	((stays && link(from, to) == 0) || rename(from, to) == 0)	rename(from, to) == 0
 short	popbox.c	if ((w->dropped = keeps == 2))	if (0)
+found	popbox.c	&& (h->part > 0 || differs));	&& h->part > 0);
+found	popbox.c	better ? MAX(h->part, !h->lost) :	better ? h->part :
+found	popbox.c	open && (h->part > 0 || w->shorter) ? MIN(	h->part > 0 || (h->size < 0 && w->shorter) ? MIN(
+found	popbox.c	const gboolean back = h && h->lost && w->shorter && here_again(acct, h, w);	const gboolean back = FALSE;
+found	popbox.c	if (back)	if (0)
+found	popbox.c	errno == ENOENT ? -1 : G_MAXINT64 / 2;	-1;
+found	popbox.c	const gboolean other = h && h->uid && !h->part && h->size >= 0 && h->size != w->size && differs;	const gboolean other = FALSE;
+found	popbox.c	const gboolean other = h && h->uid && !h->part	const gboolean other = h && !h->part
+found	popbox.c	if (!h && w->tells && w->same && !g_strcmp0(w->same->head, w->head))	if (0)
+names	popbox.c	if (w->same && !w->again && !w->check && w->same->uidl && !w->same->gone && load_ids(v, w->same)) {	if (0) {
+short	popbox.c	v->cuts = cuts && !other && days - cuts < CUTS_FOR;	v->cuts = FALSE;
+short	popbox.c	v->cuts = cuts && !other && days - cuts < CUTS_FOR;	v->cuts = cuts != 0;
+short	popbox.c	const int cut_short = v.estimates ? v.much : v.shorter;	const int cut_short = v.estimates ? 0 : v.shorter;
+short	popbox.c	return missing > MUCH && missing > w->size / 4;	return missing > w->size / 4;
+short	popbox.c	return missing > MUCH && missing > w->size / 4;	return missing > MUCH;
+disk	popbox.c	(guint64)s.f_bavail * s.f_frsize < DISK_FULL;	FALSE;
 away	store.c	int store_again(void) { return away_lasts(NULL) ? 60 : 5; }	int store_again(void) { return 5; }
 away	store.c	if (!away_lasts(&why))	if (away_lasts(&why) || 1)
 away	store.c	note_away(!opened, 	if (!opened) note_away(TRUE, 
 away	sync.c	if (g_strcmp0(say, said))	if (!said)
 again	popbox.c	gboolean ok = (over || is_there(to) == 0) && rename(from, to) == 0;	gboolean ok = rename(from, to) == 0;
 again	popbox.c	taken = have_file(acct, (guint32)next + i);	;
-unshown	popbox.c	return good || !go_on(u) || cant_read(err);	return TRUE;
+unshown	popbox.c	return good || !go_on(u) || popbox_cant_read(err);	return TRUE;
 unshown	popbox.c	dbg("%s: file %u isn't in the store, and can't be read", b->a->id, uid);	put_apart(b, uid, FALSE);
-unshown	sync.c	else if (g_atomic_int_get(&w->cant_read))	else if (0)
+unshown	sync.c	else if (g_atomic_int_get(&w->cant_read) && !popbox_cant_read(&e))	else if (0)
 emptied	popbox.c	if (h->uidl && !h->num && !h->gone && !g_hash_table_contains(asked, h)) {	if (0) {
 bad	popbox.c	drop_known(missing, files);	drop_known(missing, files); do_sql(b->db, "UPDATE popped SET lost=0 WHERE account=?1", acct, 0, 0, 0);
 bad	popbox.c	d[n] = 0;                       /* (whoever	/* (whoever
@@ -158,6 +174,7 @@ words() { case $1 in
 	stale) echo "what's to be deleted in one mailbox, and is in another by now, stays" ;;
 	hidden) echo "messages on their way when the store was damaged can be seen again" ;;
 	short) echo "a message that comes shorter than it is: kept, asked for again, and only a longer one takes its place" ;;
+	found) echo "what's here of a message and what comes, the store lost or not: the better one stays, and neither a part nor a damaged one is taken for it" ;;
 	again) echo "a number that a message has had is never another one's, and no file is written over" ;;
 	unshown) echo "messages that are here but not in the list are in it again as soon as can be, and it's said" ;;
 	emptied) echo "a mailbox emptied elsewhere: what's here is known to be the only one" ;;
@@ -171,7 +188,7 @@ words() { case $1 in
 	many) echo "a long list: compared in a time that grows with its length" ;;
 	setup) echo "setting up: IMAP first, POP3 only where nobody at all answers for IMAP" ;;
 	esac; }
-for c in ${CASES:-signing bytes cut quit names trouble reads disk away damage listing index stale hidden short again unshown emptied bad ends clock mail twice alone unread many setup faults killed}; do
+for c in ${CASES:-signing bytes cut quit names trouble reads disk away damage listing index stale hidden short found again unshown emptied bad ends clock mail twice alone unread many setup faults killed}; do
 	[ "$c" = killed ] && continue
 	fresh
 	a=; case $c in cut|faults|hidden) a=${STEP:-1} ;; esac; [ "$c" = many ] && a=${MANY:-4000}
@@ -180,15 +197,20 @@ for c in ${CASES:-signing bytes cut quit names trouble reads disk away damage li
 	ok $r "$(words "$c") ($(tail -1 "$D/out" | sed 's/^[a-z]*: //'))"
 done
 case " ${CASES:-killed} " in *" killed "*)
-	fresh; rm -rf box; mkdir box; for i in $(seq 300); do printf 'Subject: %s\r\n\r\nletter %s %s\r\n' "$i" "$i" "$(head -c $((i * 17)) /dev/zero | tr '\0' x)" > "box/$(printf '%05d,K%s' "$i" "$i")"; done
-	echo "slow 2" > conf; k=0
-	for i in $(seq 150); do
-		"$D/src/t" run "$D/dir" > "$D/out" 2>> "$D/errs" & p=$!
-		( sleep "0.$(printf '%03d' $((RANDOM % 700 + 60)))"; kill -9 $p 2> /dev/null ) & q=$!
-		wait $p 2> /dev/null; r=$?; kill $q 2> /dev/null; wait $q 2> /dev/null
-		grep -q finished "$D/out" && [ $r = 0 ] && break; k=$((k + 1))
+	rm -rf box; mkdir box; for i in $(seq 300); do printf 'Subject: %s\r\n\r\nletter %s %s\r\n' "$i" "$i" "$(head -c $((i * 17)) /dev/zero | tr '\0' x)" > "box/$(printf '%05d,K%s' "$i" "$i")"; done
+	k=0 r=0
+	# (all of them are here after a few times: then with a new home)
+	for round in $(seq 12); do
+		fresh; echo "slow 2" > conf
+		for i in $(seq 40); do
+			"$D/src/t" run "$D/dir" > "$D/out" 2>> "$D/errs" & p=$!
+			( sleep "0.$(printf '%03d' $((RANDOM % 500 + 60)))"; kill -9 $p 2> /dev/null ) & q=$!
+			wait $p 2> /dev/null; e=$?; kill $q 2> /dev/null; wait $q 2> /dev/null
+			grep -q finished "$D/out" && [ $e = 0 ] && break; k=$((k + 1))
+		done
+		: > conf; one "$D/src" run; one "$D/src" ran || r=1; grep -E '^FAIL' "$D/out"
 	done
-	: > conf; one "$D/src" run; one "$D/src" ran; r=$?; grep -E '^FAIL|^     ' "$D/out"
+	grep -E '^     ' "$D/out"
 	ok $r "Mail killed $k times while it fetched" ;;
 esac
 ok "$(grep -cE 'ERROR: AddressSanitizer|runtime error|CRITICAL' "$D/errs")" "no memory error"

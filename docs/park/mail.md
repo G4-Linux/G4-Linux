@@ -138,12 +138,20 @@ Built and tested against stand-ins; waiting only for G4 Linux's own registration
   (`popped.part`): at the next two visits, then once an hour, and after ten times once a day. Only a longer copy takes its place, or
   one as long that's whole; in the same row. One with parts whose last line says that it's the end is believed. Where more than ten
   messages and more than a quarter of all come short, that's how the server counts: only one a day is asked for again, and if that
-  comes whole, the others are too. Not noticed: a server that counts line ends as one byte and cuts a message by less than that
-  makes.
+  comes whole, the others are too, and for the next 30 days this server is taken for one that cuts (`popboxes.cuts`). It's said if
+  messages are short by more than 4 KB and a quarter, however many are. Not noticed: a server that counts line ends as one byte and
+  cuts a message by less than that makes.
+- What's known of a message and what comes of it are weighed in one place, `take_message`. A file that was found (the store was
+  lost) isn't known to be all of a message, nor to be undamaged: a longer copy takes its place, or one as long that differs, and
+  until that's saved it counts as short (`popped.part`), so that nothing is concluded if Mail is stopped in between. A copy that
+  comes short never settles that. A name whose message has another length than before: the same headers make it the same message,
+  and more of it than is here takes its place. Not covered: a damaged file of a message without Message-ID and Received; the
+  server's copy then comes as a second message.
 - A server's names (UIDL) are believed if the length is the same too, and, where it has TOP, if the last known message still has the
   headers it had, or at least its Message-ID. Not covered: an old message's name given to a new one of exactly the same length, by a
-  server without TOP, or while the last known message stays as it was. The new one isn't shown then; it stays on the server. After a
-  change of server or user what was fetched is remembered for ten years, by its contents.
+  server without TOP, or while the last known message stays as it was. The new one isn't shown then; it stays on the server. Names
+  that go by the message's place are noticed by the lengths (`compare`: whatever had the name is looked for by its headers and
+  contents too). After a change of server or user what was fetched is remembered for ten years, by its contents.
 - A letter that ends Mail: its number is in `reading`, in the account's folder, while it's being read. At the next start a second
   Mail (`g4-mail --try-message FILE`) reads it first, for at most three minutes. If a fault of the program ends that one (SIGSEGV,
   SIGBUS, SIGILL, SIGFPE; not a kill, or too little memory), or if Mail has ended over the same letter three times in a row though

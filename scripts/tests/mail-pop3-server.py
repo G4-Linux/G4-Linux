@@ -172,11 +172,17 @@ def pop(s, how):
                     return t.out(("-ERR %s\r\n" % (c.get("refuse") or "[AUTH] wrong name or password")).encode())
                 if "locked" in c:
                     return t.out(("-ERR %s\r\n" % c["locked"]).encode())
-                with guard:
-                    if D in busy:
-                        return t.out(b"-ERR [IN-USE] another visit is going on\r\n")
-                    busy.add(D)
-                    mine = True
+                # (the last visit's thread may not have gone yet)
+                for _ in range(40):
+                    with guard:
+                        if D not in busy:
+                            busy.add(D)
+                            mine = True
+                    if mine:
+                        break
+                    time.sleep(.05)
+                else:
+                    return t.out(b"-ERR [IN-USE] another visit is going on\r\n")
                 box = Box(c)
                 t.out(b"+OK in\r\n")
 

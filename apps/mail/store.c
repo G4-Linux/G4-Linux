@@ -53,7 +53,7 @@ static const char *SCHEMA =
 	"CREATE INDEX IF NOT EXISTS popped_uid ON popped(account, uid);"
 	/* ...and what's known of each account: whose names those are, on how many days its server was seen, what's to be looked at */
 	"CREATE TABLE IF NOT EXISTS popboxes(id INTEGER PRIMARY KEY, account TEXT NOT NULL UNIQUE, server TEXT, days INTEGER DEFAULT 0,"
-	" day_at INTEGER DEFAULT 0, look INTEGER DEFAULT 0, heal INTEGER DEFAULT 0, told INTEGER DEFAULT -1);"
+	" day_at INTEGER DEFAULT 0, look INTEGER DEFAULT 0, heal INTEGER DEFAULT 0, told INTEGER DEFAULT -1, cuts INTEGER DEFAULT 0);"
 	"PRAGMA user_version = 1;";
 
 void folder_free(Folder *f)

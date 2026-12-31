@@ -13,6 +13,7 @@
 #include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -50,6 +51,7 @@ static struct {
 	int slow_ms;            /* an fsync takes so long */
 	gint64 ahead;           /* the clock, in seconds */
 	gint64 later;           /* ...and the one that only goes on, in microseconds */
+	gboolean full;          /* there's no room on the disk */
 	char what[200];         /* the last that failed */
 	GString *synced;        /* folders whose names were put on the disk, a line for each */
 	int ports[4][2];        /* a port that's asked for, and the one that's really there for it (0: nobody) */
@@ -98,6 +100,7 @@ SHIM(ssize_t, write, (int fd, const void *d, size_t n), (fd, d, n), "write", NUL
 SHIM(int, rename, (const char *a, const char *b), (a, b), "rename", b, errno = EIO; return -1)
 SHIM(int, link, (const char *a, const char *b), (a, b), "link", b, errno = EPERM; return -1)
 SHIM(int, sqlite3_prepare_v2, (sqlite3 *db, const char *q, int n, sqlite3_stmt **s, const char **t), (db, q, n, s, t), "prepare", q, *s = NULL; return SQLITE_IOERR)
+SHIM(int, lstat, (const char *f, struct stat *s), (f, s), "lstat", f, errno = EIO; return -1)
 SHIM(int, unlink, (const char *f), (f), "unlink", f, errno = EIO; return -1)
 SHIM(int, mkdir, (const char *f, mode_t m), (f, m), "mkdir", f, errno = ENOSPC; return -1)
 SHIM(int, g_rename, (const char *a, const char *b), (a, b), "g_rename", b, errno = EIO; return -1)
@@ -114,6 +117,16 @@ int __wrap_sqlite3_open_v2(const char *f, sqlite3 **db, int how, const char *vfs
 		return SQLITE_CANTOPEN;
 	}
 	return __real_sqlite3_open_v2(f, db, how, vfs);
+}
+
+int __real_statvfs(const char *f, struct statvfs *s);
+int __wrap_statvfs(const char *f, struct statvfs *s);
+int __wrap_statvfs(const char *f, struct statvfs *s)
+{
+	int r = __real_statvfs(f, s);
+	if (fault.full)
+		s->f_bavail = 3;
+	return r;
 }
 
 gint64 __real_g_get_monotonic_time(void);
@@ -968,6 +981,42 @@ static void t_names(void)
 		all_here(a, all, "...and when they've gone from there");
 		g_ptr_array_free(all, TRUE);
 	}
+	/* names that go by the place, and each letter has its own length: the first go there, one after another, and nothing comes twice */
+	for (int k = 0; k < 6; k++) {
+		const int n = k < 4 ? 8 : 120;
+		empty_box();
+		for (int i = 1; i <= n; i++) {
+			char *u = g_strdup_printf("at-%d", i), *l = g_strdup_printf("%sFrom: kea\r\nSubject: letter %d\r\n\r\n%0*d\r\n", k & 1 ? "" : "Received: from a; Mon, 04 May 2026 08:00:00 +0000\r\n", i, 5 + i, i);
+			put(i, u, l, -1);
+			g_free(u);
+			g_free(l);
+		}
+		char *id = g_strdup_printf("places%d", k), *box = g_build_filename(D, "box", NULL);
+		a = account(id, "pops");
+		conf("%s", k & 2 ? "no-top" : "");
+		visit(a, NULL, NULL);
+		all = there();
+		for (int go = 1; go <= 3; go++) {
+			empty_box();
+			for (int i = 1 + go; i <= n; i++) {
+				GBytes *l = all->pdata[i - 1];
+				char *u = g_strdup_printf("at-%d", i - go);
+				put(i - go, u, g_bytes_get_data(l, NULL), (gssize)g_bytes_get_size(l));
+				g_free(u);
+			}
+			quiet();
+			visit(a, NULL, NULL);
+			all_here(a, all, "names that go by the place, for letters of all lengths");
+			CHECK(k || !heard("RETR"), "their headers tell: %d are fetched", heard("RETR"));
+		}
+		quiet();
+		visit(a, NULL, NULL);
+		CHECK(heard("TOP") + heard("RETR") <= 1, "and then they're known: %d are looked at", heard("TOP") + heard("RETR"));
+		g_ptr_array_free(all, TRUE);
+		g_free(id);
+		g_free(box);
+	}
+
 	/* one name used again at once, for a letter as long: by its ID, or where there's none by what's written on it */
 	static const char *const AS_LONG[][2] = {
 		{"Message-ID: <one@example.invalid>\r\nSubject: a letter\r\n\r\nabc\r\n", "Message-ID: <two@example.invalid>\r\nSubject: a letter\r\n\r\nabc\r\n"},
@@ -1238,6 +1287,21 @@ static void t_disk(void)
 		g_ptr_array_free(here(a), TRUE);
 	}
 	CHECK(bad >= 6, "a full disk is told: %d times", bad);
+	/* that's what is said then, whatever it is that couldn't be done */
+	char *say = NULL;
+	GError *e = NULL;
+	fault.full = TRUE;
+	r.rlim_cur = 100;
+	setrlimit(RLIMIT_FSIZE, &r);
+	visit(a, NULL, &say);
+	setrlimit(RLIMIT_FSIZE, &was);
+	CHECK(say && strstr(say, "disk is full"), "a message couldn't be saved: %s", say);
+	CHECK(!popbox_cant_read(&e) && strstr(e->message, "disk is full"), "something couldn't be read: %s", e->message);
+	g_clear_error(&e);
+	fault.full = FALSE;
+	CHECK(!popbox_cant_read(&e) && !strstr(e->message, "disk is full"), "...and there's room: %s", e->message);
+	g_clear_error(&e);
+	g_free(say);
 	visit(a, NULL, NULL);
 	visit(a, NULL, NULL);
 	all_here(a, all, "when there's room again");
@@ -2756,6 +2820,44 @@ static void t_short(void)
 	CHECK(!heard("RETR"), "and then they're all known to be whole: %d", heard("RETR"));
 	popbox_memory_clear(&m);
 	g_ptr_array_free(all, TRUE);
+	/* Mail doesn't forget that about the server when it ends; but it does in a month (what its messages say may be only an estimate by then) */
+	for (int k = 0; k < 2; k++) {
+		for (int i = 1; i <= 80; i++) {
+			char *n = g_strdup_printf("M%d-%d", k, i);
+			letter(200 + 100 * k + i, n, n);
+			g_free(n);
+		}
+		if (k)
+			sql("UPDATE popboxes SET days=days+31 WHERE account='shortall'");
+		conf("short-all 90");
+		visit(a, NULL, NULL);
+		quiet();
+		conf("%s", "");
+		visit(a, NULL, NULL);
+		CHECK(k ? heard("RETR") == 1 : heard("RETR") == 80, "%s: %d are asked for again", k ? "a month later" : "Mail's next start", heard("RETR"));
+	}
+	/* a lot is missing, of all of them: that isn't how anybody counts, and it's said, once */
+	static const int LINES[] = {1200, 60, 1200, 2500};
+	for (int k = 0; k < 4; k++) {
+		empty_box();
+		for (int i = 1; i <= 20; i++) {
+			char *n = g_strdup_printf("N%d", i), *l = long_letter(n, LINES[k], FALSE);
+			put(i, n, l, -1);
+			g_free(l);
+			g_free(n);
+		}
+		char *id = g_strdup_printf("much%d", k), *said = NULL;
+		a = account(id, "pops");
+		conf("short-all %d", k > 1 ? 80 : 60);          /* (1: 400 bytes of each; 2, 3: a fifth, 3 KB and 8 KB) */
+		visit(a, &m, &said);
+		CHECK((said != NULL) == !k, "“%s”: %s", id, said);
+		g_clear_pointer(&said, g_free);
+		visit(a, &m, &said);
+		CHECK(!said, "“%s”, again: %s", id, said);
+		popbox_memory_clear(&m);
+		g_free(said);
+		g_free(id);
+	}
 	g_array_unref(one);
 	g_array_unref(folders);
 	g_array_unref(ids);
@@ -2773,6 +2875,220 @@ static void letter_on(int n, const char *name, const char *subject, gint64 when)
 	g_free(s);
 	g_free(d);
 	g_date_time_unref(t);
+}
+
+/* The store is lost: what's here is known by its files only. */
+static void lose_store(void)
+{
+	static const char *const NAMES[] = {"cache.db", "cache.db-wal", "cache.db-shm"};
+	store_close(ui_db);
+	for (gsize i = 0; i < G_N_ELEMENTS(NAMES); i++) {
+		char *f = g_build_filename(dir_data(), NAMES[i], NULL);
+		g_unlink(f);
+		g_free(f);
+	}
+	ui_db = store_open();
+}
+
+static gint64 length_of(Account *a, guint32 uid)
+{
+	struct stat st;
+	char *f = path_of(a, uid);
+	gint64 n = stat(f, &st) == 0 ? (gint64)st.st_size : -1;
+	g_free(f);
+	return n;
+}
+
+/* One byte in the text of a message is another one now. */
+static void damage_file(Account *a, guint32 uid)
+{
+	char *f = path_of(a, uid), *d = NULL;
+	gsize n = 0;
+	g_file_get_contents(f, &d, &n, NULL);
+	d[n - 5] ^= 1;
+	g_file_set_contents(f, d, (gssize)n, NULL);
+	g_free(d);
+	g_free(f);
+}
+
+/* What's here of a message, and what comes: the better one stays, and nobody takes a part or a damaged one for the message. */
+static void t_found(void)
+{
+	/* the store is lost, and the server isn't well at once */
+	static const struct { const char *first, *then; gboolean damaged; int apart; } W[] = {
+		{"", "", FALSE, 0}, {"", "", TRUE, 1}, {"no-top", "no-top", TRUE, 1}, {"", "short 60", FALSE, 0}, {"", "short 60", TRUE, 1},
+		{"short 60", "", FALSE, 1}, {"short 60", "short 60", FALSE, 1}, {"short 60", "short 30", FALSE, 1}, {"short 60", "short 70", FALSE, 2},
+		{"short 60;no-top", "short 30;no-top", FALSE, 1},
+	};
+	for (gsize i = 0; i < G_N_ELEMENTS(W); i++) {
+		few(3);
+		char *l = long_letter("found", 300, FALSE), *id = g_strdup_printf("found%d", (int)i), *what = g_strdup_printf("“%s”, then “%s”%s", W[i].first, W[i].then, W[i].damaged ? ", damaged" : "");
+		put(1, "U1", l, -1);
+		GPtrArray *all = there();
+		Account *a = account(id, "pops");
+		conf("%s", W[i].first);
+		visit(a, NULL, NULL);
+		guint32 uid = uid_at(a, ROLE_INBOX, 0);
+		gint64 was = length_of(a, uid);
+		if (W[i].damaged)
+			damage_file(a, uid);
+		lose_store();
+		conf("%s", W[i].then);
+		visit(a, NULL, NULL);
+		visit(a, NULL, NULL);
+		CHECK(length_of(a, uid) >= was, "%s: %d bytes were here, now %d", what, (int)was, (int)length_of(a, uid));
+		char *q = g_strdup_printf("SELECT part FROM popped WHERE account='%s' AND uid=%u", id, uid);
+		CHECK((sql(q) > 0) == (strstr(W[i].then, "short") != NULL), "%s: is it known that this may not be all? %d", what, (int)sql(q));
+		conf("%s", "");
+		visit(a, NULL, NULL);
+		all_here(a, all, what);
+		CHECK(!sql(q), "%s: and that's known", what);
+		int apart = 0;
+		char *d = g_build_filename(dir_data(), "local", id, "found-again", NULL);
+		GDir *dir = g_dir_open(d, 0, NULL);
+		while (dir && g_dir_read_name(dir))
+			apart++;
+		if (dir)
+			g_dir_close(dir);
+		CHECK(apart == W[i].apart, "%s: %d copies put aside, not %d", what, apart, W[i].apart);
+		quiet();
+		visit(a, NULL, NULL);
+		CHECK(!heard("RETR"), "%s: it's fetched again", what);
+		g_ptr_array_free(all, TRUE);
+		g_free(l);
+		g_free(id);
+		g_free(what);
+		g_free(q);
+		g_free(d);
+	}
+
+	/* a damaged one, and Mail is killed while the good one takes its place */
+	int deaths = 0;
+	for (int at = 1; at < 4000 && fails < 20; at += 3, deaths++) {
+		few(2);
+		GPtrArray *all = there();
+		char *id = g_strdup_printf("foundkill%d", at), *what = g_strdup_printf("a damaged one, and killed at call %d", at);
+		Account *a = account(id, "pops");
+		visit(a, NULL, NULL);
+		damage_file(a, uid_at(a, ROLE_INBOX, 0));
+		lose_store();
+		store_close(ui_db);
+		fflush(stdout);
+		pid_t pid = fork();
+		if (!pid) {
+			ui_db = store_open();
+			faults(0, FALSE, NULL, NULL);
+			fault.die_at = at;
+			visit(a, NULL, NULL);
+			_exit(0);
+		}
+		int st = 0;
+		waitpid(pid, &st, 0);
+		ui_db = store_open();
+		visit(a, NULL, NULL);
+		all_here(a, all, what);
+		g_ptr_array_free(all, TRUE);
+		g_free(id);
+		g_free(what);
+		if (WIFEXITED(st) && !WEXITSTATUS(st))
+			break;
+	}
+	printf("     killed %d times\n", deaths);
+
+	/* its file couldn't be read, or how long it is can't be told, and now it can; meanwhile the server sends even less of it */
+	for (int at = -1; at < 200; at++) {
+		few(3);
+		char *l = long_letter("backagain", 300, FALSE), *id = g_strdup_printf("backagain%d", at);
+		put(1, "U1", l, -1);
+		GPtrArray *all = there();
+		Account *a = account(id, "pops");
+		conf("%s", at ? "short 60" : "");
+		visit(a, NULL, NULL);
+		guint32 uid = uid_at(a, ROLE_INBOX, 0);
+		gint64 was = length_of(a, uid);
+		char *lost = g_strdup_printf("UPDATE popped SET lost=1 WHERE account='%s' AND uid=%u", id, uid), *q = g_strdup_printf("SELECT lost*100+part FROM popped WHERE account='%s' AND uid=%u", id, uid);
+		if (at < 1)
+			sql(lost);
+		conf("short 30");
+		if (at > 0)
+			faults(at, FALSE, "lstat", NULL);
+		visit(a, NULL, NULL);
+		const gboolean last = at > 0 && no_faults() < at;
+		CHECK(length_of(a, uid) == was, "%d bytes were here, now %d (%d)", (int)was, (int)length_of(a, uid), at);
+		if (at < 1)
+			CHECK(sql(q) == (at ? 2 : 1), "it isn't lost any more, but may not be all: %d", (int)sql(q));
+		conf("%s", "");
+		visit(a, NULL, NULL);
+		visit(a, NULL, NULL);
+		all_here(a, all, "then all of it comes");
+		CHECK(!sql(q), "and that's known: %d", (int)sql(q));
+		g_ptr_array_free(all, TRUE);
+		g_free(l);
+		g_free(id);
+		g_free(lost);
+		g_free(q);
+		if (last)
+			break;
+	}
+
+	/* one that Mail can't read, and has put aside: it stays there, though the server sends a part of it now */
+	empty_box();
+	char *l = long_letter("aside", 300, FALSE);
+	put(1, "U1", l, -1);
+	Account *a = account("foundaside", "pops");
+	conf("short 60");
+	visit(a, NULL, NULL);
+	guint32 uid = uid_at(a, ROLE_INBOX, 0);
+	char *from = path_of(a, uid), *d = g_build_filename(dir_data(), "local", "foundaside", "set-aside", NULL), *to = g_strdup_printf("%s/%u.eml", d, uid);
+	g_mkdir(d, 0700);
+	CHECK(g_rename(from, to) == 0, "put aside");
+	lose_store();
+	for (int i = 0; i < 3; i++) {
+		quiet();
+		visit(a, NULL, NULL);
+		CHECK(!in_box(a, "INBOX") && sql("SELECT part FROM popped WHERE account='foundaside'") == -2, "visit %d: %d in the list, %d", i, in_box(a, "INBOX"),
+		      (int)sql("SELECT part FROM popped WHERE account='foundaside'"));
+	}
+	CHECK(!heard("RETR"), "and it isn't fetched again");
+
+	/* the server had only the beginning of a letter, and said so; later it has all of it; then less again */
+	for (int k = 0; k < 2; k++) {
+		char *less = g_strndup(l, strlen(l) / 3), *id = g_strdup_printf("later%d", k);
+		put(1, "U1", less, -1);
+		conf("%s", k ? "no-top" : "");
+		a = account(id, "pops");
+		visit(a, NULL, NULL);
+		uid = uid_at(a, ROLE_INBOX, 0);
+		put(1, "U1", l, -1);
+		GPtrArray *all = there();
+		visit(a, NULL, NULL);
+		all_here(a, all, "all of it, once, in the place of the beginning");
+		CHECK(uid_at(a, ROLE_INBOX, 0) == uid && put_apart(a) == 1, "it's the same message, and the beginning is kept a while: %d", put_apart(a));
+		put(1, "U1", less, -1);
+		visit(a, NULL, NULL);
+		all_here(a, all, "the beginning doesn't take its place");
+		/* deleted here: it doesn't come back because it's longer */
+		PopBox *b = popbox_open(a, ui_db);
+		GArray *one = just(uid), *folders = g_array_new(FALSE, FALSE, sizeof(gint64));
+		Op o = {.account = a->id, .kind = OP_DELETE, .folder = box_of(a, ROLE_INBOX), .uids = one, .add = TRUE};
+		popbox_op(b, &o, folders, NULL);
+		popbox_close(b);
+		char *longer = g_strconcat(l, "and one more line\r\n", NULL);
+		put(1, "U1", longer, -1);
+		visit(a, NULL, NULL);
+		visit(a, NULL, NULL);
+		CHECK(!in_box(a, "INBOX"), "deleted, and here again");
+		g_free(longer);
+		g_array_unref(one);
+		g_array_unref(folders);
+		g_ptr_array_free(all, TRUE);
+		g_free(less);
+		g_free(id);
+	}
+	g_free(l);
+	g_free(d);
+	g_free(from);
+	g_free(to);
 }
 
 #define DAYS(n) ((gint64)(n) * 86400)
@@ -3563,6 +3879,7 @@ int main(int argc, char **argv)
 	else if (!strcmp(what, "bad")) t_bad();
 	else if (!strcmp(what, "ends")) t_ends();
 	else if (!strcmp(what, "short")) t_short();
+	else if (!strcmp(what, "found")) t_found();
 	else if (!strcmp(what, "clock")) t_clock();
 	else if (!strcmp(what, "twice")) t_twice();
 	else if (!strcmp(what, "alone")) t_alone();
