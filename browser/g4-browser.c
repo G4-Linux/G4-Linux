@@ -68,6 +68,13 @@ typedef struct {
 	guint silent_soon;
 	GtkWidget *offer_bar;      /* a light edition is offered for this site: lightway.h */
 	char *offer_site;
+	WebKitWebView *whole;      /* this page has the whole screen, or is about to: wholescreen.h */
+	gboolean whole_before, bare;   /* the window was that large before; its bars are gone */
+	GtkWidget *pointer_from;
+	GdkWindow *pointer_window;
+	GdkCursor *no_pointer, *page_pointer;      /* it's hidden now, instead of what the page has */
+	gint64 pointer_moved;
+	guint pointer_soon, whole_late;
 } Browser;
 
 static WebKitWebContext *context;
@@ -216,6 +223,7 @@ static void silent_look(Browser *b);
 static void silent_over(WebKitWebView *v);
 #include "giveway.h"
 #include "noanswer.h"
+#include "wholescreen.h"
 #include "pageends.h"
 
 /* ---- What the person typed: an address, or a search ---- */
@@ -1083,6 +1091,8 @@ static void on_switch_page(GtkNotebook *nb, GtkWidget *page, guint n, Browser *b
 {
 	(void)nb; (void)n;
 	WebKitWebView *before = current_view(b);
+	if (b->whole && GTK_WIDGET(b->whole) != page)
+		whole_leave(b);
 	if (before && GTK_WIDGET(before) != page && !gtk_widget_in_destruction(GTK_WIDGET(before)))
 		tab_left(before);
 	tab_shown(WEBKIT_WEB_VIEW(page));
@@ -1125,6 +1135,9 @@ static void on_window_gone(GtkWidget *w, Browser *b)
 	(void)w;
 	g_clear_handle_id(&b->first_pages, g_source_remove);
 	g_clear_handle_id(&b->silent_soon, g_source_remove);
+	g_clear_handle_id(&b->whole_late, g_source_remove);
+	pointer_stays(b);
+	b->whole = NULL;
 	g_clear_pointer(&b->offer_site, g_free);
 	b->offer_bar = NULL;
 	g_signal_handlers_disconnect_by_func(b->tabs, on_switch_page, b);
@@ -1254,7 +1267,8 @@ static gboolean without_compiler(WebKitWebView *v, const char *uri)
 /* The page's own process died, or somebody stopped it (noanswer.h): say so, rather than leave a blank window. */
 static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, Browser *b)
 {
-	(void)b;
+	if (v == b->whole)
+		whole_over(b);
 	look_gone(v);
 	page_ended(v, rest_of(v), FALSE);
 	silent_over(v);
@@ -1475,11 +1489,13 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 	g_signal_connect(v, "decide-policy", G_CALLBACK(on_decide_policy), b);
 	g_signal_connect(v, "context-menu", G_CALLBACK(on_context_menu), b);
 	g_signal_connect(v, "print", G_CALLBACK(on_page_prints), b);
+	g_signal_connect(v, "enter-fullscreen", G_CALLBACK(on_whole), b);
+	g_signal_connect(v, "leave-fullscreen", G_CALLBACK(on_whole_left), b);
 
 	gtk_widget_show(GTK_WIDGET(v));
 	int n = gtk_notebook_append_page(b->tabs, GTK_WIDGET(v), box);
 	gtk_notebook_set_tab_reorderable(b->tabs, GTK_WIDGET(v), TRUE);
-	gtk_notebook_set_show_tabs(b->tabs, gtk_notebook_get_n_pages(b->tabs) > 1);
+	tab_row(b);
 	if (focus)
 		gtk_notebook_set_current_page(b->tabs, n);
 	const char *first = uri ? uri : tabs_blank ? BLANK_PAGE : START_PAGE;
@@ -1496,8 +1512,10 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 
 static void on_page_removed(GtkNotebook *nb, GtkWidget *child, guint n, Browser *b)
 {
-	(void)child; (void)n; (void)b;
-	gtk_notebook_set_show_tabs(nb, gtk_notebook_get_n_pages(nb) > 1);
+	(void)nb; (void)n;
+	if ((gpointer)child == b->whole)
+		whole_over(b);
+	tab_row(b);
 }
 
 /* ---- The toolbar and the menu ---- */
@@ -2019,6 +2037,17 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 	guint held = mods & ~GDK_SHIFT_MASK;   /* Shift makes the "+", and turns Tab round */
 	gboolean cmd = held == GDK_CONTROL_MASK || held == GDK_SUPER_MASK || held == GDK_MOD4_MASK;
 	WebKitWebView *v = current_view(b);
+	if (b->bare) {
+		guint k = gdk_keyval_to_lower(ev->keyval);
+		if (k == GDK_KEY_Escape || (cmd && (k == GDK_KEY_f || k == GDK_KEY_l)))
+			whole_leave(b);
+		if (k == GDK_KEY_Escape || (cmd && k == GDK_KEY_f))
+			return TRUE;
+		if (cmd && k == GDK_KEY_l) {      /* (the address box is needed now) */
+			b->whole = NULL;
+			whole_look(b);
+		}
+	}
 	if (cmd) {
 		switch (gdk_keyval_to_lower(ev->keyval)) {
 		case GDK_KEY_t: new_tab(b, NULL, NULL, TRUE); return TRUE;
@@ -2173,6 +2202,7 @@ static Browser *new_window(GtkApplication *app)
 	g_signal_connect(b->window, "key-press-event", G_CALLBACK(on_key), b);
 	g_signal_connect_after(b->window, "key-press-event", G_CALLBACK(on_key_left_over), b);
 	g_signal_connect(b->window, "destroy", G_CALLBACK(on_window_gone), b);
+	g_signal_connect(b->window, "window-state-event", G_CALLBACK(on_window_state), b);
 	g_signal_connect_after(b->window, "draw", G_CALLBACK(on_window_drawn), b);
 	b->first_pages = g_timeout_add(2000, first_pages, b);   /* (not drawn: on another desktop, or minimised) */
 
