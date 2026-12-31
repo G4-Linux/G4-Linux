@@ -3,7 +3,7 @@
 # System Settings' Software Update pane in each stage of a year's release, photographed
 # (out/screens/major-update/): built for the forge VM's own GTK, on its own X display, with
 # a stand-in g4-update that answers --status as each stage would, and plays a download.
-# With "image": only an update within the year that comes as one image (g4-update-image), offered, downloading and installing.
+# With "image": only an update within the year that comes as one image (g4-update-image), offered, downloading, installing, and cut off.
 #   bin/forge run scripts/tests/major-update/pane-shots.sh [image]
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -44,7 +44,8 @@ cat > "$T/bin/pkexec" <<'EOF'
 #!/bin/bash
 if [ "$(cat "$G4FAKE/stage")" = packages ]; then     # (as g4-update says it where the update comes as one image)
 	echo "Fetching the package settings..."; echo "Updating (this downloads only what changed)..."; sleep 1
-	echo "Downloading the update..."; sleep 9; echo "Installing it..."; sleep 30; exit
+	echo "Downloading the update..."; sleep 9; echo "Installing it..."; sleep 9
+	echo "Software Update: restart the Mac to finish the update."; exit 1     # (as if it was killed there)
 fi
 echo "Preparing G4 Linux 28 Central..."; sleep 1
 echo "Fetching the package settings..."; sleep 1
@@ -84,8 +85,8 @@ if [ "${1:-}" = image ]; then
   shot packages 9
   "$T/src/g4-settings" update > "$T/app-image.log" 2>&1 & app=$!
   sleep 6; xdotool mousemove ${G4_BUTTON_AT:-486 435} click 1
-  sleep 5; import -window root "$OUT/image-downloading.png"; sleep 9; import -window root "$OUT/image-installing.png"
-  echo "out/screens/major-update/image-{downloading,installing}.png"; exit
+  sleep 5; import -window root "$OUT/image-downloading.png"; sleep 9; import -window root "$OUT/image-installing.png"; sleep 9; import -window root "$OUT/image-cut-off.png"
+  echo "out/screens/major-update/image-{downloading,installing,cut-off}.png"; exit
 fi
 for s in major ready kept back newinstall; do shot "$s"; done
 # The download under way: Upgrade Now pressed.

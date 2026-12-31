@@ -90,7 +90,7 @@ tls-settings-update.sh         test   300  branding/system/g4-setup,branding/sys
 update-e2e.sh                  hand   -    forge/release.sh           # the image and a release's packages; forge/release.sh runs it
 update-from-disc.sh            hand   -    forge/release.sh,installer/g4-update       # VERSION N: a release, a disc, and an hour
 update-from-disc-kept.sh       quick  30   scripts/tests/update-from-disc.sh
-update-image.sh                hand   -    forge/update-image.py,installer/g4-update-image,installer/g4-update       # RELEASE REVISION FROM: a release, a Mac kept by update-from-disc.sh, and hours
+update-image.sh                hand   -    forge/update-image.py,installer/g4-update-image,installer/g4-update,installer/g4-update-boot.initd,installer/g4       # RELEASE REVISION FROM: a release and a Mac kept by update-from-disc.sh. 30 to 60 minutes once the same update is there by Portage, which takes as long again; "restart" 15 more
 update-image-break.py          part   -    update-image.sh,update-image-time.sh
 update-image-compare.py        part   -    update-image.sh
 update-image-small.py          test   1200 installer/g4-update-image,installer/g4-update,installer/g4

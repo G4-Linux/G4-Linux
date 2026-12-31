@@ -8,6 +8,7 @@ Compared is every path in the LAYERs (what changed on either, as an overlay has 
 contents, attributes, names (hard links); and the package database, all of it. (--another-run: B was made by another run of Portage than the one the image
 was made from, so the times of installing are others. They aren't compared then.) Ends with 0 if there's nothing but what's named here:
 """
+import bz2
 import collections
 import hashlib
 import os
@@ -20,19 +21,20 @@ OUT = re.compile(r"/(tmp|run|proc|sys|dev|root|var/tmp|var/log|var/db/repos|var/
 # May differ, and why.
 MAY = [(re.compile(p), set(what.split()), why) for p, what, why in (
     # The test itself.
-    (r"/usr/libexec/g4linux/g4-update-(image|needs)|/usr/bin/g4-update|/etc/resolv\.conf", "there time has mode", "the test's own"),
+    (r"/usr/libexec/g4linux/(g4-update-(image|needs|pick)|g4-after-packages)|/usr/bin/g4(-update)?|/etc/init\.d/g4-update-boot|/etc/fstab|/etc/local\.d/image\.start|/etc/resolv\.conf|/etc/portage/(\._cfg\d+_)?bashrc", "there time has mode", "the test's own"),
     (r"/etc/portage/(binrepos\.conf/.*|g4linux-gnupg/.*|gnupg/.*)|/var/lib/g4linux/update-made", "there time has", "g4-update writes it before either way begins"),
     # Made on each Mac, at the time it's made.
     (r"/etc/(ld\.so\.cache|ld\.so\.conf|profile\.env|csh\.env|environment\.d/10-gentoo-env\.conf|prelink\.conf(\.d/portage\.conf)?)", "time", "made anew by env-update or ldconfig"),
     (r"/var/cache/ldconfig/aux-cache", "time has", "ldconfig's own memory: each library's inode and time"),
     (r".*/(icon-theme\.cache|gschemas\.compiled|mimeinfo\.cache|immodules\.cache|giomodule\.cache|loaders\.cache|base\.css\.ready)", "time", "a list made anew"),
     (r"/usr/share/mime/(?!packages/).*", "time", "the kinds of files, made anew (Portage's own check does that if one is newer than the list, without a package's asking)"),
-    (r"/boot/grub/.*|/etc/default/grub", "time", "GRUB's menu, made anew"),
+    (r"/boot/grub(/.*)?|/etc/default/grub", "there time has", "GRUB's menu and its settings: of these Macs only the one that is started has a menu"),
     (r"/var/lib/g4linux/(theme|schemas|applications)\.same", "time has", "says when the files were written"),
     (r"/etc/.*", "time", "g4-setup writes its settings into them again, as they were"),
     (r"/var/lib/g4linux/.*|/Applications(/.*)?", "time", "written by g4-setup, g4-migrate, g4-applications-sync on each Mac"),
     (r"/usr/lib/modules/[^/]+/modules\..*", "time", "depmod's lists"),
     (r"/var/lib/portage/(world|config|world_sets|preserved_libs_registry)", "time", "written by either"),
+    (r"/etc/polkit-1/rules\.d", "mode owner", "each start gives it its owner (polkit's tmpfiles.d)"),
     # Portage's own notes.
     (r"/var/db/\.pkg\.portage_lockfile", "there", "the lock of one that was killed: an empty file, as Portage leaves it then, and takes it again"),
     (r"/var/cache/edb/(mtimedb|vdb_blockers\.pickle|vdb_metadata\.pickle|vdb_metadata_delta\.json|counter)", "there time has", "Portage's notes on its last run, and how many packages it has counted"),
@@ -107,7 +109,9 @@ def what(p):
             if ANOTHER and p.endswith("/CONTENTS"):
                 has = [l.rsplit(b" ", 1)[0] if l[:4] in (b"obj ", b"sym ") else l for l in f]
             elif p.endswith("/var/lib/portage/config") or ANOTHER and p.endswith("/var/lib/portage/world"):
-                has = sorted(f)                         # (The order says nothing.)
+                has = sorted(l for l in f if not l.startswith(b"/etc/portage/bashrc "))    # (The order says nothing. The bashrc may be the test's own.)
+            elif ANOTHER and p.endswith("/environment.bz2"):
+                has = re.sub(rb"(?ms)^(g4_\w+|post_pkg_\w+) \(\) *\n\{.*?^\}\n", b"", bz2.decompress(f.read()))    # (Portage keeps the bashrc's functions with each package.)
             else:
                 has = hashlib.file_digest(f, "md5").hexdigest()
     folder = k == stat.S_IFDIR

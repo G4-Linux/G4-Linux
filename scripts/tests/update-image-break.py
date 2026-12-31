@@ -63,6 +63,7 @@ old = []
 
 def tell(where):
     print(f"TURN 1 CUT {where}", flush=True)
+    time.sleep(1)                                       # (who's listening needs a moment to stop the Mac there)
 
 
 def gone():
