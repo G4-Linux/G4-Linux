@@ -27,6 +27,7 @@ extern gint64 timing_from;
 /* ---- The engine (engine.c) ---- */
 
 typedef struct Engine Engine;
+struct mpv_handle;
 typedef struct {
 	void (*ready)(gpointer u, int w, int h, gboolean audio_only);   /* the file's open */
 	void (*state)(gpointer u);                                       /* paused, ended, volume... */
@@ -36,6 +37,7 @@ typedef struct {
 Engine *engine_new(const char *path, double start, const EngineCalls *calls, gpointer u);
 GtkWidget *engine_widget(Engine *e);         /* the video, drawn */
 void engine_free(Engine *e);
+void engine_no_scripts(struct mpv_handle *m);   /* none of mpv's own Lua scripts */
 void engine_toggle(Engine *e);
 void engine_set_paused(Engine *e, gboolean paused);
 gboolean engine_paused(Engine *e);
