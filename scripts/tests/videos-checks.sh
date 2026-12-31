@@ -244,6 +244,17 @@ LD_PRELOAD=$T/between.so G4_VIDEOS_MPV=vo=x11 setsid $S videos "$H/Videos/Holida
 until_true 'said "off it goes"' 30; until_true in_front; until_true on_glass 5
 check "a film is to be seen, not only heard, though mpv was there before Videos' window was shown ($(cat $T/glass.txt))" on_glass
 key ctrl+w
+# The other way round as a film is closed: mpv has to end while its window is there. Had X taken the window with ours, mpv
+# could wait for ever for word of the last pictures, and Videos for mpv. Held back here before it tells mpv to end.
+printf '%s\n' '#define _GNU_SOURCE' '#include <dlfcn.h>' '#include <unistd.h>' 'void mpv_terminate_destroy(void *m) {' \
+	'void *(*g)(void) = dlsym(RTLD_DEFAULT, "gdk_display_get_default"); void (*s)(void *) = dlsym(RTLD_DEFAULT, "gdk_display_sync");' \
+	'void (*f)(void *) = dlsym(RTLD_NEXT, "mpv_terminate_destroy"); s(g()); usleep(300000); f(m); }' > $T/gone.c
+cc -shared -fPIC -o $T/gone.so $T/gone.c -ldl
+gone; : > $T/play.log
+LD_PRELOAD=$T/gone.so G4_VIDEOS_MPV=log-file=$T/mpv.log setsid $S videos "$H/Videos/Holiday in Nelson.mp4" > $T/play.log 2>&1 < /dev/null &
+until_true 'said "off it goes"' 30; until_true in_front; key ctrl+w; gone
+n=$(grep -c "window was destroyed" $T/mpv.log)
+check "a film that's playing is closed: mpv ends before its window does" '[ -s $T/mpv.log ] && [ "$n" = 0 ] && said "frames played"'
 
 # A DVD in the drive, not mounted (a disc's image stands in for the drive).
 if [ -f $T/DVD/concert.iso ]; then
