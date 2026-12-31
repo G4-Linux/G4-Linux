@@ -484,14 +484,19 @@ char *store_check(void)
 
 /* The store can't be opened: since when (0: it can), and why. Whichever thread has seen it last. */
 static GMutex away_lock;
-static gint64 away_since;
+static gint64 away_since, away_last;
 static int away_why;
 #define AWAY_LASTS (60 * G_USEC_PER_SEC)
 
 static void note_away(gboolean away, int why)
 {
+	const gint64 now = g_get_monotonic_time();
 	g_mutex_lock(&away_lock);
-	away_since = !away ? 0 : away_since ? away_since : g_get_monotonic_time();
+	if (!away)
+		away_since = 0;
+	else if (!away_since || now - away_last > 2 * AWAY_LASTS)       /* (once, an hour ago, is no beginning of this) */
+		away_since = now;
+	away_last = now;
 	away_why = why;
 	g_mutex_unlock(&away_lock);
 }
