@@ -36,6 +36,8 @@ g4-get-discovery.sh            hand   -    installer/g4-get           # the top 
 g4-get-e2e.sh                  hand   -    installer/g4-get           # root, the image and the internet
 g4-remove.sh                   quick  60   installer/g4
 get-public.sh                  quick  60   installer/g4-get
+grub-menu.py                   test   1500 forge/portage/patches/sys-boot/grub/whole-menu.patch,installer/g4-on-disk,installer/g4-update,overlay/sys-kernel/g4linux-kernel
+power_cut.py                   part   -    grub-menu.py
 graphics-detect.sh             quick  60   branding/system/g4-graphics
 graphics-modes.sh              quick  60   branding/system/g4-graphics,branding/system/41_g4linux,branding/desktop/g4-session
 image-names-test.py            quick  60   scripts/tests/image-names.py
