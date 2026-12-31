@@ -20,7 +20,7 @@
 #   short-all N      ...and so does every message
 #   quit-cut         QUIT isn't answered                         quit-err      QUIT: -ERR                 no-sizes      LIST: -ERR
 #   lf-sizes         LIST counts a line end as one byte          extra-end     one more CR LF than there is after each message
-#   more N           LIST says N bytes more than there are
+#   more N           LIST says N bytes more than there are       exact NAME    ...but not of this message (its UIDL)
 #   hide N           the last N messages aren't there            shift N       each has the UIDL of the one N further on
 #   drop N           UIDL leaves every Nth out
 #   imap WHAT        the IMAP server beside it: ok; "NO [INUSE] text" and the like as the answer to a sign-in; bye; hangs-up
@@ -129,7 +129,8 @@ class Box:
         raw = self.raw(i)
         if "lf-sizes" in self.c:
             return len(raw) - raw.count(b"\r\n")
-        return len(raw) + (0 if raw.endswith(b"\r\n") else 2) + int(self.c.get("more", 0))
+        more = 0 if self.c.get("exact") == self.files[i - 1].split(",", 1)[1] else int(self.c.get("more", 0))
+        return len(raw) + (0 if raw.endswith(b"\r\n") else 2) + more
 
     def name(self, i):
         if "names-twice" in self.c:

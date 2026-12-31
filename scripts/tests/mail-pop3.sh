@@ -126,6 +126,8 @@ away	store.c	int store_again(void) { return away_lasts(NULL) ? 60 : 5; }	int sto
 away	store.c	if (!away_lasts(&why))	if (away_lasts(&why) || 1)
 away	store.c	note_away(!opened, 	if (!opened) note_away(TRUE, 
 away	sync.c	if (g_strcmp0(say, said))	if (!said)
+short	popbox.c	w->rest = h && open && more > 0 && more <= w->got;	w->rest = h && open && (more > 0 || h->part > 0);
+short	popbox.c	w->rest = h && open && more > 0 && more <= w->got;	w->rest = h && open && more > 0;
 again	popbox.c	gboolean ok = (over || is_there(to) == 0) && rename(from, to) == 0;	gboolean ok = rename(from, to) == 0;
 again	popbox.c	taken = have_file(acct, (guint32)next + i);	;
 unshown	popbox.c	return good || !go_on(u) || popbox_cant_read(err);	return TRUE;

@@ -2836,6 +2836,38 @@ static void t_short(void)
 		visit(a, NULL, NULL);
 		CHECK(k ? heard("RETR") == 1 : heard("RETR") == 80, "%s: %d are asked for again", k ? "a month later" : "Mail's next start", heard("RETR"));
 	}
+	/* lengths that are all too long, and then the right one for a single message, whose file may be missing: that it's the same as before,
+	 * or that there's nothing to compare it with, doesn't show that the server had cut anything */
+	for (int k = 0; k < 2; k++) {
+		empty_box();
+		for (int i = 1; i <= 60; i++) {
+			char *n = g_strdup_printf("E%d", i);
+			letter(i, n, n);
+			g_free(n);
+		}
+		char *id = g_strdup_printf("exact%d", k), *q = g_strdup_printf("SELECT cuts FROM popboxes WHERE account='%s'", id);
+		a = account(id, "pops");
+		all = there();
+		conf("more 40");
+		visit(a, &m, NULL);
+		char *f = path_of(a, uid_at(a, ROLE_INBOX, 6));
+		if (k)
+			g_unlink(f);
+		g_free(f);
+		quiet();
+		conf("more 40;exact E7");
+		for (int i = 0; i < 30; i++) {
+			visit(a, &m, NULL);
+			hours(&m, 1);
+		}
+		CHECK(heard("RETR") && heard("RETR") <= 4 + k, "one right length among 60%s: %d fetched again in 30 hours", k ? ", and its file is missing" : "", heard("RETR"));
+		CHECK(!sql(q), "...and the server isn't taken for one that cuts");
+		all_here(a, all, "one right length among 60");
+		popbox_memory_clear(&m);
+		g_ptr_array_free(all, TRUE);
+		g_free(id);
+		g_free(q);
+	}
 	/* a lot is missing, of all of them: that isn't how anybody counts, and it's said, once */
 	static const int LINES[] = {1200, 60, 1200, 2500};
 	for (int k = 0; k < 4; k++) {
