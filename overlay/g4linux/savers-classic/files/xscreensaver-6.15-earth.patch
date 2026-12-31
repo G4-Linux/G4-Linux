@@ -1,0 +1,250 @@
+Earth on graphics cards with little memory, and without an alpha channel in the window.
+
+The saver gave OpenGL two maps of 4096x2048 points, 32 MB each: a PowerBook with 64 MB answered "out of
+memory" and the saver ended, and cards of 2001 to 2003 take no more than 2048 points anyway. Now the map
+is halved until the card takes it: by its own limit, by a pretended texture, by the real one, and so that
+both maps take a quarter of its memory at most. If not even 256x128 fits, the saver ends with 3, which
+G4 Linux's lock screen understands as "can't run here".
+
+It drew where the sun is into the window's alpha channel, and laid the night over the day by that. On a
+GeForce FX Go5200 the whole screen stayed black with it, stars and all. (Why isn't known: the same steps
+in a small program of their own are right there.) Now how opaque the night is comes from the direction of
+the sun, by a small second texture.
+--- a/hacks/glx/glplanet.c
++++ b/hacks/glx/glplanet.c
+@@ -59,6 +59,9 @@
+ 
+ #define BLENDED_TERMINATOR
+ 
++/* The width of the smallest map that is still worth looking at. */
++#define SMALLEST_MAP 256
++
+ #undef BELLRAND
+ #define BELLRAND(n) ((frand((n)) + frand((n)) + frand((n))) / 3)
+ 
+@@ -146,7 +149,7 @@
+   rotator *rot;
+   trackball_state *trackball;
+   Bool button_down_p;
+-  GLuint tex1, tex2;
++  GLuint tex1, tex2, dusk;
+   int draw_axis;
+   Bool timezones_p;
+   enum { GLOBE, EQUIRECTANGULAR, MERCATOR } mode;
+@@ -156,25 +159,175 @@
+ 
+ 
+ static planetstruct *planets = NULL;
++
++
++/* A small texture whose opacity rises from none to all: laid over the globe by
++   the direction of the sun, it says where it's night.
++ */
++static GLuint
++make_dusk (void)
++{
++  GLubyte ramp[8][64][4];
++  GLint units = 0;
++  GLuint tex;
++  int x, y;
++
++  glGetIntegerv (GL_MAX_TEXTURE_UNITS, &units);
++  if (units < 2) return 0;
++  for (y = 0; y < 8; y++)
++    for (x = 0; x < 64; x++)
++      {
++        ramp[y][x][0] = ramp[y][x][1] = ramp[y][x][2] = 255;
++        ramp[y][x][3] = x * 255 / 63;
++      }
++  glGenTextures (1, &tex);
++  glBindTexture (GL_TEXTURE_2D, tex);
++  glPixelStorei (GL_UNPACK_ALIGNMENT, 1);
++  glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++  glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++  glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++  glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++  glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA, 64, 8, 0, GL_RGBA,
++                GL_UNSIGNED_BYTE, ramp);
++  return tex;
++}
++
++
++/* The night's map over the day's, as opaque as it's night there.  (The savers'
++   own way draws where the sun is into the window's alpha channel, which a plain
++   window hasn't; on a GeForce FX the whole screen stayed black with it.)
++ */
++static void
++draw_night (ModeInfo *mi)
++{
++  planetstruct *gp = &planets[MI_SCREEN(mi)];
++  GLfloat plane[4] = { 0, 5, 0, 0.5 };  /* Dusk is from -0.1 to 0.1 */
++
++  glClear (GL_DEPTH_BUFFER_BIT);
++  glEnable (GL_TEXTURE_2D);
++  glBindTexture (GL_TEXTURE_2D, gp->tex2);
++
++  glActiveTexture (GL_TEXTURE1);
++  glEnable (GL_TEXTURE_2D);
++  glBindTexture (GL_TEXTURE_2D, gp->dusk);
++  glTexEnvi (GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
++  glPushMatrix();
++  glRotatef (gp->tilt, 1, 0, 0);
++  glTexGeni (GL_S, GL_TEXTURE_GEN_MODE, GL_EYE_LINEAR);
++  glTexGenfv (GL_S, GL_EYE_PLANE, plane);
++  glPopMatrix();
++  glEnable (GL_TEXTURE_GEN_S);
++  glActiveTexture (GL_TEXTURE0);
++
++  glEnable (GL_BLEND);
++  glBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++  glPushMatrix();
++  glRotatef (gp->z * 360, 0, 0, 1);
++  glCallList (gp->platelist);
++  mi->polygon_count += resolution*resolution;
++  glPopMatrix();
++  glBlendFunc (GL_ONE, GL_ZERO);
++  glDisable (GL_BLEND);
++
++  glActiveTexture (GL_TEXTURE1);
++  glDisable (GL_TEXTURE_GEN_S);
++  glDisable (GL_TEXTURE_2D);
++  glActiveTexture (GL_TEXTURE0);
++}
++
++
++/* The widest map to try: the two together take a quarter of the graphics
++   card's memory at most (4 bytes for a point, half as high as wide).  Where
++   the driver doesn't say how much there is, a small one.
++ */
++static int
++widest_map (ModeInfo *mi)
++{
++  Bool (*ask) (int, unsigned int *) = (Bool (*) (int, unsigned int *))
++    glXGetProcAddress ((const GLubyte *) "glXQueryCurrentRendererIntegerMESA");
++  const char *ext = glXQueryExtensionsString (MI_DISPLAY (mi),
++                      XScreenNumberOfScreen (mi->xgwa.screen));
++  unsigned int mb[3] = { 0, };
++  int w = 4096;
++  if (!ext || !strstr (ext, "GLX_MESA_query_renderer") || !ask ||
++      !ask (0x8187 /* GLX_RENDERER_VIDEO_MEMORY_MESA */, mb) || !mb[0])
++    return 1024;
++  while (w > SMALLEST_MAP && w / 1024.0 * (w / 1024.0) * 4 > mb[0] / 4.0)
++    w /= 2;
++  return w;
++}
+ 
+ 
++/* Half as wide and half as high: each point is the mean of four. */
++static void
++halve_map (XImage *image)
++{
++  int w = image->width / 2, h = image->height / 2, x, y, c;
++  int bpl = image->bytes_per_line;
++  unsigned char *to = (unsigned char *) image->data;
++  for (y = 0; y < h; y++)
++    {
++      const unsigned char *a = (unsigned char *) image->data + 2 * y * bpl;
++      const unsigned char *b = a + bpl;
++      for (x = 0; x < w; x++, a += 8, b += 8)
++        for (c = 0; c < 4; c++)
++          *to++ = (a[c] + a[c+4] + b[c] + b[c+4] + 2) / 4;
++    }
++  image->width = w;
++  image->height = h;
++  image->bytes_per_line = w * 4;
++}
++
++
+ /* Set up and enable texturing on our object */
+ static void
+ setup_xpm_texture (ModeInfo *mi, const unsigned char *data, unsigned long size)
+ {
+   XImage *image = image_data_to_ximage (MI_DISPLAY (mi), MI_VISUAL (mi),
+                                         data, size);
+-  char buf[1024];
+-  clear_gl_error();
++  int widest = widest_map (mi);
++  GLint limit = 0;
++
++  glGetIntegerv (GL_MAX_TEXTURE_SIZE, &limit);
+   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+   /* iOS invalid enum:
+   glPixelStorei(GL_UNPACK_ROW_LENGTH, image->width);
+   */
+-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
+-               image->width, image->height, 0,
+-               GL_RGBA, GL_UNSIGNED_BYTE, image->data);
+-  sprintf (buf, "builtin texture (%dx%d)", image->width, image->height);
+-  check_gl_error(buf);
++
++  /* The largest that this graphics card takes: by its own limit, by what it
++     says to a pretended one, and by whether the real one goes in. */
++  for (;;)
++    {
++      GLint got = 0;
++      if (image->width <= widest && image->width <= limit)
++        {
++          glTexImage2D (GL_PROXY_TEXTURE_2D, 0, GL_RGBA,
++                        image->width, image->height, 0,
++                        GL_RGBA, GL_UNSIGNED_BYTE, NULL);
++          glGetTexLevelParameteriv (GL_PROXY_TEXTURE_2D, 0,
++                                    GL_TEXTURE_WIDTH, &got);
++        }
++      if (got == image->width)
++        {
++          clear_gl_error();
++          glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
++                       image->width, image->height, 0,
++                       GL_RGBA, GL_UNSIGNED_BYTE, image->data);
++          if (glGetError() == GL_NO_ERROR)
++            break;
++        }
++      if (image->width <= SMALLEST_MAP)
++        {
++          fprintf (stderr, "%s: the graphics card has no room for a map"
++                   " of %dx%d\n", progname, image->width, image->height);
++          exit (3);  /* G4 Linux's lock screen: "can't run here" */
++        }
++      halve_map (image);
++    }
++  if (getenv ("G4_SAVER_TALK"))
++    fprintf (stderr, "%s: a map of %dx%d (at most %d by its memory, %d by"
++             " its limit)\n", progname, image->width, image->height,
++             widest, limit);
+   XDestroyImage (image);
+ }
+ 
+@@ -649,7 +802,10 @@
+     do_texture = False;
+ 
+   if (do_texture)
+-    setup_texture (mi);
++    {
++      setup_texture (mi);
++      gp->dusk = make_dusk ();
++    }
+ 
+   if (do_stars)
+     init_stars (mi);
+@@ -920,7 +1076,12 @@
+       glPopMatrix();
+     }
+ 
+-  else if (!do_texture || (gp->tex2 && gp->mode == GLOBE))
++  else if (do_texture && gp->tex2 && gp->mode == GLOBE)
++    {
++      if (gp->dusk)
++        draw_night (mi);
++    }
++  else if (!do_texture)
+     {
+       /* Originally we just used GL_LIGHT0 to produce the day/night sides of
+          the planet, but that always looked crappy, even with a vast number of
+@@ -1099,6 +1260,7 @@
+   if (glIsList(gp->starlist))    glDeleteLists(gp->starlist, 1);
+   glDeleteTextures(1, &gp->tex1);
+   glDeleteTextures(1, &gp->tex2);
++  if (gp->dusk) glDeleteTextures(1, &gp->dusk);
+ 
+   if (gp->trackball) gltrackball_free (gp->trackball);
+   if (gp->rot) free_rotator (gp->rot);
