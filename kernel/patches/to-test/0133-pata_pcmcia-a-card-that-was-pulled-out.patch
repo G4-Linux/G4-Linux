@@ -1,0 +1,65 @@
+pata_pcmcia: a card that was pulled out isn't asked for anything any more
+
+When a disk goes, the kernel first tells it to stop. A PC Card that was pulled out can't answer that: the command ran into its time
+limit of 30 seconds, and then the disk was looked for three times more. On a PowerBook5,5 it took 78 seconds, and in that time the slot
+didn't notice a new card.
+
+The slot knows whether its card is still there. If it isn't, the disks behind it are now marked as gone first, so nothing is sent to
+them. If the driver is only unloaded, with the card in the slot, the disk is still told to stop, as before.
+
+Tested: compiled for the G4, not tried on a Mac yet.
+
+--- a/drivers/ata/pata_pcmcia.c
++++ b/drivers/ata/pata_pcmcia.c
+@@ -18,6 +18,7 @@
+ #include <linux/slab.h>
+ #include <scsi/scsi_host.h>
+ #include <linux/ata.h>
++#include <linux/async.h>
+ #include <linux/libata.h>
+ 
+ #include <pcmcia/cistpl.h>
+@@ -278,6 +279,30 @@
+ }
+ 
+ /**
++ *	pcmcia_mark_gone	-	the card is out of its slot already
++ *	@host: its ATA host
++ *
++ *	Disable its devices, so that nothing is sent to them any more: each
++ *	command would only run into its time limit.
++ */
++
++static void pcmcia_mark_gone(struct ata_host *host)
++{
++	struct ata_device *dev;
++	int p;
++
++	for (p = 0; p < host->n_ports; p++) {
++		struct ata_port *ap = host->ports[p];
++
++		/* Not while it's still being looked for, or being recovered */
++		async_synchronize_cookie(ap->cookie + 1);
++		ata_port_wait_eh(ap);
++		ata_for_each_dev(dev, &ap->link, ENABLED)
++			ata_dev_disable(dev);
++	}
++}
++
++/**
+  *	pcmcia_remove_one	-	unplug an pcmcia interface
+  *	@pdev: pcmcia device
+  *
+@@ -289,8 +314,11 @@
+ {
+ 	struct ata_host *host = pdev->priv;
+ 
+-	if (host)
++	if (host) {
++		if (!pcmcia_dev_present(pdev))
++			pcmcia_mark_gone(host);
+ 		ata_host_detach(host);
++	}
+ 
+ 	pcmcia_disable_device(pdev);
+ }
