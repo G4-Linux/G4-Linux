@@ -63,3 +63,46 @@ on every machine, so the swap reverses every pixel: I420 to xRGB gives `15 39 c6
 orange instead of `ff c6 39 15`. Every H.264 or VP9 video in WebKitGTK was invisible.
 The fix makes the swap only when ORC is in use (`|| defined (DISABLE_ORC)`).
 `scripts/tests/gst-colours.sh` converts an orange frame from each format and checks it.
+
+## GIMP (gitlab.gnome.org/GNOME/gimp)
+
+The first four are in `forge/portage/patches/media-gfx/gimp/`, against 3.2.8.
+`scripts/tests/gimp-numbers.sh` makes the files byte by byte, has GIMP open and save them,
+and compares every point; it also reads settings with GIMP's own library.
+
+1. **Whole numbers in settings are read as 0 (32-bit big-endian only).**
+   `0001-whole-numbers-on-32-bit-big-endian.patch`, `libgimpconfig/gimpscanner.c` and
+   `gimpconfig-deserialize.c`. The scanner is set up with `store_int64 = TRUE`, so GLib
+   puts a whole number into `value.v_int64`. Where a fraction may stand, and in colours,
+   the code reads `value.v_int`, an `unsigned long`: on a 32-bit big-endian machine that is
+   the upper half, always 0. `(brush-size 200)` is refused, `(opacity 25)` is 0, and
+   `(color-rgb 1 0 0)` is black. The plug-ins' arguments come the same way, so a default
+   that is a whole number is 0 or refused, and JPEG and PSD can't be exported at all
+   ("Expected gdouble, got gboolean"). The fix reads `v_int64`.
+
+2. **PSD's lengths are read into the wrong end of larger variables (any big-endian).**
+   `0002-psd-lengths-on-big-endian.patch`, `plug-ins/file-psd/`. `psd_read()` puts 2 or 4
+   bytes at the start of variables of 4 or 8, such as `block_len` and `rle_pack_len[]`;
+   what follows swaps only for little-endian. No PSD opens ("Unsupported compression
+   mode"). The fix reads into the last bytes of the variable on big-endian machines
+   (`PSD_NUMBER (variable, bytes)`).
+
+3. **TIFF: a preview is offered as a second picture (any big-endian).**
+   `0003-tiff-previews-on-big-endian.patch`, `plug-ins/file-tiff/file-tiff-load.c`.
+   `TIFFTAG_SUBFILETYPE` is a `uint32_t`, read into a `gushort`: 0 on big-endian, and four
+   bytes written into two everywhere. So "Import from TIFF" doesn't know a reduced page for
+   what it is and offers it beside the real one. GIMP saves such a preview into its own
+   TIFFs. The fix is the right type.
+
+4. **OTB: sizes of one byte (any big-endian; two bytes are right).**
+   `0004-otb-sizes-on-big-endian.patch`, `plug-ins/common/file-wbmp.c`. One byte is read
+   into the start of a `gushort`, so a picture is 256 times as wide and high. On
+   little-endian machines the branch for the extended header has the opposite fault: it
+   swaps a size of one byte. The fix puts the number together from its bytes.
+
+5. **ICNS: some icons of 16, 32 or 48 points are saved broken (every computer; no patch of
+   ours).** `plug-ins/file-icns/file-icns-export.c`, `icns_compress()`. A run of single
+   bytes ends at 128, but its last step can add two (`run_length[i]` is 2), so it gets 129.
+   Its length is written as 128, `0x80`, which means "compressed" to whoever reads it. A
+   photo of 48x48 saved and opened again was wrong at every point; one of 32x32 was right.
+   The loop has to end while `run + run_length[i] <= max_raw`.
