@@ -1,0 +1,33 @@
+pcmcia: a 16-bit card gets no ports that its bridge can't see
+
+A CardBus bridge's windows for 16-bit cards have 16-bit port addresses. Where the ports that a card asks for were taken, it got others above
+64 KB with the same lower 16 bits, and the bridge was set to the lower ones. On a PowerMac the first read then was a machine check: it ended
+the slot's thread, and the slot was dead until the next start.
+
+Now the request fails, and the card's next setting is tried.
+
+Tested: compiled for the G4, not tried on a Mac yet.
+
+--- a/drivers/pcmcia/rsrc_nonstatic.c
++++ b/drivers/pcmcia/rsrc_nonstatic.c
+@@ -703,6 +703,20 @@
+ 	if (s->cb_dev) {
+ 		ret = pci_bus_alloc_resource(s->cb_dev->bus, res, num, 1,
+ 					     min, 0, pcmcia_align, &data);
++		if (ret == 0) {
++			struct pci_bus_region region;
++
++			/*
++			 * The bridge's windows for 16-bit cards have 16-bit
++			 * addresses. Beyond them it would answer nobody, and
++			 * on some machines that's a machine check.
++			 */
++			pcibios_resource_to_bus(s->cb_dev->bus, &region, res);
++			if (region.end > 0xffff) {
++				release_resource(res);
++				ret = -EBUSY;
++			}
++		}
+ 	} else
+ #endif
+ 		ret = allocate_resource(&ioport_resource, res, num, min, ~0UL,

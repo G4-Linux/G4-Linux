@@ -1,0 +1,59 @@
+PowerMac: the ports 0x100 to 0xfff are free for PC Cards
+
+Every PCI bus of a PowerPC computer kept the ports up to 0xfff for ISA parts. A PowerMac has none. But many PC Cards only work at the ports
+they had in a PC: a Sony PCGA-CD51 ("NinjaATA-") takes 0x180, 0x190 or 0x1a0 and nothing else. None was to be had, so it got 0x10180, which
+has the same lower 16 bits. The slot's bridge doesn't see that one, nobody answers, and a read that nobody answers is a machine check.
+
+Now only the lowest 256 ports stay reserved, and a VGA card's (0x3b0 to 0x3df), on a PowerMac alone.
+
+Tested: compiled for the G4. A trial module did the same (without the VGA ports) in a running 7.3.9 on a PowerBook5,5: before it the drive
+gave no answer in 10 seconds, with it the drive worked. Three pieces of 8.5 MB of a CD were the same as the original.
+
+--- a/arch/powerpc/kernel/pci-common.c
++++ b/arch/powerpc/kernel/pci-common.c
+@@ -1354,6 +1354,25 @@
+ 	}
+ }
+ 
++/*
++ * A PowerMac has no ISA parts. All but the lowest ports and a VGA card's can
++ * go to PC Cards, many of which only work at the ports they had in a PC.
++ */
++static void __init pcibios_reserve_vga_ports(struct pci_controller *hose,
++					     resource_size_t offset)
++{
++	struct resource *res = kzalloc_obj(struct resource);
++
++	if (!res)
++		return;
++	res->name = "Legacy VGA";
++	res->flags = IORESOURCE_IO;
++	res->start = offset + 0x3b0;
++	res->end = offset + 0x3df;
++	if (request_resource(&hose->io_resource, res))
++		kfree(res);
++}
++
+ static void __init pcibios_reserve_legacy_regions(struct pci_bus *bus)
+ {
+ 	struct pci_controller *hose = pci_bus_to_host(bus);
+@@ -1372,7 +1391,8 @@
+ 	res->name = "Legacy IO";
+ 	res->flags = IORESOURCE_IO;
+ 	res->start = offset;
+-	res->end = (offset + 0xfff) & 0xfffffffful;
++	res->end = (offset + (machine_is(powermac) ? 0xff : 0xfff)) &
++		   0xfffffffful;
+ 	pr_debug("Candidate legacy IO: %pR\n", res);
+ 	if (request_resource(&hose->io_resource, res)) {
+ 		printk(KERN_DEBUG
+@@ -1381,6 +1401,9 @@
+ 		kfree(res);
+ 	}
+ 
++	if (machine_is(powermac))
++		pcibios_reserve_vga_ports(hose, offset);
++
+  no_io:
+ 	/* Check for memory */
+ 	for (i = 0; i < 3; i++) {
