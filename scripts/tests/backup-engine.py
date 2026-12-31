@@ -1917,6 +1917,20 @@ def t_systemroot():
     ok(etc, "and the settings are all in it")
 
 
+def t_cutoff():
+    """An update that was cut off as its files changed places isn't in a backup: it would be finished on a Mac that's another by then"""
+    fresh_homes(1)
+    at = "/var/lib/g4linux"
+    for n in ("image/journal", "image/new/n1", "image/packages", "image.done/new/n1", "image-packages", "update-made", "pictures/image.png"):
+        put(f"{ROOT}{at}/{n}", b"x", 0)
+    g4("setup", new_disk(200), "--system", "yes")
+    r = g4("run")
+    with mounted():
+        s = mac() + "/" + snaps()[-1] + "/system" + at
+        here = sorted(os.path.relpath(f"{d}/{n}", s) for d, _, fs in os.walk(s) for n in fs if not f"{d}/{n}".startswith(s + "/backup"))
+    ok(r.st == 0 and {"update-made", "pictures/image.png"} <= set(here) and not [n for n in here if n.startswith("image")], "it isn't, and all beside it is", (r.st, here))
+
+
 def t_newface():
     """The picture chosen in the assistant stays, and the backup's own isn't called damaged"""
     a, b = fresh_homes(5)

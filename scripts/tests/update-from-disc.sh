@@ -20,6 +20,8 @@
 #   KEEP=NAME: a Mac that passed is kept as it is then, as NAME; STATE=NAME: the Mac is that one, not the
 #   disc's: as most Macs are that get the next update, and only what changed is installed (under an hour, not
 #   several). Before an update goes out, one run from the disc with its final files is still due.
+#   A kept Mac is only what's different from its disc, so it needs that very disc: states/NAME.from says which, and it's taken by itself. It can't be kept
+#   once more under another name (KEEP and STATE together): what lies between the two would be missing.
 #   NAME=NAME: its folder is last-NAME, not last-up or last-smp: so that several of the same kind run at once, each with its PORT
 #   ALSO=FILE: more to look at on that Mac at the end, for this one update (read into this script: run, ok, bad, $T, $W)
 #   FOLDER=DIR AT=http://ADDRESS:PORT: only makes the server's folder, for a real Mac on the same
@@ -36,7 +38,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$ROOT/forge/lib.sh"
 V="${1:?the version, such as 2027}"; N="${2:?the number of the update}"
 RELEASES="${G4_RELEASES:-$ROOT/out/release}"
-ISO="${3:-$RELEASES/$V/g4linux-$V.iso}"
+ISO="${3:-}"
 SEP="-u"; case "$V" in 2026.*) SEP="." ;; esac
 U="$V$SEP$N"; REL="$RELEASES/$U"
 case "${PROCESSORS:-1}" in 2) FLAVOUR=smp OTHER=sys-kernel/g4linux-kernel ;; *) FLAVOUR=up OTHER=sys-kernel/g4linux-kernel-smp ;; esac
@@ -46,14 +48,31 @@ KEYHOME="$WORK/release-gnupg"; IMG="$WORK/image-root"
 LOG="${LOG:-$W/log.txt}"
 KEEP="${KEEP:-}"; STATE="${STATE:-}"; case "$KEEP$STATE$NAME" in *[!A-Za-z0-9.-]*) echo "KEEP, STATE and NAME: letters, digits, dots and dashes" >&2; exit 2 ;; esac
 [ -z "${ALSO:-}" ] || [ -f "$ALSO" ] || { echo "no $ALSO" >&2; exit 2; }
-[ -z "$STATE" ] || [ -d "$D/states/$STATE/var/db/pkg" ] || { echo "no Mac is kept as $STATE: $(ls "$D/states" 2>/dev/null | paste -sd' ' -)" >&2; exit 2; }
+[ -z "$STATE" ] || [ -d "$D/states/$STATE/var/db/pkg" ] || { echo "no Mac is kept as $STATE: $(ls "$D/states" 2>/dev/null | grep -v '\.from$' | paste -sd' ' -)" >&2; exit 2; }
+[ -z "$KEEP" ] || [ -z "$STATE" ] || { echo "a Mac that was kept can't be kept again, only one from a disc: KEEP or STATE, not both" >&2; exit 2; }
 [ -z "$KEEP" ] || [ ! -e "$D/states/$KEEP" ] || { echo "a Mac is kept as $KEEP already: $D/states/$KEEP" >&2; exit 2; }
 pass=0; fail=0
 ok()  { echo "PASS $*"; pass=$((pass + 1)); }
 bad() { echo "FAIL $*"; fail=$((fail + 1)); }
 since() { echo $(($(cut -d. -f1 /proc/uptime) - ${1:-0})); }      # seconds, by the clock that nobody sets
 [ -f "$REL/update.json.sig" ] || { echo "no $REL: bin/forge run forge/release.sh $V --update $N" >&2; exit 2; }
-[ -n "${FOLDER:-}" ] || [ -f "$ISO" ] || { echo "no $ISO" >&2; exit 2; }
+
+# ---- Which disc's system: ON, its folder's name, and WHICH, the disc's size and time as ON.from has them ----
+# (Another disc of the same version, 27.1, has a folder of its own: kept Macs lie over either.)
+if [ -z "${FOLDER:-}" ]; then
+  if [ -z "$STATE" ] || [ -n "$ISO" ]; then
+    ISO="${ISO:-$RELEASES/$V/g4linux-$V.iso}"; [ -f "$ISO" ] || { echo "no $ISO" >&2; exit 2; }
+    ON=system; [ "$(basename "$ISO")" = "g4linux-$V.iso" ] || ON="system-$(basename "$ISO" .iso)"
+    WHICH=$(stat -c '%s %Y' "$ISO")
+  fi
+  if [ -n "$STATE" ]; then
+    from="$D/states/$STATE.from"; on='' its=''; [ ! -f "$from" ] || read -r on its < "$from"
+    [ -n "$its" ] || { echo "$from doesn't say which disc $STATE was made from. If it was the one in $D/system: echo \"system \$(cat $D/system.from)\" > $from" >&2; exit 2; }
+    [ -z "$ISO" ] || [ "$ON $WHICH" = "$on $its" ] || { echo "$STATE was made from another disc than $ISO, the one in $D/$on: leave the disc out, and that one is taken" >&2; exit 2; }
+    [ -n "$ISO" ] || { [ -d "$D/$on/etc" ] && [ "$(cat "$D/$on.from" 2>/dev/null)" = "$its" ]; } || { echo "the disc that $STATE was made from isn't in $D/$on any more: name the disc, and it's unpacked again" >&2; exit 2; }
+    ON=$on WHICH=$its
+  fi
+fi
 
 # ---- The server: this update and every release before it, laid out as GitHub's are ----
 mkdir -p "$W"
@@ -112,23 +131,21 @@ down() {
   kill $server 2>/dev/null; chroot_umount "$T" 2>/dev/null; mountpoint -q "$T" && sudo umount "$T"; mountpoint -q "$R/disc" && sudo umount "$R/disc"
   # (Kept only if it passed, and once nothing is mounted over it any more.)
   if [ -n "$KEEP" ] && [ "$fail" = 0 ] && [ "$pass" -gt 0 ] && [ ! -e "$D/states/$KEEP" ] && ! grep -q " $T" /proc/self/mounts; then
-    mkdir -p "$D/states" && sudo mv -T "$R/changes" "$D/states/$KEEP" && echo "kept as $KEEP"; fi
+    mkdir -p "$D/states" && echo "$ON $WHICH" > "$D/states/$KEEP.from" && sudo mv -T "$R/changes" "$D/states/$KEEP" && echo "kept as $KEEP"; fi
   if grep -q " $R/" /proc/self/mounts; then echo "still mounted, left as it is: $R"
   else case "$R" in "$WORK"/update-from-disc/run.??????) sudo rm -rf --one-file-system "$R" ;; esac; fi
 }
 trap down EXIT
 # (Unpacked once for each disc: 2.7 GB. The VM's kernel can't read it where it is: xz with PowerPC's filter.)
-which=$(stat -c '%s %Y' "$ISO")
-# (Another disc of the same version, 27.1, has a folder of its own: kept Macs lie over the first one's.)
-SYS="$D/system"; [ "$(basename "$ISO")" = "g4linux-$V.iso" ] || SYS="$D/system-$(basename "$ISO" .iso)"
+SYS="$D/$ON"
 # (One at a time: two of these side by side use the same unpacked disc, and the first unpacks it.)
 exec 7> "$SYS.lock"; flock 7
-if [ ! -d "$SYS/etc" ] || [ "$(cat "$SYS.from" 2>/dev/null)" != "$which" ]; then
+if [ ! -d "$SYS/etc" ] || [ "$(cat "$SYS.from" 2>/dev/null)" != "$WHICH" ]; then
   sudo rm -rf --one-file-system "$SYS" "$SYS.from"
   sudo mount -o loop,ro "$ISO" "$R/disc" || exit 2
   sfs=$(find "$R/disc" -name '*.sfs' -o -name '*.squashfs' | head -1); [ -n "$sfs" ] || { echo "no system on $ISO" >&2; exit 2; }
   sudo unsquashfs -no-progress -d "$SYS" "$sfs" > "$W/unpack.txt" 2>&1 || { tail -3 "$W/unpack.txt"; exit 2; }
-  echo "$which" > "$SYS.from"; sudo umount "$R/disc"
+  echo "$WHICH" > "$SYS.from"; sudo umount "$R/disc"
 fi
 exec 7>&-
 sudo mount -t overlay overlay -o "lowerdir=${STATE:+$D/states/$STATE:}$SYS,upperdir=$R/changes,workdir=$R/scratch" "$T" || exit 2

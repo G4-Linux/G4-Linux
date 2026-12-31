@@ -1,0 +1,1288 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""g4-update-image: an update put in place as one image, not package by package.
+
+  g4-update-image fits LIST PACKAGES        whether this Mac is in the state the image was made for, and has the room
+  g4-update-image apply LIST DATA PACKAGES  puts it in place, if it is
+  g4-update-image finish                    after a power cut, at the next start: finishes what had begun, or takes it back
+  g4-update-image waits                     whether one waits for the next start (0: nothing else may be installed until then). One that is still
+                                            there after a start is dealt with now: whatever is wrong with it, it's in nobody's way for good
+  g4-update-image again PACKAGES            of one that couldn't be finished: what Portage has to install once more, though it's there
+
+For a Mac with more packages Portage itself is asked, which takes a minute or two: G4_EMERGE has g4-update's options for it. "fits" says then what the
+answer was for, and "apply" takes that as G4_ASKED: Portage isn't asked twice, and if something changed in between it's its work.
+
+LIST and DATA are a release's (forge/update-image.py makes them). g4-update has checked LIST's signature;
+DATA is checked here, by LIST. PACKAGES is the release's own list of packages (g4-index has checked it).
+
+What it does, in this order:
+  1. Looks whether this Mac is in exactly the state the image was made for: the same packages, those it replaces also by their
+     build, every file it changes, by its contents (settings too), what Portage's own settings say of packages, and
+     that Portage would install exactly these (g4-update-needs). If anything is another way, or isn't sure, it ends
+     with 3 and has changed nothing: then it's Portage's work, as ever.
+     More packages, as from the App Store, are all right only if it's sure that the update is the same with them (Plan.more).
+  2. Writes all the new files under new names, on the same file system, and has them written to the disk. Until
+     then a power cut leaves the old system, and "finish" clears up.
+  3. Writes down every step that's left (the journal: renames, removals, the database's entries), and takes them. After
+     a power cut "finish" goes on from there: each step can be taken twice. (g4-update-boot runs it at the next start.)
+     Then a new kernel comes into GRUB's menu, and only once GRUB sees both on the disk do the older ones go: at any moment
+     what the menu starts by itself is there, whole. If the menu can't be made, it stays as it is, and so do its kernels.
+     Should that not be possible (the journal is damaged, a step fails), it's left to Portage: the files come before the
+     database's entries, so what has an old entry is still to be updated for Portage, and "again" names the rest.
+     Only a full disk isn't a reason: then it waits for room, at each start and whenever an update is asked for. (Settings that the owner changes
+     meanwhile stay as they are: the new ones are put beside them.)
+  4. Makes the system's lists again (libraries, icons, GRUB's menu...), each once, then what g4-update does after any
+     update: G4 Linux's settings, those a release moves, and which update this Mac has now.
+
+Ends with 0: done. 3: not for this Mac, or something is being installed at this moment. 4: it couldn't (no room, a damaged
+download), nothing is changed. 5: it has begun and couldn't finish: "finish" goes on. 6: the same, as there's no room.
+"""
+import base64
+import contextlib
+import ctypes
+import errno
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import time
+
+FORMAT = 1
+# What the journal is like. An image may bring a later g4-update-image, and if the power goes then, that one finishes what the one before it wrote. So this goes
+# up with whatever would make it do that wrongly, or not at all: a step (take), a word of it, a state, a key, a list (LISTS) or a kind of name in HOME that
+# means something else than before, or isn't known any more. Something new needs no other number, as long as a journal without it is finished as before.
+# With a new number the ones before it still have to be known here, or whoever is cut off just then gets the whole update once more. One that isn't known:
+# nothing of it is done, the log says so, and it's Portage's. update-image-small.py keeps a journal of each number ("kept"), and finishes it.
+JOURNAL = 1
+VDB = "/var/db/pkg"
+HOME = "/var/lib/g4linux/image"                     # the new files, the journal
+COUNTER = "/var/cache/edb/counter"
+AGAIN = "/var/lib/g4linux/image-packages"            # of one that couldn't be finished: its packages, for Portage
+REMEMBERED = "/var/lib/portage/config"              # which new settings files Portage has shown already
+DOWNLOADED = "/var/cache/g4linux/update/image"       # where g4-update puts an image that it fetches
+MENU = "/boot/grub/grub.cfg"
+KERNELS = ("sys-kernel/g4linux-kernel", "sys-kernel/g4linux-kernel-smp")
+CHOICES = ("make.conf", "profile", "sets", "package.use", "package.mask", "package.unmask", "package.accept_keywords")     # of /etc/portage: what decides which packages
+VERSION = re.compile(r"^([^-].*?)-(\d[^-]*(?:-r\d+)?)$")
+SPARE = 8 << 20
+ROOM = 64 << 20                                     # to be left free
+STARTS = 5                                          # so many that never came to an end of it: it isn't tried again
+STARTS_LISTS = 9                                    # ... with every file in its place already, and only lists and settings to be made
+PROGRESS = "/run/g4linux/update-progress"           # how far it is, for g4-splash (see g4-major)
+
+
+class Not(Exception):
+    """This Mac isn't one the image is for."""
+
+
+class Cannot(Exception):
+    """It is, but it doesn't work here. Nothing is changed."""
+
+
+def word(path):
+    try:
+        with open(path, errors="surrogateescape") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def look(path):
+    try:
+        return os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def md5(path):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "md5").hexdigest()
+
+
+def holds(path):
+    """What's there, in a word: a file's MD5, where a link leads. None: nothing."""
+    s = look(path)
+    return s and (md5(path) if stat.S_ISREG(s.st_mode) else f"-> {os.readlink(path)}" if stat.S_ISLNK(s.st_mode) else "another kind of thing")
+
+
+def flush():
+    """All that was written to the disk's file system is on the disk."""
+    fd = os.open("/var/lib/g4linux", os.O_RDONLY)
+    try:
+        if ctypes.CDLL(None, use_errno=True).syncfs(fd):
+            raise OSError(ctypes.get_errno(), "syncfs")
+    finally:
+        os.close(fd)
+
+
+def unpacked(path):
+    """What reads a file packed with zstd."""
+    try:
+        from compression import zstd
+        return zstd.open(path, "rb")
+    except ImportError:
+        return subprocess.Popen(["zstd", "-dcq", path], stdout=subprocess.PIPE).stdout
+
+
+def replace(path, text):
+    """A small file, written anew: the old one or the new one is there, never half of it."""
+    s = look(path)
+    with open(path + ".g4-new", "w", errors="surrogateescape") as f:
+        f.write(text)
+        os.fchmod(f.fileno(), stat.S_IMODE(s.st_mode) if s else 0o644)
+        os.fchown(f.fileno(), *((s.st_uid, s.st_gid) if s else (0, 0)))
+        f.flush()
+        os.fsync(f.fileno())
+    os.rename(path + ".g4-new", path)
+
+
+def read_list(path):
+    with unpacked(path) as f:
+        d = json.load(f)
+    if d.get("format") != FORMAT:
+        raise Not("another kind of image")
+    if os.path.basename(path) != f"image-{d['release']}-u{d['revision']}-from-u{d['from']}-{d['flavour']}.list":
+        raise Not("the image is for another update than its name says")
+    # (It's signed, and forge/update-image.py writes no others: only plain paths are ever written to.)
+    paths = [e["path"] for e in d["files"] + d["going"]] + [e[0] for e in d["dirs"]] + d["folders"] + [*d["links"], *d["links"].values()]
+    names = [e["package"] for e in d["entries"]] + [p["old"] for p in d["packages"] + d["gone"] if p["old"]]
+    odd = [p for p in paths if not p.startswith("/") or p.startswith("//") or p == "/" or os.path.normpath(p) != p or not p.isprintable()]
+    odd += [n for n in names if not re.fullmatch(r"[\w+-][\w+.-]*/[\w+-][\w+.-]*", n)] + [f["name"] for e in d["entries"] for f in e["files"] if not re.fullmatch(r"[\w+-][\w+.-]*", f["name"])]
+    if odd:
+        raise Not(f"the image has an odd name in it: {odd[0]!r}")
+    return d
+
+
+def mounts():
+    """Where something is mounted, be it a folder of the same disk: a file can't be renamed from one of these to another."""
+    with open("/proc/self/mountinfo", errors="surrogateescape") as f:
+        return {re.sub(r"\\(\d{3})", lambda m: chr(int(m[1], 8)), l.split()[4]) for l in f}
+
+
+def choices(root=""):
+    """What /etc/portage says of packages: {file: MD5}"""
+    out, at = {}, f"{root}/etc/portage"
+    for c in CHOICES:
+        for d, _, files in os.walk(f"{at}/{c}"):
+            out |= {os.path.relpath(f"{d}/{f}", at): md5(f"{d}/{f}") for f in files if os.path.isfile(f"{d}/{f}")}
+        if os.path.isfile(f"{at}/{c}"):
+            out[c] = md5(f"{at}/{c}")
+    return out
+
+
+def contents(cpv):
+    """An installed package's files: [(kind, path)]"""
+    out = []
+    for l in word(f"{VDB}/{cpv}/CONTENTS").splitlines():
+        kind, rest = l.split(" ", 1)
+        out.append((kind, rest.rsplit(" ", 2)[0] if kind == "obj" else rest.split(" -> ")[0] if kind == "sym" else rest))
+    return out
+
+
+# ---- Portage's rules for settings files (CONFIG_PROTECT) ----
+def remembered():
+    return {w[0]: w[1:] for l in word(REMEMBERED).splitlines() if (w := l.split()) and not w[0].startswith("#")}
+
+
+class Settings:
+    def __init__(self):
+        self._dirs = None
+        self.remembered = remembered()
+        self.before = dict(self.remembered)
+
+    def protected(self, path):
+        """Asked only for a file that isn't as it was brought: portageq takes some seconds on a G4."""
+        if self._dirs is None:
+            said = subprocess.run(["portageq", "envvar", "CONFIG_PROTECT", "CONFIG_PROTECT_MASK"], capture_output=True, text=True).stdout.split("\n")
+            if not said[0].split():
+                raise Not("Portage doesn't say which folders have settings")
+            self._dirs = said[0].split(), " ".join(said[1:]).split()
+        longest = lambda ds: max((len(d.rstrip("/")) for d in ds if path == d.rstrip("/") or path.startswith(d.rstrip("/") + "/")), default=0)
+        return longest(self._dirs[0]) > longest(self._dirs[1])
+
+    @staticmethod
+    def beside(path, new):
+        """._cfg0000_NAME, or the last one there is if it's this very file."""
+        d, n = os.path.split(path)
+        there = sorted(f for f in (os.listdir(d) if os.path.isdir(d) else ()) if re.fullmatch(r"\._cfg\d{4}_" + re.escape(n), f))
+        if there and os.path.isfile(f"{d}/{there[-1]}") and md5(f"{d}/{there[-1]}") == new:
+            return f"{d}/{there[-1]}"
+        return f"{d}/._cfg{int(there[-1][5:9]) + 1 if there else 0:04d}_{n}"
+
+
+# ---- 1. Whether it fits, and what there is to do ----
+class Plan:
+    def __init__(self, image, index):
+        self.image, self.settings = image, Settings()
+        self.write, self.steps = {}, []                 # the files by their new names; the journal's steps
+        self.seen = {}
+        self.packages(index)
+        self.files()
+        self.gone()
+        self.kernels()
+        self.asked = self.more(index) if self.extra else ""
+
+    def packages(self, index):
+        d = self.image
+        has = word("/etc/g4linux/revision") or "none"
+        if has != str(d["from"]) and not d["again"]:
+            raise Not(f"this Mac has update {has}, the image is for {d['from']}")
+        if word("/var/lib/portage/preserved_libs_registry") not in ("", "{}"):
+            raise Not("Portage keeps old libraries here")
+        at_work()
+        # If it's cut off, the next start has to finish it: by the service that does, as it knows of images, and is asked at a start.
+        if "g4-update-image finish" not in word("/etc/init.d/g4-update-boot") or not os.path.exists("/etc/runlevels/boot/g4-update-boot"):
+            raise Not("this Mac's start-up wouldn't finish one that is cut off")
+        # Whose a file is, is a number there: it must be the same one's here.
+        for what in ("users", "groups"):
+            here = dict(l.split(":")[:3:2] for l in reversed(word("/etc/passwd" if what == "users" else "/etc/group").splitlines()) if l.count(":") > 1)
+            if n := next((n for n, number in d[what].items() if here.get(n) != str(number)), None):
+                raise Not(f"{n} has another number here")
+        self.installed = {}
+        for cat in os.listdir(VDB):
+            if os.path.isdir(f"{VDB}/{cat}"):
+                for pf in os.listdir(f"{VDB}/{cat}"):
+                    if m := VERSION.match(pf):
+                        self.installed[f"{cat}/{pf}"] = f"{cat}/{m[1]}", word(f"{VDB}/{cat}/{pf}/SLOT").split("/")[0]
+        news = {p["new"] for p in d["packages"]}
+        for p in d["packages"] + d["gone"]:
+            old = p["old"]
+            if not old:
+                if p["new"] in self.installed:
+                    raise Not(f"{p['new']} is here already")
+                continue
+            if old not in self.installed or word(f"{VDB}/{old}/BUILD_TIME") != p["old_built"]:
+                raise Not(f"{old} isn't here, or another build of it")
+            paths = "\n".join(sorted(f"{k} {f}" for k, f in contents(old))).encode(errors="surrogateescape")
+            if hashlib.sha256(paths).hexdigest() != p["old_paths"]:
+                raise Not(f"{old} has other files here")
+        # None that's missing. (Kernels: each Mac keeps the one it runs, too.) For those there are more of, see more().
+        has, had = {f"{cp}:{slot}": c for c, (cp, slot) in self.installed.items() if cp not in KERNELS}, set(d["names"])
+        if fewer := sorted(had - has.keys()):
+            raise Not(f"{fewer[0]} isn't here")
+        self.extra = sorted(c for n, c in has.items() if n not in had)
+        said, says = d["choices"], choices()
+        if n := sorted(k for k in said.keys() | says.keys() if said.get(k) != says.get(k)):
+            raise Not(f"/etc/portage/{n[0]} is another one here")
+        if d["again"]:
+            return
+        # What Portage would install, by the rules it goes by: these packages, no others.
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.realpath(__file__)), "g4-update-needs"), index, "--list"],
+                           capture_output=True, text=True)
+        needs = {l for l in r.stdout.splitlines() if "/" in l and "=" not in l}
+        if r.returncode or needs != news:
+            raise Not("this Mac needs other packages: " + " ".join(sorted(needs ^ news)[:5]))
+
+    def see(self, path):
+        """What's there. Until the new files are unpacked it may be changed, so it's looked at once more then (unchanged)."""
+        s = look(path)
+        self.seen.setdefault(path, self.mark(s))
+        return s
+
+    @staticmethod
+    def mark(s):
+        return s and (s.st_ino, s.st_mode, s.st_uid, s.st_gid, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+
+    def unchanged(self):
+        at_work()                                                   # (from here on who wants to begin sees that one is being put in place: see waits)
+        for path, was in self.seen.items():
+            if self.mark(look(path)) != was:
+                raise Not(f"{path} was changed as the update was unpacked")
+
+    def mount(self, path):
+        while path not in self.mounts and path != "/":
+            path = os.path.dirname(path)
+        return path
+
+    def same_disk(self, path):
+        """Its folder (or the nearest there is) is on the file system the new files are written to, and no link leads elsewhere."""
+        if path in self.mounts:
+            raise Not(f"{path} is mounted here")
+        d = folder = os.path.dirname(path)
+        if folder in self.disks:
+            return
+        while not (s := look(d)):
+            d = os.path.dirname(d)
+        if os.path.realpath(d) != d:
+            raise Not(f"{d} is somewhere else here")
+        if not stat.S_ISDIR(s.st_mode):
+            raise Not(f"{d} is no folder here")
+        if s.st_dev != self.disk or self.mount(d) != self.mount("/var/lib/g4linux"):
+            raise Not(f"{d} is on another disk")
+        self.disks.add(folder)
+
+    def files(self):
+        self.disk = os.stat("/var/lib/g4linux").st_dev
+        self.disks, self.mounts = set(), mounts()
+        d = self.image
+        for e in d["entries"]:
+            self.same_disk(f"{VDB}/{e['package']}")
+        for path, to in d["links"].items():
+            if os.path.realpath(path) != to:
+                raise Not(f"{path} doesn't lead to {to} here")
+        # All the folders the files are in. (One that's there stays as it is, as with Portage. Any may be missing: the discs leave some out.)
+        folders = {"/"}
+        for path, mode, uid, gid in d["dirs"]:
+            folders.add(path)
+            s = look(path)
+            if s and not stat.S_ISDIR(s.st_mode):
+                raise Not(f"{path} is no folder here")
+            if not s:
+                self.same_disk(path)
+                self.see(path)
+                self.steps.append(["dir", path, mode, uid, gid])
+        if n := next((p for p in [*folders, *(e["path"] for e in d["files"])] if os.path.dirname(p) not in folders), None):
+            raise Not(f"the image doesn't say what folder {n} is in")
+        renames, times, links = [], [], {}
+        for i, e in enumerate(d["files"]):
+            path = e["path"]
+            self.same_disk(path)
+            s = self.see(path)
+            # (Manuals and the like aren't on every Mac, as the discs leave some out: that says nothing. Settings that are gone do.)
+            if not s and e["there"] and self.settings.protected(path):
+                raise Not(f"{path} was taken away here")
+            if e["kind"] == "l":
+                if s and not (stat.S_ISLNK(s.st_mode) and os.readlink(path) in e["was"]):
+                    raise Not(f"{path} is another one here")
+                self.write[f"l{i}"] = e
+                renames.append(["ren", f"l{i}", path, s and f"-> {os.readlink(path)}"])
+                continue
+            now = None
+            if s:
+                if not stat.S_ISREG(s.st_mode):
+                    raise Not(f"{path} is no file here")
+                now = md5(path)
+                if now not in e["was"]:                             # (as the package brought it, or as G4 Linux sets it itself)
+                    raise Not(f"{path} was changed here")
+            as_it_was = now is not None and (now == e["old"] or now in e["was"] and now != e["md5"] and not self.settings.protected(path))
+            to = path
+            if e.get("keep") and not s and "n" in e:                # (what a disc leaves out: forge/update-image.py, NOT_ON_DISCS)
+                self.write[f"n{e['n']}"] = e
+                renames.append(["ren", f"n{e['n']}", path, None])
+                continue
+            if e.get("keep"):
+                if now != e["md5"]:
+                    raise Not(f"{path} isn't here, or was changed")
+                if s.st_mtime_ns != e["time"] and s.st_nlink > 1:   # (it has another name here, which keeps its time: a copy takes this one's place)
+                    self.write[f"k{i}"] = e
+                    renames.append(["ren", f"k{i}", path, now])
+                elif s.st_mtime_ns != e["time"]:
+                    times.append(["time", path, e["time"], now])
+                continue
+            if now is None:
+                if e["had"] and self.settings.protected(path):
+                    to = self.settings.beside(path, e["md5"])       # (G4 Linux took it away itself: the new one is only offered)
+            elif not as_it_was:
+                if self.settings.protected(path) if now == e["md5"] else True:
+                    if now != e["md5"] and self.settings.remembered.get(path, [None])[0] == e["md5"]:
+                        continue                                    # (offered before)
+                    self.settings.remembered[path] = [e["md5"]]
+                    if now != e["md5"]:
+                        to = self.settings.beside(path, e["md5"])
+            if to != path:
+                now = holds(to) if self.see(to) else None
+            if to == path and now == e["md5"] and s.st_nlink == 1 and not d["again"] and "same" not in e and "linked" not in e and (stat.S_IMODE(s.st_mode), s.st_uid, s.st_gid) == (e["mode"], e["uid"], e["gid"]) and "x" not in e:
+                times.append(["time", path, e["time"], now])
+                continue
+            if "same" in e:
+                if e["same"] not in links or to != path:
+                    raise Not(f"{path} and {e['same']} are one file, and were changed here")
+                self.write[f"s{i}"] = e | {"of": links[e["same"]]}
+                renames.append(["ren", f"s{i}", to, now])
+                continue
+            links[path] = f"n{e['n']}"
+            self.write[f"n{e['n']}"] = e
+            renames.append(["ren", f"n{e['n']}", to, now])
+        # Libraries before the programs that use them; the rest after those. And each file before a link to it: whenever it's cut off, what the
+        # start and "finish" itself use can be loaded.
+        def when(step):
+            _, name, path, _ = step
+            library, link = bool(re.search(r"\.so(\.|$)", path)), name[0] == "l"
+            return (1 if link else 0) if library else 4 if link else 2 if re.match(r"/usr/(bin|libexec|lib)/", path) else 3
+        renames.sort(key=when)
+        self.steps += renames + times
+
+    def gone(self):
+        for g in self.image["going"]:
+            path = g["path"]
+            self.same_disk(path)
+            s = self.see(path)
+            self.settings.remembered.pop(path, None)
+            if not s:
+                continue
+            now = os.readlink(path) if stat.S_ISLNK(s.st_mode) else md5(path) if stat.S_ISREG(s.st_mode) else None
+            if stat.S_ISLNK(s.st_mode) != (g["kind"] == "l") or now not in g["was"]:
+                raise Not(f"{path} was changed here")
+            if (now != g["was"][0] or int(s.st_mtime) != g["time"]) and self.settings.protected(path):
+                continue                                            # (settings that G4 Linux sets itself stay, as Portage has it)
+            self.steps.append(["del", path, f"-> {now}" if g["kind"] == "l" else now])
+        self.steps += [["rmdir", p] for p in self.image["folders"]]
+
+    def kernels(self):
+        """Older kernels go, as with Portage's clean-up: all but the new one, and those the world file names by slot (the one that runs)."""
+        world = set(word("/var/lib/portage/world").split())
+        new = self.image["kernel"]
+        here = [(c, cp, slot) for c, (cp, slot) in self.installed.items() if cp in KERNELS]
+        number = lambda c: [int(n) for n in re.findall(r"\d+", c.rsplit("/", 1)[1])]
+        self.old = []
+        for cpv, cp, slot in sorted(here):
+            newest = new["package"] if new and new["package"].startswith(cp + "-" + slot[:1]) else max((c for c, p, _ in here if p == cp), key=number)
+            if f"{cp}:{slot}" in world or cp in world and cpv == newest:
+                continue
+            ours = {e["path"] for e in self.image["files"]}
+            # (Its modules stay, as Portage has it: g4-setup --update takes those of kernels that are gone.)
+            files = [(k, os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p))) for k, p in contents(cpv)]
+            files = [(k, p) for k, p in files if not p.startswith("/usr/lib/modules/")]
+            # (Not among the other steps: they come after GRUB's menu, see old_kernels.)
+            steps = []
+            for kind, path in files:
+                if kind in ("obj", "sym") and path not in ours and self.see(path):
+                    self.same_disk(path)
+                    steps.append(["del", path])
+            steps += [["rmdir", p] for p in sorted((p for k, p in files if k == "dir"), reverse=True)] + [["unentry", cpv]]
+            self.old.append({"package": cpv, "names": [p.removeprefix("/boot/vmlinux-") for k, p in files if p.startswith("/boot/vmlinux-")], "steps": steps})
+
+    def more(self, index):
+        """For a Mac with packages the image doesn't know, as from the App Store: what makes sure that it ends as by Portage.
+        (The lists that they share with others, of icons, programs, kinds of files and libraries, are never in an image: each Mac makes its own.)"""
+        d, folders = self.image, {}
+        def real(path):
+            at, name = os.path.split(path)
+            if at not in folders:
+                folders[at] = os.path.realpath(at)
+            return os.path.join(folders[at], name)
+        ours = {e["path"] for e in d["files"] + d["going"]}
+        for c in self.extra:
+            files = [(k, real(p)) for k, p in contents(c)]
+            # Each file is one package's.
+            if both := next((p for k, p in files if k != "dir" and p in ours), None):
+                raise Not(f"{both} is {c}'s here")
+            # No library goes that it uses, by its name (Portage would keep that one), and no package that it asks for.
+            uses = {n for l in word(f"{VDB}/{c}/NEEDED.ELF.2").splitlines() for n in l.split(";")[4].split(",")}
+            uses |= set(word(f"{VDB}/{c}/REQUIRES").split())
+            if n := sorted(uses & set(d["libraries_go"])):
+                raise Not(f"{c} uses {n[0]}, which goes")
+            if not look(f"{VDB}/{c}/NEEDED.ELF.2") and any(k == "obj" and is_program(p) for k, p in files):
+                raise Not(f"it isn't said which libraries {c} uses")
+            asks = " ".join(word(f"{VDB}/{c}/{k}") for k in ("RDEPEND", "PDEPEND", "IDEPEND"))
+            if n := next((n for n in d["needed"] if re.search(re.escape(n) + r"(?![\w+])(?!-[a-zA-Z])", asks)), None):
+                raise Not(f"{c} asks for {n}, which goes or changes")
+        # What Portage would do here, by its own word: install exactly these packages, of these builds, and take away none but those that go.
+        now = self.state()
+        if asked := os.environ.get("G4_ASKED"):
+            if asked != now:
+                raise Not("the packages here have changed since Portage was asked")
+            return now
+        if "G4_EMERGE" not in os.environ:
+            raise Not(f"{self.extra[0]} is more than the image is for, and Portage isn't asked")
+        said = portage("--update", "--deep", "--newuse", "--with-bdeps=n", *os.environ["G4_EMERGE"].split(), "@world")
+        would, odd = set(), None
+        for l in said.splitlines():
+            if m := re.match(r"\[(\w+)[^\]]*\] +([^\s:]+)", l):
+                would.add(m[2])
+                odd = odd or (l if m[1] != "binary" else None)
+        # (It names a build by its number, the release's list has when each was built, and the image which those are.)
+        built, news = {e["package"]: e["built"] for e in d["entries"]}, set()
+        for b in word(index).split("\n\n"):
+            e = dict(l.split(": ", 1) for l in b.splitlines() if ": " in l)
+            if e.get("CPV") in built and e.get("BUILD_TIME") == built[e["CPV"]]:
+                news.add(e["CPV"] + (f"-{e['BUILD_ID']}" if e.get("BUILD_ID") else ""))
+        if odd or would != news or len(news) != len(built):
+            raise Not(f"with what's here Portage would do something else: {odd or ' '.join(sorted(would ^ news)[:5])}")
+        said = portage("--depclean", "--with-bdeps=n")
+        going = {w.lstrip("=") for l in said.splitlines() if l.startswith("All selected packages:") for w in l.split()[3:]}
+        if not re.search(r"^(All selected packages:|>>> No packages selected for removal)", said, re.M) or going - {p["old"] for p in d["gone"]} - {k["package"] for k in self.old}:
+            raise Not(f"Portage would take away {' '.join(sorted(going)[:5]) or 'something else'}")
+        return now
+
+    def state(self):
+        """Which packages are here, by their count too, which of them were asked for, and for which image that is."""
+        have = sorted(f"{c} {word(f'{VDB}/{c}/COUNTER')}" for c in self.installed)
+        return hashlib.sha256("\n".join([*have, word("/var/lib/portage/world"), self.image["data"]["sha256"]]).encode()).hexdigest()
+
+
+def at_work():
+    """An emerge that runs, or a "g4 install" that's about to: it goes by the packages as they are now, but has Portage's lock only while it puts something in its place."""
+    here, names = os.stat("/"), {b"emerge", b"ebuild"}
+    for p in os.listdir("/proc"):
+        try:
+            if p.isdigit() and os.path.samestat(os.stat(f"/proc/{p}/root"), here):
+                with open(f"/proc/{p}/cmdline", "rb") as f:
+                    args = [os.path.basename(a) for a in f.read().split(b"\0")[:8]]
+                if names.intersection(args) or b"g4" in args and {b"install", b"remove"}.intersection(args):
+                    raise Not("something is being installed or removed")
+        except OSError:                                             # (it has ended)
+            pass
+
+
+def is_program(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def portage(*args):
+    r = subprocess.run(["emerge", "--pretend", "--ask=n", "--color=n", "--nospinner", *args], capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
+    if r.returncode:
+        raise Not(f"Portage ended with {r.returncode} when it was asked")
+    return r.stdout
+
+
+# ---- 2. The new files, under new names ----
+def room(plan, more=0):
+    disk = os.statvfs("/var/lib/g4linux")
+    sizes = [e["size"] for name, e in plan.write.items() if name[0] in "nk"] + [f["size"] for e in plan.image["entries"] for f in e["files"]]
+    need = sum((n + disk.f_frsize - 1) // disk.f_frsize * disk.f_frsize for n in sizes)
+    if disk.f_bavail * disk.f_frsize < need + more + SPARE + ROOM or disk.f_files and disk.f_favail < len(sizes) + 1000:
+        raise Cannot("there isn't enough room on the disk")
+
+
+def stamp(entry, tick):
+    """An entry's metadata file has most of it once more, for speed. Portage takes it only if it names the last change of the
+    entry's folder, so that's written into it, and this Mac's count, once all is there. (Not a kind known here: Portage reads the rest.)"""
+    f = entry + "/metadata"
+    if not look(f):
+        return
+    with open(f, encoding="utf-8", errors="surrogateescape") as m:
+        lines = [l for l in m if not l.startswith("#dir_mtime=")]
+    lines = [f"COUNTER={tick}\n" if l.startswith("COUNTER=") else l for l in lines]
+    if lines[:1] == ["#format=1\n"]:
+        lines.append(f"#dir_mtime={os.stat(entry).st_mtime_ns}\n")
+    with open(f, "w", encoding="utf-8", errors="surrogateescape") as m:
+        m.writelines(lines)
+
+
+def stage(plan, data):
+    d, info = plan.image, plan.image["data"]
+    if os.path.getsize(data) != info["size"]:
+        raise Cannot("the image isn't whole")
+    with open(data, "rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != info["sha256"]:
+            raise Cannot("the image isn't the one its list names")
+    room(plan)
+    clear()
+    os.makedirs(HOME + "/new", 0o700)
+    os.chmod(HOME, 0o700)
+    fd = os.open(HOME + "/spare", os.O_CREAT | os.O_WRONLY, 0o600)          # (given back if the disk is full while the files change places)
+    try:
+        os.posix_fallocate(fd, 0, SPARE)
+    finally:
+        os.close(fd)
+
+    def put(name, size, mode, uid, gid, time, x=None, source=None):
+        fd = os.open(f"{HOME}/{name}", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            while size:
+                b = source.read(min(size, 1 << 18))
+                if not b:
+                    raise Cannot("the image ends too early")
+                size -= len(b)
+                b = memoryview(b)
+                while b:
+                    b = b[os.write(fd, b):]
+            os.fchown(fd, uid, gid)
+            os.fchmod(fd, mode)
+            for k, v in (x or {}).items():
+                os.setxattr(fd, k, base64.b64decode(v))
+            os.utime(fd, ns=(time, time))
+        finally:
+            os.close(fd)
+
+    tick = int(word(COUNTER) or 0)
+    for c in plan.installed:
+        tick = max(tick, int(word(f"{VDB}/{c}/COUNTER") or 0))
+    with unpacked(data) as src:
+        for e in sorted((e for e in d["files"] if "n" in e), key=lambda e: e["n"]):
+            name = f"n{e['n']}"
+            if name in plan.write:
+                put(f"new/{name}", e["size"], e["mode"], e["uid"], e["gid"], e["time"], e.get("x"), src)
+            else:
+                left = e["size"]
+                while left:
+                    b = src.read(min(left, 1 << 18))
+                    if not b:
+                        raise Cannot("the image ends too early")
+                    left -= len(b)
+        for i, e in enumerate(d["entries"]):
+            os.mkdir(f"{HOME}/new/d{i}", 0o700)
+            for f in e["files"]:
+                put(f"new/d{i}/{f['name']}", f["size"], f["mode"], f["uid"], f["gid"], f["time"], source=src)
+            tick += 1
+            with open(f"{HOME}/new/d{i}/COUNTER", "w") as f:
+                f.write(str(tick))
+            stamp(f"{HOME}/new/d{i}", tick)
+            os.chown(f"{HOME}/new/d{i}", e["uid"], e["gid"])
+            os.chmod(f"{HOME}/new/d{i}", e["mode"])
+        if src.read(1):
+            raise Cannot("the image has more in it than its list says")
+    for name, e in plan.write.items():
+        if name[0] == "l":
+            os.symlink(e["to"], f"{HOME}/new/{name}")
+            os.chown(f"{HOME}/new/{name}", e["uid"], e["gid"], follow_symlinks=False)
+            os.utime(f"{HOME}/new/{name}", ns=(e["time"], e["time"]), follow_symlinks=False)
+        elif name[0] == "k":
+            with open(e["path"], "rb") as f:
+                put(f"new/{name}", e["size"], e["mode"], e["uid"], e["gid"], e["time"], e.get("x"), f)
+        elif name[0] == "s":
+            os.link(f"{HOME}/new/{e['of']}", f"{HOME}/new/{name}")
+
+    with open(HOME + "/packages", "w") as f:            # (for give_up, beside the journal: that one may be what's damaged)
+        f.write("".join(f"{e['package']}\n" for e in d["entries"]))
+    with open(HOME + "/tries", "w") as f:
+        f.write("0")
+
+    # The database's entries, and what Portage counts and remembers.
+    steps = plan.steps
+    olds = [p["old"] for p in d["packages"] + d["gone"] if p["old"]]
+    for i, e in enumerate(d["entries"]):
+        steps.append(["entry", f"d{i}", e["package"]])
+    news = {e["package"] for e in d["entries"]}
+    steps += [["unentry", o] for o in olds if o not in news]
+    steps.append(["count", tick])
+    now, was = plan.settings.remembered, plan.settings.before
+    if now != was:
+        steps.append(["remember", {k: now.get(k) for k in now.keys() | was.keys() if now.get(k) != was.get(k)}])
+
+
+# ---- 3. The journal ----
+def write_journal(j, last=lambda: None):
+    """LAST: what's asked at the very last moment. (It raises something if there's to be no journal.)"""
+    text = json.dumps(j)
+    with open(HOME + "/journal.new", "w") as f:
+        f.write(f"{text}\n{hashlib.sha256(text.encode()).hexdigest()}\n")
+        f.flush()
+        os.fsync(f.fileno())
+    last()
+    os.rename(HOME + "/journal.new", HOME + "/journal")
+    fd = os.open(HOME, os.O_RDONLY)
+    os.fsync(fd)
+    os.close(fd)
+
+
+def read_journal():
+    with open(HOME + "/journal") as f:
+        text, _, sums = f.read().partition("\n")
+    if sums.strip() != hashlib.sha256(text.encode()).hexdigest():
+        raise ValueError("what is still to be done can't be read")
+    j = json.loads(text)
+    if j["format"] != JOURNAL:                          # (first of all: nothing else in it may be what it was)
+        raise ValueError(f"what is still to be done is written another way ({j['format']})")
+    return j
+
+
+def place():
+    """This very folder, on this very disk. (No clock is asked: a copy, as from a backup, is another file, which got its place and its last change as it was made.)"""
+    s = os.stat(HOME + "/packages")
+    return [s.st_ino, int(s.st_ctime)]
+
+
+def belongs(j):
+    """Raises something if what's still to be done isn't for this Mac as it is now."""
+    if j["place"] != place():
+        raise ValueError("it was begun somewhere else, or came back from a backup")
+    if (has := word("/etc/g4linux/revision")) not in (str(j["from"]), str(j["revision"])):
+        raise ValueError(f"it was from update {j['from']} to {j['revision']}, and this Mac has {has or 'none'} by now")
+    if (has := release()) != j["release"]:
+        raise ValueError(f"it was for release {j['release']}, and this Mac has {has or 'none'} by now")
+    # (As long as a package's new entry isn't there its old one is, unless somebody removed the package since: its files must not come back.)
+    for new, old in j["had"]:
+        if j["state"] == "steps" and look(f"{HOME}/new/{new}") and not look(f"{VDB}/{old}") and not look(f"{HOME}/old/{new}"):
+            raise ValueError(f"{old} was removed since")
+
+
+def release():
+    return next((m[1] for m in re.finditer(r"""^VERSION_ID=["']?([^"'\n]*)""", word("/etc/os-release"), re.M)), "")
+
+
+def this_start():
+    return word("/proc/sys/kernel/random/boot_id")
+
+
+def clear():
+    """The new files go; never those of an update that has begun to change places."""
+    shutil.rmtree(HOME + ".done", ignore_errors=True)
+    if not look(HOME + "/journal"):
+        shutil.rmtree(HOME, ignore_errors=True)
+
+
+def take(step):
+    """One step. It may have been taken before."""
+    what, rest = step[0], step[1:]
+    if what == "ren":
+        name, path, _ = rest
+        if look(f"{HOME}/new/{name}"):
+            old = None
+            if other_names(path):
+                old = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            os.makedirs(os.path.dirname(path), 0o755, exist_ok=True)       # (it's there. Unless somebody took it away while this waited.)
+            os.replace(f"{HOME}/new/{name}", path)
+            if old is not None:
+                os.fchmod(old, 0)
+                os.close(old)
+    elif what == "dir":
+        path, mode, uid, gid = rest
+        if not os.path.isdir(path):
+            os.makedirs(os.path.dirname(path), 0o755, exist_ok=True)
+            os.mkdir(path, 0o700)
+        os.chown(path, uid, gid)
+        os.chmod(path, mode)
+    elif what == "time":
+        path, time, _ = rest
+        if look(path):
+            os.utime(path, ns=(time, time))
+    elif what == "del":
+        if (s := look(rest[0])) and not stat.S_ISDIR(s.st_mode):
+            if other_names(rest[0]):
+                os.chmod(rest[0], 0)
+            os.unlink(rest[0])
+    elif what == "rmdir":
+        try:
+            os.rmdir(rest[0])
+        except OSError as e:
+            if e.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT, errno.ENOTDIR, errno.EBUSY):
+                raise
+    elif what == "entry":
+        name, cpv = rest
+        if look(f"{HOME}/new/{name}"):
+            if look(f"{VDB}/{cpv}"):                    # (the same version, built again. First a sign that it's we who take the old one: see belongs)
+                os.makedirs(f"{HOME}/old/{name}", 0o700, exist_ok=True)
+                unentry(cpv)
+            os.makedirs(f"{VDB}/{cpv.split('/')[0]}", 0o755, exist_ok=True)
+            os.rename(f"{HOME}/new/{name}", f"{VDB}/{cpv}")
+    elif what == "unentry":
+        unentry(rest[0])
+    elif what == "count":
+        if int(word(COUNTER) or 0) < rest[0]:
+            replace(COUNTER, str(rest[0]))
+    elif what == "remember":
+        have = remembered()
+        for path, md5s in rest[0].items():
+            if md5s:
+                have[path] = md5s
+            else:
+                have.pop(path, None)
+        replace(REMEMBERED, "".join(f"{k} {' '.join(v)}\n" for k, v in have.items()))
+    else:
+        raise OSError(errno.EINVAL, f"a step called {what}")
+
+
+def other_names(path):
+    """Whether a program that runs as root (or as another group) has a name elsewhere: that one must not stay such a program once this one is replaced.
+    (The previous system that g4-major keeps has files of its own for these.)"""
+    s = look(path)
+    return bool(s) and stat.S_ISREG(s.st_mode) and s.st_mode & 0o6000 and s.st_nlink > 1
+
+
+def unentry(cpv):
+    if look(f"{VDB}/{cpv}"):
+        shutil.rmtree(f"{VDB}/{cpv}")
+        try:
+            os.rmdir(f"{VDB}/{cpv.split('/')[0]}")
+        except OSError:
+            pass
+
+
+def owners(j):
+    """It has waited, for a start or for room: settings that were changed or taken away since stay as they are now, and the new ones are put beside them, as by Portage."""
+    settings, steps, offered = Settings(), [], {}
+    try:
+        settings.protected("/etc")
+    except (Not, OSError):                              # (Portage can't be asked)
+        settings._dirs = ["/etc"], []
+    left = lambda step: step[0] in ("time", "del") or step[0] == "ren" and look(f"{HOME}/new/{step[1]}")
+    for step in j["steps"]:
+        if left(step):
+            path = step[2] if step[0] == "ren" else step[1]
+            new = holds(f"{HOME}/new/{step[1]}") if step[0] == "ren" else None
+            if settings.protected(path) and holds(path) not in (step[-1], new):
+                if step[0] != "ren":
+                    continue
+                path = re.sub(r"/\._cfg\d{4}_([^/]*)$", r"/\1", path)
+                to = settings.beside(path, new)
+                if new[0] != "-":                       # (no link)
+                    offered[path] = [new]
+                step = ["ren", step[1], to, holds(to)]
+        steps.append(step)
+    j["steps"] = steps + [["remember", offered]] * bool(offered)
+
+
+def go_on(j, lock):
+    if j["state"] == "steps":
+        for n, step in enumerate(j["steps"]):
+            progress(0.05 + 0.45 * n / len(j["steps"]))
+            try:
+                take(step)
+            except OSError as e:
+                if e.errno != errno.ENOSPC or not look(HOME + "/spare"):
+                    raise
+                os.unlink(HOME + "/spare")
+                flush()
+                take(step)
+        flush()
+        if look(HOME + "/spare"):
+            os.unlink(HOME + "/spare")                  # (from here on it's for the lists)
+        j["state"], j["steps"] = "menu", []
+        write_journal(j)
+    if j["state"] == "menu":
+        progress(0.5)
+        j["state"] = "kernels" if new_kernel(j) else "lists"
+        j["unmade"] = j["state"] == "lists"
+        write_journal(j)
+    if j["state"] == "kernels":
+        old_kernels(j)
+        j["state"] = "lists"
+        write_journal(j)
+    for n, h in enumerate(j["lists"]):
+        progress(0.6 + 0.2 * n / len(j["lists"]))
+        make_list(h)
+    progress(0.8)
+    like_portage()
+    progress(0.85)
+    if not j["again"]:
+        # (Without Portage's lock: what belongs to a release may have Portage remove a package, migrate.d. All of this one's are in, and HOME says that it's at work.)
+        lock.let_go()
+        after()
+        lock.take(60)
+    # GRUB's menu couldn't be made: once more, now that the settings are as this update has them. If it still can't be, the Mac has all of the update, but not
+    # its number: g4-update says so, and the next one tries again.
+    if j["unmade"] and lock.held() and new_kernel(j):
+        old_kernels(j)
+        j["unmade"] = False
+    if not j["again"] and not j["unmade"]:
+        replace("/etc/g4linux/revision", f"{j['revision']}\n")
+    flush()
+    os.rename(HOME, HOME + ".done")
+    shutil.rmtree(HOME + ".done", ignore_errors=True)
+
+
+at_start = False                                    # (g4-update-boot asks: g4-splash shows it)
+
+
+def progress(part):
+    if at_start:
+        with contextlib.suppress(OSError):              # (it's only to look at)
+            os.makedirs(os.path.dirname(PROGRESS), exist_ok=True)
+            with open(PROGRESS + ".new", "w") as f:
+                f.write(f"{part:.3f} Finishing the update\n")
+            os.rename(PROGRESS + ".new", PROGRESS)
+
+
+def finish():
+    """What a start does about one that was cut off."""
+    if at_start:
+        shutil.rmtree(DOWNLOADED, ignore_errors=True)   # (nothing is being fetched now; and what's in HOME was unpacked from it)
+    if not look(HOME) and not look(HOME + ".done"):
+        return
+    lock = Lock()                                       # (while one is being put in place, there's nothing to finish)
+    try:
+        begun, only = look(HOME + "/journal"), look(HOME)
+        hold = only and at_work_on_it()
+        clear()
+        if begun:
+            tried = try_again()
+            try:
+                j = read_journal()
+                if tried >= (STARTS_LISTS if j["state"] == "lists" else STARTS):
+                    raise ValueError(f"{tried} starts never came to its end")
+                belongs(j)
+                if j["state"] == "steps":
+                    owners(j)
+                go_on(j, lock)
+                print("The update that was cut off is finished.")
+            except Exception as e:
+                if no_room(e):
+                    try_again(tried)
+                    raise
+                give_up(e)
+        elif only:
+            print("An update that had only begun was taken back.")
+    finally:
+        if at_start and look(PROGRESS):
+            os.unlink(PROGRESS)
+        lock.let_go()
+
+
+def at_work_on_it(how=fcntl.LOCK_EX):
+    """Holds the folder until this process ends, however it does: whoever puts what's in it in place does so. (Portage's lock says nothing: any emerge may have
+    it, and it's let go of before the end.)"""
+    fd = os.open(HOME, os.O_RDONLY)
+    for n in range(20, -1, -1):
+        try:
+            fcntl.flock(fd, how | fcntl.LOCK_NB)
+            return fd
+        except BlockingIOError:                         # (one that only looks, as "waits" does, is done at once)
+            if not n:
+                os.close(fd)
+                raise Not("an update is being installed")
+            time.sleep(0.05)
+
+
+def no_room(e):
+    return isinstance(e, OSError) and e.errno in (errno.ENOSPC, errno.EDQUOT)
+
+
+def try_again(n=None):
+    """How often it was begun and never came back from (a step that stops the Mac must not do so at each start): one more now, or N."""
+    try:
+        with open(HOME + "/tries", "r+b", buffering=0) as f:        # (one byte that's there already: it needs no room)
+            was = int(f.read(1))
+            f.seek(0)
+            f.write(b"%d" % min(was + 1 if n is None else n, 9))
+            os.fsync(f.fileno())
+            return was
+    except (OSError, ValueError):
+        return 0
+
+
+def give_up(why):
+    """It can't be finished: from here on it's Portage's, as an update that never was an image."""
+    try:
+        with open("/var/log/g4-update.log", "a") as f:
+            f.write(f"(an update as one image couldn't be finished: {type(why).__name__}: {why})\n")
+    except OSError:
+        pass
+    for f in (MENU + ".g4-new", MENU + ".g4-new.new"):
+        if look(f):
+            os.unlink(f)
+    replace(AGAIN, "".join(f"{l}\n" for l in word(HOME + "/packages").splitlines() if re.fullmatch(r"[\w+.-]+/[\w+.-]+", l)))
+    try:
+        os.unlink(HOME + "/journal")                    # (first: without it, whatever is left is only cleared away)
+    except OSError:
+        os.rename(HOME, HOME + ".done")
+    clear()
+    print("The update that was cut off can't be finished this way: Software Update does it package by package.")
+
+
+def again(index):
+    """Those of its packages that Portage takes for done: they have the build that the release's list names. (The others it updates itself.)"""
+    names, built = set(word(AGAIN).split()), {}
+    for b in word(index).split("\n\n"):
+        e = dict(l.split(": ", 1) for l in b.splitlines() if ": " in l)
+        built[e.get("CPV")] = e.get("BUILD_TIME")
+    return sorted(f"={c}" for c in names if built.get(c) and word(f"{VDB}/{c}/BUILD_TIME") == built[c])
+
+
+def waits():
+    """Whether one waits for the next start. If a start has been and it's still there (g4-update-boot didn't run, or there was no room), it's dealt with here."""
+    if not look(HOME):
+        return False
+    try:
+        here = read_journal()["start"] == this_start() != ""
+    except (OSError, ValueError, KeyError, TypeError):
+        here = False
+    if not here:
+        finish()
+        return False
+    os.close(at_work_on_it(fcntl.LOCK_SH))
+    return True
+
+
+# ---- 4. The system's lists ----
+# Each as the packages' own steps make it (forge/update-image.py has where each comes from).
+GRUB_DISK = r"""
+	if [[ -f /etc/default/grub ]] && ! grep -q 'g4linux\.root=' /etc/default/grub; then
+		new=$(mktemp /etc/default/grub.XXXXXX) && cp -p /etc/default/grub "$new" && { [[ -z $(tail -c 1 "$new") ]] || echo >> "$new"; } && cat >> "$new" <<-'EOF' &&
+# The disk of this system, whatever it is called today (added by a kernel update).
+GRUB_CMDLINE_LINUX="${GRUB_CMDLINE_LINUX:+$GRUB_CMDLINE_LINUX }g4linux.root=$(grub-probe --target=fs_uuid / 2>/dev/null || true)"
+EOF
+			sh -n "$new" 2> /dev/null && mv "$new" /etc/default/grub || { [[ -z $new ]] || rm -f "$new"; }
+	fi
+"""
+ICONS = r"""
+r=0
+for dir in /usr/share/icons/*; do
+	if [[ -f $dir/index.theme ]]; then gtk-update-icon-cache -qf "$dir" || r=1
+	elif [[ $(ls "$dir") = icon-theme.cache ]]; then rm "$dir/icon-theme.cache"; fi
+	[[ -n $(ls "$dir") ]] || rmdir "$dir"
+done
+exit $r
+"""
+PIXBUF = r"""
+c=/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache; t=$(mktemp "$c.XXXXXX") && gdk-pixbuf-query-loaders > "$t" && chmod 644 "$t" && mv -f "$t" "$c" || { rm -f "$t"; exit 1; }
+"""
+LISTS = {
+    "env": "env-update",
+    "libraries": "ldconfig -X",
+    "schemas": "glib-compile-schemas --allow-any-name /usr/share/glib-2.0/schemas",
+    "giomodules": "gio-querymodules /usr/lib/gio/modules",
+    "pixbuf": PIXBUF,
+    "immodules3": "GTK_IM_MODULE_FILE=/usr/lib/gtk-3.0/3.0.0/immodules.cache gtk-query-immodules-3.0 --update-cache",
+    "mime": "PKGSYSTEM_ENABLE_FSYNC=0 update-mime-database /usr/share/mime",
+    "desktop": "update-desktop-database -q /usr/share/applications",
+    "icons": ICONS,
+    "tmpfiles": "if command -v systemd-tmpfiles > /dev/null; then systemd-tmpfiles --create g4linux.conf; else tmpfiles --create g4linux.conf; fi",
+    "help": "rc-update add g4-help default",
+}
+AT_START = ("depmod", "grub")                           # a new kernel's, which come first: new_kernel
+
+
+def shell(text, **env):
+    # (Nothing here takes minutes. One that hangs must not hold up a start for ever.)
+    return subprocess.run(["timeout", "-k", "10", "900", "bash", "-c", text], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace",
+                          stdin=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C.UTF-8", **env})
+
+
+def last_words(r):
+    return (r.stderr.strip().splitlines() or [f"ended with {r.returncode}"])[-1]
+
+
+def make_list(name):
+    r = shell(LISTS[name])
+    if r.returncode:
+        print(f"({name}: {last_words(r)})")
+
+
+# ---- Kernels, and GRUB's menu ----
+# GRUB reads the disk's file system as it lies there: it doesn't look into the file system's own journal, where the last changes may be only so far.
+# A file that's there for Linux may not be for GRUB, and one that was deleted a second ago still is, though its place may already have
+# been given to another. So, in this order, each on the disk itself before the next begins:
+#   the new kernel's files, and its modules' list  ->  the menu with it, in one step  ->  the old kernels go  ->  the menu without them, in one step
+# Whenever the power goes, the menu GRUB reads starts by itself a kernel that is there, whole.
+def checkpoint(folder):
+    """All that was changed on this file system is where GRUB sees it."""
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        if ctypes.CDLL(None, use_errno=True).syncfs(fd):
+            raise OSError(ctypes.get_errno(), "syncfs")
+        # EXT4_IOC_CHECKPOINT. (Any other file system than ext4 doesn't know it: then that's all there is, as with Portage. ENODEV: it has no journal.)
+        fcntl.ioctl(fd, 0x8004662B if os.uname().machine.startswith("ppc") else 0x4004662B, struct.pack("I", 0))
+    except OSError as e:
+        if e.errno not in (errno.ENOTTY, errno.EOPNOTSUPP, errno.ENOSYS, errno.ENODEV):
+            raise
+    finally:
+        os.close(fd)
+
+
+def in_menu(text):
+    """The kernels in /boot that a menu names, the one that comes first first."""
+    return re.findall(r"^\s*linux\S*\s+(?:\([^)\s]*\))?(?:/boot)?/vmlinux-(\S+)", text, re.M)
+
+
+def new_menu(kernel=None):
+    """GRUB's menu, made beside the one there is, looked at, and put in its place in one step. Raises something if that can't be: the old one stays."""
+    at = os.path.realpath(MENU)
+    new, s = at + ".g4-new", os.stat(at)
+    try:
+        r = shell('grub-mkconfig -o "$G4_MENU"', G4_MENU=new)
+        if r.returncode:
+            raise failed(r, os.path.dirname(at), 256 << 10)
+        text = word(new)
+        names = in_menu(text)
+        if not names or not look(f"/boot/vmlinux-{names[0]}") or kernel and kernel not in names or not text.splitlines()[-1].startswith("### END "):
+            raise Cannot("the new one isn't whole")
+        # (And it says where the system is, GRUB's own way, as the installer wrote it: g4-major looks at the same.)
+        for l in re.findall(r"^\s*linux\S*\s.*", text, re.M):
+            roots, ours = re.findall(r"\sroot=(\S*)", l), any(look(f"/boot/vmlinux-{n}") for n in in_menu(l))
+            if "" in roots or ours and not (roots and all(re.match("/dev/|UUID=|PARTUUID=", r) for r in roots)):
+                raise Cannot("the new one doesn't say where the system is")
+        os.chmod(new, stat.S_IMODE(s.st_mode))
+        os.chown(new, s.st_uid, s.st_gid)
+        checkpoint(os.path.dirname(at))
+        # (The old one keeps its place on the disk until this one is there for GRUB too: by a second name.)
+        os.makedirs(HOME + "/old", 0o700, exist_ok=True)
+        try:
+            os.link(at, f"{HOME}/old/{len(os.listdir(HOME + '/old'))}")
+        except OSError:
+            pass
+        os.replace(new, at)
+        checkpoint(os.path.dirname(at))
+    finally:
+        for f in (new, new + ".new"):
+            if look(f):
+                os.unlink(f)
+
+
+def failed(r, folder, needs):
+    """What went wrong with a program. (It only says that it failed: whether for want of room is told by the disk.)"""
+    s = os.statvfs(folder)
+    return OSError(errno.ENOSPC, os.strerror(errno.ENOSPC)) if s.f_bavail * s.f_frsize < needs else Cannot(last_words(r))
+
+
+def new_kernel(j):
+    """Whether the older ones may go: all is ready for the new one, or there is none. If not, the old menu stays, with all that's in it. (Without
+    room it's none of both: what's left waits until there is some.)"""
+    try:
+        name = (j["kernel"] or {}).get("name")
+        if "depmod" in j["first"] and (r := shell('depmod -a "$KV"', KV=name or "")).returncode:
+            raise failed(r, "/lib/modules", 4 << 20)
+        if "grub" in j["first"] and os.path.isfile(MENU):
+            shell(GRUB_DISK)
+            new_menu(name)
+        return True
+    except (OSError, Cannot) as e:
+        if no_room(e):
+            raise
+        print(f"(GRUB's menu stays as it was, and so do its kernels: {e})")
+        return False
+
+
+def by_itself():
+    """The kernels GRUB may start with nobody choosing one: the first in its menu, or what was chosen for good or for once. All, if that can't be told."""
+    text = word(MENU)
+    every = in_menu(text)
+    stay = set(every[:1])
+    said = dict(l.split("=", 1) for l in word(os.path.dirname(MENU) + "/grubenv").splitlines() if "=" in l and l[0] != "#")
+    for c in re.findall(r"""^\s*set default=["']?([^"'\n]*)""", text, re.M):
+        c = said.get(c[2:-1], "") if re.fullmatch(r"\$\{\w+\}", c) else c
+        if c in ("", "0"):
+            continue
+        if re.fullmatch(r"[\d>]+", c):
+            return set(every)
+        # (By an entry's name or its title, after those of the menus it's in.)
+        for entry in re.split(r"^\s*(?=menuentry )", text, flags=re.M)[1:]:
+            if f"'{c.split('>')[-1]}'" in entry.split("\n", 1)[0]:
+                stay.update(in_menu(entry)[:1])
+    return stay
+
+
+def old_kernels(j):
+    menu = os.path.isfile(MENU)
+    if menu and not ((names := in_menu(word(MENU))) and look(f"/boot/vmlinux-{names[0]}")):
+        print("(the older kernels stay: it can't be told which one GRUB starts)")
+        return
+    stay = {os.uname().release: "runs"} | dict.fromkeys(by_itself(), "is what GRUB starts")
+    for k in j["old"]:
+        if n := next((n for n in k["names"] if n in stay), None):
+            print(f"(kernel {n} stays: it {stay[n]})")
+            continue
+        for step in k["steps"]:
+            take(step)
+    # (g4-setup does this too, but writes over the one there is. As it does, not while a kernel is on trial.)
+    if menu and any(not look(f"/boot/vmlinux-{n}") for n in in_menu(word(MENU))) and not look("/boot/g4-start-kit") and not look("/boot/g4-trial"):
+        try:
+            new_menu()
+        except (OSError, Cannot) as e:                  # (no room is no reason to wait here: what it starts by itself is there)
+            print(f"(GRUB's menu still names a kernel that went: {e})")
+    flush()
+
+
+def like_portage():
+    """What /etc/portage/bashrc does after each package: the settings' descriptions, the theme's rules, /Applications."""
+    shell("ROOT=/; [ ! -f /etc/portage/bashrc ] || { . /etc/portage/bashrc; ! declare -F post_pkg_postinst > /dev/null || post_pkg_postinst; }")
+
+
+def after():
+    """What g4-update does once the packages are in."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    for name, args in (("g4-setup", ["--update"]), ("g4-migrate", ["--system", "--quiet"])):
+        if os.access(f"{here}/{name}", os.X_OK):
+            r = subprocess.run(["timeout", "-k", "10", "1800", f"{here}/{name}", *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
+            if r.returncode:
+                print(f"({name}: {last_words(r)})")
+
+
+LOCK = "/var/db/.pkg.portage_lockfile"
+
+
+class Lock:
+    """Portage's own lock on its database: held while a package goes in or out."""
+    def __init__(self):
+        self.fd = None
+        self.take()
+        if not self.held():
+            raise Not("Portage is at work")
+
+    def held(self):
+        return self.fd is not None
+
+    def take(self, seconds=0):
+        """Takes it, if nobody else has it, or lets go of it in time."""
+        until = time.monotonic() + seconds
+        while not self.held():
+            fd = os.open(LOCK, os.O_CREAT | os.O_RDWR, 0o660)
+            try:
+                fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                os.close(fd)
+                if time.monotonic() >= until:
+                    return
+                time.sleep(1)
+                continue
+            if os.fstat(fd).st_nlink:                   # (whoever held it takes the file away as they let go)
+                self.fd = fd
+            else:
+                os.close(fd)
+
+    def let_go(self):
+        if self.held():
+            os.unlink(LOCK)
+            os.close(self.fd)
+            self.fd = None
+
+
+def apply(where, data, index):
+    image = read_list(where)
+    unknown = [h for h in image["hooks"] if h not in LISTS and h not in AT_START]
+    if unknown:
+        raise Not(f"a list this Mac can't make: {unknown[0]}")
+    lock = Lock()
+    try:
+        if look(HOME + "/journal"):
+            raise Cannot("an update that was cut off comes first")
+        plan = Plan(image, index)
+        try:
+            stage(plan, data)
+            flush()
+        except OSError as e:
+            raise Cannot(e.strerror or str(e))
+        hold = at_work_on_it()
+        olds = {p["new"]: p["old"] for p in image["packages"]}
+        j = {"format": JOURNAL, "start": this_start(), "place": place(), "release": image["release"], "from": image["from"], "revision": image["revision"],
+             "again": image["again"], "kernel": image["kernel"], "state": "steps", "steps": plan.steps, "first": [h for h in image["hooks"] if h in AT_START],
+             "had": [[f"d{i}", olds[e["package"]]] for i, e in enumerate(image["entries"]) if olds.get(e["package"])], "old": plan.old, "lists": [h for h in image["hooks"] if h not in AT_START]}
+        write_journal(j, plan.unchanged)
+        go_on(j, lock)
+    except BaseException:
+        if lock.held():                                 # (else another one may have begun)
+            clear()
+        raise
+    finally:
+        lock.let_go()
+
+
+def main(args):
+    if args == ["finish"]:
+        global at_start
+        at_start = True
+        finish()
+        return 0
+    if args == ["waits"]:
+        return 0 if waits() else 1
+    if len(args) == 2 and args[0] == "again":
+        print("\n".join(again(args[1])))
+        return 0
+    if len(args) == 3 and args[0] == "fits":
+        image = read_list(args[1])
+        plan = Plan(image, args[2])
+        room(plan, image["data"]["size"])               # (the packed files are still to be downloaded)
+        if plan.asked:
+            print(plan.asked)
+        return 0
+    if len(args) == 4 and args[0] == "apply":
+        apply(*args[1:])
+        return 0
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    os.umask(0o022)
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Not as e:
+        print(e, file=sys.stderr)
+        sys.exit(3)
+    except Cannot as e:
+        print(e, file=sys.stderr)
+        sys.exit(4)
+    except Exception as e:                              # (whatever it is: said in a line, and which of these it is told by what's there)
+        print(f"{type(e).__name__}: {e}", file=sys.stderr)
+        sys.exit(4 if not look(HOME + "/journal") else 6 if no_room(e) else 5)
