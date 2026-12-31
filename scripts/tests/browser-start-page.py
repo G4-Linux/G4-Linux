@@ -4,13 +4,14 @@
 The bookmarks on the start page: which, how they're written, and that no website gets at them, whatever way it tries; how long a new tab takes with them; tabs that are blank.
 "Import bookmarks…" with files good and bad (how they're read is browser-import.sh's), the menu when there are hundreds, and the window that has all of them.
 The bookmarks bar: what fits, what's behind "»", and that there's nothing of it while it's off.
+The menu on a screen with a menu bar and a Dock: as many bookmarks as leave room for everything else.
 Bookmarks' icons: from the imported file and from the sites, that a site is asked once and only for a bookmarked page, that the page sees nothing of it, and what happens to a damaged file of them.
 Renaming and removing a bookmark: from the bar, the menus and the window, in every window at once, names that aren't one line, a disk that can't be written.
 Several or all removed together in the window, and one step back.
 The real Browser with our window manager and theme on a virtual screen; a few lines around it say what its windows and tabs show.
 
   browser-start-page.py                     the checks, some ten minutes on a busy machine; on Linux with WebKitGTK, Xvfb, xdotool, a compiler, and the build root's fonts and icons if it's there
-  browser-start-page.py PART                one part of them: opens_with, bookmarks, importing, bar, icons, renaming, together
+  browser-start-page.py PART                one part of them: opens_with, bookmarks, importing, bar, menu_room, icons, renaming, together
   browser-start-page.py --pictures FOLDER [icons]   pictures of what it's about, or of bookmarks with icons only, light and dark
 """
 import base64, http.server, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, threading, time
@@ -256,6 +257,32 @@ def bar():
     start(SITE + "/front", ini="[bookmarks]\nbar=true\n"); ok(bool(widgets("GtkLabel", "The pages you bookmark are shown here.")), "no bookmarks yet: it says what it's for"); end()
 
 
+STRUT = r"""#include <gtk/gtk.h>
+#include <stdlib.h>
+int main(int c, char **v)      /* a menu bar, a Dock below and one at the left, so many lines each */
+{
+	gtk_init(&c, &v); GtkWidget *w = gtk_window_new(GTK_WINDOW_TOPLEVEL); long s[12] = { atoi(v[3]), 0, atoi(v[1]), atoi(v[2]), 0, atoi(v[3]) ? 767 : 0, 0, 0, 0, atoi(v[1]) ? 1023 : 0, 0, atoi(v[2]) ? 1023 : 0 };
+	gtk_window_set_type_hint(GTK_WINDOW(w), GDK_WINDOW_TYPE_HINT_DOCK); gtk_window_set_default_size(GTK_WINDOW(w), 8, 8); gtk_widget_realize(w); gdk_property_change(gtk_widget_get_window(w), gdk_atom_intern("_NET_WM_STRUT_PARTIAL", FALSE), gdk_atom_intern("CARDINAL", FALSE), 32, GDK_PROP_MODE_REPLACE, (guchar *)s, 12); gtk_widget_show(w); gtk_main(); return 0;
+}
+"""
+
+
+def edges(top, low, left):      # a program that keeps so many lines of the screen for itself
+    if not os.path.exists(T + "/strut"): open(T + "/strut.c", "w").write(STRUT); subprocess.run(f"cc -w -o {T}/strut {T}/strut.c $(pkg-config --cflags --libs gtk+-3.0)", shell=True, check=True)
+    p = subprocess.Popen([T + "/strut", str(top), str(low), str(left)], env=env); time.sleep(1); return p
+
+
+def menu_room():     # beside a menu bar and a Dock
+    print("-- the menu on a screen that isn't all free", flush=True); many = [(f"{SITE}/{i}", f"Place number {i}") for i in range(30)]; found = {}
+    for top, low, left in ((0, 0, 0), (22, 0, 0), (22, 53, 0), (22, 53, 80), (22, 0, 80), (22, 90, 0), (22, 128, 0), (22, 300, 0)):
+        dock = edges(top, low, left); start(SITE + "/front", marks=many)
+        for again in (False, True):      # (the first time the menu opens, and the next)
+            main_menu(); time.sleep(.3); w = sorted((w for k in ("GtkMenuItem", "GtkCheckMenuItem", "GtkSeparatorMenuItem") for w in widgets(k)), key=lambda w: w["y"]); n = len([i for i in w if i["text"].startswith("Place")]); a, b = w[0]["y"], w[-1]["y"] + w[-1]["h"]; key("Escape")
+            row = w[0]["h"]; whole = a >= top and b <= 768 - low; found[top, low, left] = n; ok([i["text"] for i in w if "All 30" in i["text"]] == ["All 30 bookmarks…"] and (whole or n == 3) and (n == 8 or b - a + row + 12 > 768 - top - low or n == 3) and 3 <= n <= 8 and w[-1]["text"].startswith("About"), f"{top} lines above, {low} below, {left} at the left: {n} bookmarks, from {a} to {b}")
+        end(); dock.terminate(); dock.wait()
+    ok(found[22, 53, 0] == found[22, 53, 80] < 8 and found[22, 0, 80] == found[22, 0, 0] and found[22, 300, 0] == 3 and found[0, 0, 0] == 8, f"a Dock at the side or hidden leaves more room: {found}")
+
+
 def png(colour, side=16, shape="square", words=""):     # a small picture, made up
     r = round(side * .22); draw = f"roundrectangle 0,0 {side - 1},{side - 1} {r},{r}" if shape == "square" else f"circle {side / 2 - .5},{side / 2 - .5} {side / 2 - .5},0"
     return subprocess.run(["convert", "-size", f"{side}x{side}", "xc:none", "-fill", colour, "-draw", draw, *(["-fill", "white", "-font", SHARE + "/fonts/inter/Inter-Bold.ttf", "-pointsize", str(round(side * .8)), "-gravity", "center", "-annotate", "+0+0", words] if words and os.path.exists(SHARE + "/fonts/inter/Inter-Bold.ttf") else []), "PNG32:-"], capture_output=True, check=True).stdout
@@ -355,7 +382,7 @@ def together():     # several at once in the window with all of them, and one st
     key("super+z"); ok(saved() == s and on_bar(0) == "Place number 0", "all back, in their order"); click(widgets("GtkSearchEntry")[0]); x("type", "--delay", 40, "number 1"); time.sleep(.8); click(row(0)); key("super+a"); key("Delete"); ok(len(saved()) == 400 - 111 and not asks(), f"the 111 with \"number 1\" in them: {len(saved())} left"); key("super+z"); ok(saved() == s, "and back between the others"); click(row(1)); key("Delete"); ok(left() == [i for i in range(400) if i != 10], "the list shows what there is: its second row is number 10"); end()
 
 
-PARTS = [opens_with, bookmarks, importing, bar, icons, renaming, together]
+PARTS = [opens_with, bookmarks, importing, bar, menu_room, icons, renaming, together]
 
 
 NAMES = ["Stuff", "MetService: Wellington weather", "Trade Me", "The Guardian", "Low End Mac", "A forum for PowerPC Macs", "Gentoo Wiki", "National Library of New Zealand", "Radio New Zealand", "Papers Past", "Te Papa", "Macintosh Garden", "Kernel.org", "Thingiverse"]
@@ -382,6 +409,7 @@ def pictures():
         start(marks=[(f"https://place.example/{i}", f"{NAMES[i % 14]} {i // 14 or ''}") for i in range(400)]); main_menu(); picture(f"menu-{d}"); click(widgets("GtkMenuItem", "All 400 bookmarks…")[0]); time.sleep(1); picture(f"all-bookmarks-{d}"); end()
         start(marks=[(f"https://place.example/{i}", t) for i, t in enumerate(NAMES)], ini="[bookmarks]\nbar=true\n"); picture(f"bar-{d}"); click(widgets("GtkButton", "»")[0]); picture(f"bar-more-{d}"); end()
         start(ini="[start]\nnew-tabs=blank\n"); key("ctrl+t"); time.sleep(1); picture(f"blank-tab-{d}"); end()
+        for low in (53, 300): dock = edges(22, low, 0); start(marks=[(f"https://place.example/{i}", t) for i, t in enumerate(NAMES)]); main_menu(); picture(f"menu-{low}-below-{d}"); end(); dock.terminate(); dock.wait()
 
 
 try:

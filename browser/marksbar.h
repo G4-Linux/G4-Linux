@@ -57,7 +57,7 @@ static void on_bar_more(GtkButton *button, Browser *b)
 	menu = gtk_menu_new();
 	gtk_menu_attach_to_widget(GTK_MENU(menu), GTK_WIDGET(button), NULL);      /* (and goes with it) */
 	g_object_set_data(G_OBJECT(button), "menu", menu);
-	add_marks(menu, 0, MIN(b->bar_fit, marks->len), b);
+	add_marks(menu, 0, MIN(b->bar_fit, marks->len), MENU_MARKS, b);
 	gtk_menu_popup_at_widget(GTK_MENU(menu), GTK_WIDGET(button), GDK_GRAVITY_SOUTH_EAST, GDK_GRAVITY_NORTH_EAST, NULL);
 }
 

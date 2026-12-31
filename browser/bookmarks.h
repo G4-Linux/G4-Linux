@@ -3,7 +3,7 @@
  * Bookmarks, when there are many: "Import bookmarks…", from the file that other browsers export (bookmarks-file.h), and a
  * window with all of them, to look through, open, rename and remove. And what a right click on one offers, wherever it is.
  * In the window several can be chosen and removed together, and what went last can come back while it's open.
- * The menu has the first MENU_MARKS only. The window's list draws just the rows one sees, however many there are. */
+ * The menu has the first few only. The window's list draws just the rows one sees, however many there are. */
 #include "bookmarks-file.h"
 
 static struct {
