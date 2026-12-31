@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""A page stops when an arrow or page key is let go, also one that takes longer to draw than the key to repeat (our engine's patch 0292), and so does deleting (0293); the page's repeats end when the key does (0303, 0304).
+"""A page stops when an arrow or page key is let go, also one that takes longer to draw than the key to repeat (our engine's patch 0292), and so does deleting (0293); the page's repeats end when the key does (0303, 0304), and none of them is a new press (0305).
 
   browser-held-keys.py               with a Browser built here from browser/g4-browser.c, on this computer's own WebKitGTK; needs Xvfb and a compiler
   BROWSER=PATH browser-held-keys.py  with that one, on the X server and the message bus there are (for a G4's own Browser and engine)
@@ -10,7 +10,8 @@
 A key is held for HOLD s (2) and repeats every 40 ms, as on G4 Linux. WebKit kept all repeats and gave the page one a picture, so a slow page went on for a long time after the key was let go: the rounds
 at 150 ms fail on a WebKit without the patch (2.54.5 too). Now two steps at most come after that (with 0304 those that have been sent are called back too), and more of them than pictures while it's held. A letter that's held arrives as often as before.
 ONLY=moment lets a key go at ROUNDS (24) different moments; ONLY=turns has two keys by turns, a key pressed again at once, Shift let go first, and the focus gone to a frame meanwhile: every key pressed and
-every key let go gets to the page once and in its order, whatever is left out."""
+every key let go gets to the page once and in its order, whatever is left out.
+ONLY=other: while a key is held another one is pressed or let go, and none of the first one's repeats counts as a new press; and one that's pressed again counts as that if its end went elsewhere: to the address box, or to a menu. Its first three rounds fail on a WebKit without 0305."""
 import ctypes, http.server, json, os, shutil, signal, subprocess, sys, tempfile, threading, time
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")); B = os.environ.get("BROWSER"); LONG = float(os.environ.get("LONG", 1)); HOLD = float(os.environ.get("HOLD", 2)); EVERY = .04
 if not B and not os.environ.get("HELD_TEST"):
@@ -19,7 +20,7 @@ T = tempfile.mkdtemp(prefix="held-", dir=os.environ.get("TMPDIR", "/var/tmp")); 
 
 PAGE = """<!DOCTYPE html><html><head><title>held</title><style>body { margin: 0; font: 16px/20px serif } #top { position: fixed; top: 0; left: 0; right: 0; height: 90px; background: #fff } #f, #e { font: 16px/30px monospace; width: 900px; height: 30px; border: 0; padding: 0;
 margin: 0; display: block; outline: none; white-space: pre } #all { padding: 100px 40px } #all.dear p { margin: 12px; padding: 12px; border-radius: 9px; box-shadow: 0 3px 14px #0006; background: linear-gradient(#fff, #dde6f4); text-shadow: 0 1px 2px #9ab }
-#all p { margin: 0; padding: 10px }</style></head><body><div id="top"><input id="f"><div id="e" contenteditable="true"></div></div><div id="all"></div><script>
+#all p { margin: 0; padding: 10px }</style></head><body><div id="top"><input id="f"><div id="e" contenteditable="true"></div><select id="s"><option>a<option>b</select></div><div id="all"></div><script>
 const $ = (id) => document.getElementById(id), slow = %s, dear = %d, page = %d, go = "%s", frame = "%s", log = []; let turn = 0, answers = 0, asked = false, left = 5;
 const words = "The mountains in the west were white until noon, and the road along the lake was empty but for two dogs and a cart. ";
 let all = ""; for (let i = 0; i < 700; i++) all += "<p>" + i + " " + words.repeat(1 + i %% 4) + "</p>"; $("all").innerHTML = all; if (slow === null) $("all").className = "dear";
@@ -123,12 +124,28 @@ def turns(slow):
         ok(got in map(list, want), f"{what}, {slow}: " + ", ".join(got) + f" ({sum(e[0] == 'down' and bool(e[4]) for e in log)} repeats)")
     D, U = ("down ArrowDown", "keyup ArrowDown"), ("down ArrowUp", "keyup ArrowUp"); fresh(slow, body); begin = len(state["log"])
     for name, on, wait in (("Down", 1, 1), ("Up", 1, .7), ("Down", 0, .5), ("Up", 0, 1)): send(name, on); time.sleep(wait)
-    order("two keys by turns", (D[0], U[0], D[1], U[0], U[1]), (D[0], U[0], D[1], U[1])); begin = len(state["log"])   # (WebKit takes a key for pressed again when another one is let go)
+    order("two keys by turns", (D[0], U[0], D[1], U[0], U[1]), (D[0], U[0], D[1], U[1])); begin = len(state["log"])   # (without 0305 WebKit takes a key for pressed again when another one is let go)
     send("Down", 1); time.sleep(1)
     for on in (0, 1, 0, 1, 0): send("Down", on); time.sleep(.004)
     time.sleep(1); order("pressed twice more at once", D * 3); begin = len(state["log"])
     for name, on, wait in (("Shift_L", 1, .1), ("Down", 1, 1), ("Shift_L", 0, .5), ("Down", 0, 1)): send(name, on); time.sleep(wait)
     order("Shift let go first", ("down Shift", D[0], "keyup Shift", D[0], D[1]), ("down Shift", D[0], "keyup Shift", D[1])); fresh(slow + "-frame", body); begin = len(state["log"]); hold("Down"); time.sleep(1); order("the focus goes to a frame", D, (D[0], D[0], D[1]))
+
+
+def other():   # "x+" is a press, "x~" its repeats, "x-" its end
+    def of(what, want, *steps):
+        fresh("0", *steps[0]); begin = len(state["log"]); steps = steps[1:]
+        for name, on, wait in steps: (send(name, on) if name else on()); time.sleep(wait * LONG)
+        got = []
+        for e in keys(begin):
+            e = {" ": "space"}.get(e[3], e[3]) + ("-" if e[0] == "keyup" else "~" if e[4] else "+")
+            if e[-1] != "~" or got[-1:] != [e]: got.append(e)
+        ok(got == want.split(), f"{what}: " + " ".join(got))
+    of("an arrow is held, and Shift let go", "Shift+ ArrowDown+ ArrowDown~ Shift- ArrowDown~ ArrowDown-", [body], ("Shift_L", 1, .1), ("Down", 1, .8), ("Shift_L", 0, .6), ("Down", 0, .3))
+    of("Shift is pressed and let go meanwhile", "ArrowDown+ ArrowDown~ Shift+ ArrowDown~ Shift- ArrowDown~ ArrowDown-", [body], ("Down", 1, .8), ("Shift_L", 1, .6), ("Shift_L", 0, .6), ("Down", 0, .3))
+    of("a letter is held, and the one before let go", "b+ a+ b- a~ a-", [field], ("b", 1, .06), ("a", 1, .06), ("b", 0, .8), ("a", 0, .3))
+    of("a key's end goes to the address box", "ArrowDown+ Control+ ArrowDown+ ArrowDown-", [body], ("Down", 1, .1), ("Control_L", 1, .05), ("l", 1, .1), ("l", 0, .05), ("Control_L", 0, .05), ("Down", 0, .3), (None, lambda: click(*body), .3), ("Down", 1, .1), ("Down", 0, .3))
+    of("a key's end goes to a menu", "space+ Escape- space+ Escape-", [editor, ("Tab",)], ("space", 1, .2), ("space", 0, .3), ("Escape", 1, .1), ("Escape", 0, .4), ("space", 1, .2), ("space", 0, .3), ("Escape", 1, .1), ("Escape", 0, .4))
 
 
 if not B and subprocess.run(["pkg-config", "--exists", "webkit2gtk-4.1", "libsoup-3.0", "libxml-2.0", "gtk+-3.0"]).returncode: print("needs WebKitGTK's headers"); sys.exit(2)
@@ -160,6 +177,7 @@ try:
     for slow in os.environ.get("SLOW", "150,page,keys").split(","):
         if os.environ.get("ONLY", "moment") in "moment": moments(slow, int(os.environ.get("ROUNDS", 24)))
         if os.environ.get("ONLY", "turns") in "turns": turns(slow)
+    if os.environ.get("ONLY", "other") in "other": other()
     if os.environ.get("ONLY", "page") in "page":
         n = pages; fresh("150-go", body); hold("Down"); ok(until(lambda: state["page"] >= n + 2, 60), "a key is held while the page goes over to another site's"); time.sleep(1.5 * LONG); click(*body); y = ask()["y"]; key("Down"); ok(ask()["y"] > y, "there the key goes on working")
 
@@ -176,5 +194,5 @@ finally:
     if d and delay.value: x.XkbSetAutoRepeatRate(d, 0x100, delay, interval); x.XSync(d, 0)
     try: p.kill()
     except NameError: pass
-    shutil.rmtree(T, ignore_errors=True)
+    for n in range(3): shutil.rmtree(T, ignore_errors=True); time.sleep(1)   # (WebKit's network process outlives the window for a moment, and still writes)
 print("ALL PASSED" if not bad else f"{bad} FAILED"); sys.exit(bool(bad))
