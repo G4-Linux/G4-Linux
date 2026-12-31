@@ -11,7 +11,7 @@ Test: scripts/tests/browser-film-clock.py
 
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-@@ -1692,6 +1692,11 @@
+@@ -1689,6 +1689,11 @@
      else if (m_canFallBackToLastFinishedSeekPosition)
          playbackPosition = m_seekTarget.time;
  
