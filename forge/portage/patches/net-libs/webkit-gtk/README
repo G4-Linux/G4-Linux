@@ -433,6 +433,16 @@ Tools: overlay/.shchk/jsperf (not published).
              after its first round. WebKit's way without a gap took the last byte's arrival for the end. The picture stands 0.1 to
              0.3 s at the turn on a 1 GHz G4. Can go once WebKit's own mends (bug 336421 and three before) are in and hold. No switch.
              scripts/tests/browser-film-loops.py.
+0303         ours: with 0292 and 0293 a page still made three or four steps now and then after an arrow or deleting key had been let
+             go: the key's end came while the window took in a picture, and lay unread when the waiting repeats went off. The window
+             looks for it first now, on X11. Needs 0292 and 0293. No switch. scripts/tests/browser-held-keys.py (ONLY=moment)
+0304         ours: when an arrow, page or deleting key is let go, the page's process hears of it at once, past the main thread's work,
+             and leaves out the repeats that it hasn't come to, which mostly cost one more picture. A key pressed and a key let go
+             still get to the page's scripts, once and in their order. Needs 0292 and 0293. No switch.
+             scripts/tests/browser-held-keys.py (ONLY=moment, ONLY=turns)
+0305         ours: a key that's held goes on counting as held when another is let go or pressed meanwhile. The window forgot it, and
+             its next repeat came to a page as a new press. And one that has taken the focus elsewhere counts as new when it's
+             pressed again. No switch. scripts/tests/browser-held-keys.py (ONLY=other)
 
 Styles, tested
 --------------
