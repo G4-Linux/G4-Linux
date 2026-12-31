@@ -57,31 +57,43 @@ done
 # ---- Something is wrong with what's named: the packages ----
 use now; J=$R/latest/download/update.json; cp "$J" "$W/plain.json"; new_mac; came "g4-update --yes" > "$W/none"; name=image-2027-u5-from-u4-up; L=$D/$name.list; sum=$(printf %0128d 7)
 without() { sed -e '/^(image-2027-/{' -e ':a' -e '/)$/d; N; ba' -e '}' -e '/^curl .*\/image-2027/d; /^g4-update-image fits/d; /^$/d' "$1"; }          # (what may come on top: it's fetched, looked at, and the log says why not)
-wrong() { # WHAT IMAGES [FETCHED]: by the packages, with the same words, answer, calls and files; the image's program is never asked to put anything in its place
-  local fetched="${3:-}"
-  python3 - "$W/plain.json" "$J" "$2" <<'PY'
+with_images() { # IMAGES: update.json says so, and there's an update
+  python3 - "$W/plain.json" "$J" "$1" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1])); d["releases"][0]["images"] = json.loads(sys.argv[3]); json.dump(d, open(sys.argv[2], "w"))
 PY
-  sign "$J"; new_mac; came "g4-update --yes" > "$W/is"; out=$(diff <(without "$W/none") <(without "$W/is"))
-  check "$1: the packages$(sed -n 's/^(image-[^:]*: \(.*\))$/ (\1)/p' "$W/is" | cut -c1-150)" '[ -z "$out" ] && grep -q "^emerge .*@world" "$W/is" && ! grep -q "^g4-update-image apply" "$W/is" && [ ! -e "$M/var/lib/g4linux/image" ] && [ ! -e "$M/ran" ] && [ "$(grep -c "^curl .*/$name.list " "$W/is")" = "${fetched:-0}" ]'; }
+  sign "$J"; new_mac; came "g4-update --yes" > "$W/is"; log=$(sed -n '/^(image-2027-/ { :a; /)$/! { N; ba }; s/\n/ /g; p }' "$W/is"); }
+wrong() { # WHAT IMAGES [WHY]: by the packages, with the same words, answer, calls and files; the image's program is never asked to put anything in its place. WHY: the list is fetched, and the log says this
+  local why=${3:-}; with_images "$2"; out=$(diff <(without "$W/none") <(without "$W/is"))
+  check "$1: the packages${log:+ ($(sed 's/^([^:]*: //; s/)$//' <<< "$log" | cut -c1-150))}" '[ -z "$out" ] && grep -q "^emerge .*@world" "$W/is" && ! grep -q "^g4-update-image apply" "$W/is" && [ ! -e "$M/var/lib/g4linux/image" ] && [ ! -e "$M/ran" ] &&
+    if [ -n "$why" ]; then [ "$(grep -c "^curl .*/$name.list " "$W/is")" = 1 ] && grep -qE "^\($name: .*($why)" <<< "$log"; else ! grep -q "^curl .*/image-" "$W/is" && [ -z "$log" ]; fi'; }
+unsigned="its list isn't signed with G4 Linux's key" another="its list isn't the one that update.json names"
 for v in null '[]' '"image"' 5 true '{}' '[["a","b"]]' "{\"$name\": null}" "{\"$name\": 7}" "{\"$name\": \"\"}" "{\"$name\": \"abc\"}" "{\"$name\": {\"sha512\": \"$sum\"}}" "{\"$name\": \"${sum}0\"}" "{\"$name\": \"$sum\\n\"}" "{\"\": \"$sum\"}"; do wrong "\"images\": $(echo "$v" | sed 's/0\{100,\}/0.../' | cut -c1-70)" "$v"; done
 for k in "$name;touch \$G4_ROOT/ran" "\$(touch \$G4_ROOT/ran)" "$name \$(touch \$G4_ROOT/ran)" "../$name" "$name/../x" "*" "image-2027-u5-from-u4" "image-2027-u5-from-u4-UP"; do wrong "a name such as '$k'" "$(python3 -c 'import json, sys; print(json.dumps({sys.argv[1]: sys.argv[2]}))' "$k" "$sum")"; done
 wrong "one for Macs with another update" "{\"image-2027-u5-from-u3-up\": \"$sum\"}"
 wrong "one for two processors" "{\"image-2027-u5-from-u4-smp\": \"$sum\"}"
 wrong "one for another update than this" "{\"image-2027-u6-from-u4-up\": \"$sum\"}"
 named() { printf '{"%s": "%s"}' "$name" "$(sha512sum < "$L" | cut -d' ' -f1)"; }
-rm -f "$L"*; wrong "the right name, and nothing is there" "{\"$name\": \"$sum\"}" 1
-echo '{}' > "$L"; wrong "a list without a signature" "$(named)" 1
-sign "$L"; wrong "a list with another sum" "{\"$name\": \"$sum\"}" 1
-echo 'another' > "$L"; wrong "a list that its signature isn't for" "$(named)" 1
+# (These are looked at by g4-update alone: a program that takes every list and every image stands in for ours. So only what's wrong with each can stop it.)
+mv "$W/really/g4-update-image" "$W/really/ours"; printf '#!/bin/bash\n[ "$1" != waits ]\n' > "$W/really/g4-update-image"; chmod 755 "$W/really/g4-update-image"
+rm -f "$L"*; wrong "the right name, and nothing is there" "{\"$name\": \"$sum\"}" "open file"
+echo '{}' > "$L"; echo data > "$D/$name.data"; sign "$L"; with_images "$(named)"
+check "a list that's right in all: the image, and no packages" 'grep -q "^g4-update-image apply" "$W/is" && ! grep -q "^emerge .*@world" "$W/is"'
+wrong "right in all but its sum" "{\"$name\": \"$sum\"}" "$another"
+echo '{} ' > "$L"; wrong "... but what it was signed for" "$(named)" "$unsigned"
 mkdir -p "$W/other"; chmod 700 "$W/other"; GNUPGHOME=$W/other gpg --batch --quiet --passphrase '' --quick-generate-key other@example.invalid ed25519 sign never 2> /dev/null
-echo '{}' > "$L"; GNUPGHOME=$W/other gpg --batch --yes --quiet --detach-sign --output "$L.sig" "$L"; wrong "a list with somebody else's signature" "$(named)" 1; GNUPGHOME=$W/other gpgconf --kill all
+echo '{}' > "$L"; GNUPGHOME=$W/other gpg --batch --yes --quiet --detach-sign --output "$L.sig" "$L"; wrong "... but whose signature it is" "$(named)" "$unsigned"; GNUPGHOME=$W/other gpgconf --kill all
+echo data > "$L.sig"; wrong "... but that this is no signature" "$(named)" "$unsigned"
+rm "$L.sig"; wrong "... but that there's no signature" "$(named)" "open file"
+sign "$L"; rm "$D/$name.data"; with_images "$(named)"
+check "... but that the image itself isn't there: the packages ($(cut -d' ' -f2- <<< "$log" | cut -c1-90))" 'grep -q "^emerge .*@world" "$W/is" && ! grep -q "^g4-update-image apply" "$W/is" && grep -q "open file.*$name.data" <<< "$log"'
+mv "$W/really/ours" "$W/really/g4-update-image"
+refused="another kind of image|Error|has no|odd name|is for another update"
 for v in '' 'no list' '{}' '[]' 'null' '{"format": 1}' '{"format": 99, "steps": []}' '{"format": 1, "release": null, "from": {}, "revision": [], "packages": 5, "entries": "x", "data": null, "hooks": null, "kernel": 7, "again": false}' \
   '{"format": 1, "release": "2027", "from": 4, "revision": 5, "flavour": "up", "files": [], "going": [], "dirs": [], "folders": [], "entries": [], "packages": [], "gone": []}' \
-  '{"format": 1, "release": "2027", "from": 4, "revision": 5, "flavour": "up", "files": [{"path": "/../etc/passwd"}], "going": [], "dirs": [], "folders": [], "entries": [], "packages": [], "gone": []}'; do printf %s "$v" | zstd -qc > "$L"; sign "$L"; wrong "a signed list that says '$(echo "$v" | cut -c1-40)'" "$(named)" 1; done
-echo '{}' > "$L"; sign "$L"; wrong "a signed list that isn't packed" "$(named)" 1
-head -c 200000 /dev/urandom > "$L"; sign "$L"; wrong "a signed list of anything" "$(named)" 1
+  '{"format": 1, "release": "2027", "from": 4, "revision": 5, "flavour": "up", "files": [{"path": "/../etc/passwd"}], "going": [], "dirs": [], "folders": [], "entries": [], "packages": [], "gone": []}'; do printf %s "$v" | zstd -qc > "$L"; sign "$L"; wrong "a signed list that says '$(echo "$v" | cut -c1-40)'" "$(named)" "$refused"; done
+echo '{}' > "$L"; sign "$L"; wrong "a signed list that isn't packed" "$(named)" "Error"
+head -c 200000 /dev/urandom > "$L"; sign "$L"; wrong "a signed list of anything" "$(named)" "Error"
 echo "update-no-image: $n checks, $fails failed"; [ $fails = 0 ]
 exit
 }
