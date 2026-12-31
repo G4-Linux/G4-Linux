@@ -1,0 +1,73 @@
+nouveau: even steps for the light of the iMac G4 of 2002 (PowerMac4,2)
+
+With 0129 the light goes from 00f0 to 04b0 in 15 steps of the same size. Its owner, watching:
+  the two highest steps look the same (0470, 04b0)
+  00f0 is lit; 00e4, 00d8 and 00cc are black: the lowest step can't be darker
+  back and forth between 0430 and 04b0, and between 03f0 and 04b0: the light changes
+So both ends are right, and the steps between them are badly spaced: the lowest adds 27 %, the highest 6 %. Here each adds 11 %, and the last goes from
+0436 to 04b0. Every other Mac has the steps it had. Needs 0129.
+
+Tried: compiled for the G4; old and new functions side by side on every level. Not yet on an iMac.
+
+--- a/drivers/gpu/drm/nouveau/nouveau_backlight.c
++++ b/drivers/gpu/drm/nouveau/nouveau_backlight.c
+@@ -107,15 +107,20 @@
+ #define NV10_BL_STEPS			15
+ 
+ /* The panel of the iMac G4 of 2002 is still lit below that, and as bright as
+- * it gets well before the end.
++ * it gets well before the end. Its steps are even to the eye: each is a ninth
++ * more than the last.
+  */
+-static void
+-nv10_backlight_range(int *min, int *max)
++static int
++nv10_backlight_level(int step)
+ {
+-	bool imac = of_machine_is_compatible("PowerMac4,2");
+-
+-	*min = imac ? 0x0f0 : NV10_BL_MIN;
+-	*max = imac ? 0x4b0 : NV10_BL_MAX;
++	static const u16 imac[NV10_BL_STEPS + 1] = {
++		0x0f0, 0x10b, 0x129, 0x14b, 0x171, 0x19a, 0x1c9, 0x1fd,
++		0x236, 0x276, 0x2be, 0x30d, 0x366, 0x3c8, 0x436, 0x4b0
++	};
++
++	if (of_machine_is_compatible("PowerMac4,2"))
++		return imac[step];
++	return NV10_BL_MIN + step * (NV10_BL_MAX - NV10_BL_MIN) / NV10_BL_STEPS;
+ }
+ 
+ static int
+@@ -125,11 +130,13 @@
+ 	struct nouveau_drm *drm = nouveau_drm(nv_encoder->base.base.dev);
+ 	struct nvif_object *device = &drm->client.device.object;
+ 	int level = (nvif_rd32(device, NV10_PMC_BACKLIGHT) & NV10_PMC_BACKLIGHT_LEVEL) >> 16;
+-	int min, max;
++	int step;
+ 
+-	nv10_backlight_range(&min, &max);
+-	level = clamp(level, min, max) - min;
+-	return DIV_ROUND_CLOSEST(level * NV10_BL_STEPS, max - min);
++	/* the nearest one: the firmware may have left it between two */
++	for (step = 0; step < NV10_BL_STEPS; step++)
++		if (2 * level < nv10_backlight_level(step) + nv10_backlight_level(step + 1))
++			break;
++	return step;
+ }
+ 
+ static int
+@@ -140,12 +147,8 @@
+ 	struct nvif_object *device = &drm->client.device.object;
+ 	int steps = clamp(bd->props.brightness, 0, NV10_BL_STEPS);
+ 	u32 reg = nvif_rd32(device, NV10_PMC_BACKLIGHT) & ~NV10_PMC_BACKLIGHT_LEVEL;
+-	int min, max;
+-	u32 level;
+ 
+-	nv10_backlight_range(&min, &max);
+-	level = min + steps * (max - min) / NV10_BL_STEPS;
+-	nvif_wr32(device, NV10_PMC_BACKLIGHT, reg | (level << 16));
++	nvif_wr32(device, NV10_PMC_BACKLIGHT, reg | (nv10_backlight_level(steps) << 16));
+ 	return 0;
+ }
+ 
