@@ -30,6 +30,7 @@ emu-install/common.sh          part   -    emu-install.sh
 emu-install/hfs.sh             part   -    emu-install.sh
 emu-install/install.sh         part   -    emu-install.sh
 emu-install/probe.sh           part   -    emu-install.sh
+ext4-starts-after-errors.sh    hand   -    kernel/patches/linux       # a finished kernel (VMLINUX), in the VM: three to five minutes
 fb-size.py                     quick  60   branding/system/g4-fb-size
 full-run.sh                    hand   -    forge/image.sh,forge/iso.sh,installer/g4-install       # the disc in out, and hours: everything before a release
 g4-get-discovery.sh            hand   -    installer/g4-get           # the top of the tree, and a network with nobody else's server on port 8080
