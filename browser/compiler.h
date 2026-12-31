@@ -4,8 +4,7 @@
  *
  * It's off in the engine; the Browser asks for it in the environment of the page processes started from then on.
  * settings.ini has the person's choice, compiler= under [engine]:
- *   auto    functions that run often in a short time are compiled; not on a Mac with two processors, until
- *           one has shown that code made on one is seen by the other, and not with little memory, since it takes some
+ *   auto    functions that run often in a short time are compiled; not with little memory, since it takes some
  *   always  every function that has run a few times, whatever the memory. Only for whoever writes it here: the Settings
  *           don't offer it, since most pages take longer with it on a G4 at 1 GHz, on later visits too
  *   off     none
@@ -72,7 +71,7 @@ static CompilerMode compiler_mode(const char *path)
 		choice = g_key_file_get_string(k, "engine", "compiler", NULL);
 		off = g_key_file_get_string(k, "engine", "compiler-off", NULL);
 	}
-	if ((off && !strcmp(off, compiler_engine(NULL))) || g_get_num_processors() > 1)
+	if (off && !strcmp(off, compiler_engine(NULL)))
 		return COMPILER_OFF;
 	CompilerMode m = compiler_word(choice, COMPILER_DEFAULT);
 	if (m != COMPILER_AUTO)
