@@ -700,9 +700,9 @@ def take(step):
     elif what == "entry":
         name, cpv = rest
         if look(f"{HOME}/new/{name}"):
-            if look(f"{VDB}/{cpv}"):                    # (the same version, built again: the old one stays at hand, so that belongs knows who took it)
-                os.makedirs(HOME + "/old", 0o700, exist_ok=True)
-                os.rename(f"{VDB}/{cpv}", f"{HOME}/old/{name}")
+            if look(f"{VDB}/{cpv}"):                    # (the same version, built again. First a sign that it's we who take the old one: see belongs)
+                os.makedirs(f"{HOME}/old/{name}", 0o700, exist_ok=True)
+                unentry(cpv)
             os.makedirs(f"{VDB}/{cpv.split('/')[0]}", 0o755, exist_ok=True)
             os.rename(f"{HOME}/new/{name}", f"{VDB}/{cpv}")
     elif what == "unentry":
