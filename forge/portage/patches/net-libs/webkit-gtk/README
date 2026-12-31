@@ -447,6 +447,19 @@ Tools: overlay/.shchk/jsperf (not published).
              written. WebKit's window counts each arrow key as handled; this one it now gives back to the program when the page has
              left it over. And a page doesn't scroll sideways with it, or change a slider, a radio button, a menu or a date. The
              Browser needs it for going back with that key. No switch. scripts/tests/browser-option-arrows.py
+0307         ours: a key that's held over a page's menu is still held when the menu has gone. With 0305 the window forgot all keys when
+             the focus went, so Space, held, opened and closed a menu over and over and each time counted as a new press. Now it
+             forgets those that aren't down any more when the focus comes back; the X server says which. Needs 0303 and 0305.
+             No switch. scripts/tests/browser-held-keys.py (ONLY=other)
+0308         ours: a film whose own element has the whole screen is seen. It was black, with its sound: WebKit leaves it to the
+             compositor, and our Browser has none. (A film with a box around it in full screen was painted always.) No switch.
+             scripts/tests/browser-film-full-screen.py
+0309         ours: a film beside a page on the disk plays. The network's process reads it, as it reads the page and its pictures: the
+             page's own can't see the home folder from its sandbox, and GStreamer opened the film there. A page from the web
+             still gets none. No switch. scripts/tests/browser-film-from-disk.py. WebKit bug 293696 (a draft since May 2025).
+0312         ours: when a page's process ends while the page has the whole screen, the window is given back. In the GTK port nobody
+             did it, and the next page in that tab couldn't have the whole screen. No switch.
+             scripts/tests/browser-film-full-screen.py (ONLY=ends)
 
 Styles, tested
 --------------

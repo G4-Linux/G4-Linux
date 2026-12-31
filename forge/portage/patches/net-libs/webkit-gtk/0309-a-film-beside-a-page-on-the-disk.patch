@@ -1,0 +1,117 @@
+A film beside a page on the disk plays (G4 Linux).
+A page's process runs in a sandbox that doesn't show it the home folder. The page itself and its pictures are read by the network's process,
+which isn't in it, but a film with a file:// address was opened by GStreamer's own filesrc, in the page's process: an error each time.
+
+Now WebKit's source for films takes file:// too, so the network's process reads the film as it reads the page. No folder is opened to the
+page's process. For jumping, and for a film of more than 2 MB, the source asks for the rest from a place on (Range), so the network's
+process gives a part of a file, as a server does.
+
+Who may read what is decided where it was, in the page's process (CachedResourceLoader::canRequest): only a page that comes from the disk
+gets a file:// address. And a script can't read the pictures of a film from the disk out of a canvas, as with any other picture from there.
+
+The source no longer says for file:// that it comes slowly. Playbin puts a queue behind such a source that has to fill up first, and a film
+that goes round stood still in its second round.
+
+WebKit bug 293696, open since May 2025. Its draft (pull request 46115) takes the same source, but reads the file from the start for each jump.
+
+No switch. Test: scripts/tests/browser-film-from-disk.py
+
+--- a/Source/WebCore/platform/graphics/gstreamer/WebKitWebSourceGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/WebKitWebSourceGStreamer.cpp
+@@ -803,7 +803,10 @@
+         int minSize, maxSize, align;
+ 
+         gst_query_parse_scheduling(query, &flags, &minSize, &maxSize, &align);
+-        gst_query_set_scheduling(query, static_cast<GstSchedulingFlags>(flags | GST_SCHEDULING_FLAG_BANDWIDTH_LIMITED), minSize, maxSize, align);
++        // (G4 Linux) A film on the disk needs no queue that has to fill up first.
++        if (!g_str_has_prefix(priv->originalURI.data(), "file:"))
++            flags = static_cast<GstSchedulingFlags>(flags | GST_SCHEDULING_FLAG_BANDWIDTH_LIMITED);
++        gst_query_set_scheduling(query, flags, minSize, maxSize, align);
+     }
+ 
+     return result;
+@@ -875,7 +878,7 @@
+ 
+ static bool urlHasSupportedProtocol(const URL& url)
+ {
+-    return url.isValid() && (url.protocolIsInHTTPFamily() || url.protocolIsBlob());
++    return url.isValid() && (url.protocolIsInHTTPFamily() || url.protocolIsBlob() || url.protocolIsFile());
+ }
+ 
+ // uri handler interface
+@@ -887,7 +890,8 @@
+ 
+ const gchar* const* webKitWebSrcGetProtocols(GType)
+ {
+-    static std::array<const char*, 4> protocols { "http", "https", "blob" };
++    // (G4 Linux) With "file" the network's process reads a film on the disk: the page's own process can't see it from its sandbox.
++    static std::array<const char*, 5> protocols { "http", "https", "blob", "file" };
+     return protocols.data();
+ }
+ 
+--- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
++++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
+@@ -40,6 +40,7 @@
+ #include <WebCore/MIMETypeRegistry.h>
+ #include <WebCore/NetworkStorageSession.h>
+ #include <WebCore/OriginAccessPatterns.h>
++#include <WebCore/ParsedContentRange.h>
+ #include <WebCore/PublicSuffixStore.h>
+ #include <WebCore/RegistrableDomain.h>
+ #include <WebCore/SharedBuffer.h>
+@@ -891,7 +892,7 @@
+             task->didFail(ResourceError(String::fromLatin1(g_quark_to_string(error->domain)), error->code, task->m_firstRequest.url(), String::fromUTF8(error->message)));
+         else
+             RELEASE_ASSERT_NOT_REACHED();
+-    } else if (bytesRead > 0)
++    } else if (bytesRead > 0 && task->m_fileBytesLeft)
+         task->didRead(bytesRead);
+     else
+         task->didFinishRead();
+@@ -901,7 +902,7 @@
+ {
+     RefPtr<NetworkDataTaskSoup> protectedThis(this);
+     ASSERT(m_inputStream);
+-    m_readBuffer.grow(gDefaultReadBufferSize);
++    m_readBuffer.grow(std::clamp<uint64_t>(m_fileBytesLeft, 1, gDefaultReadBufferSize));
+     g_input_stream_read_async(m_inputStream.get(), m_readBuffer.mutableSpan().data(), m_readBuffer.size(), RunLoopSourcePriority::AsyncIONetwork, m_cancellable.get(),
+         reinterpret_cast<GAsyncReadyCallback>(readCallback), protectedThis.leakRef());
+ }
+@@ -909,6 +910,7 @@
+ void NetworkDataTaskSoup::didRead(gssize bytesRead)
+ {
+     m_readBuffer.shrink(bytesRead);
++    m_fileBytesLeft -= bytesRead;
+     if (m_downloadOutputStream) {
+         ASSERT(isDownload());
+         writeDownload();
+@@ -1519,6 +1521,19 @@
+ void NetworkDataTaskSoup::didReadFile(GRefPtr<GInputStream>&& inputStream)
+ {
+     m_inputStream = WTF::move(inputStream);
++
++    // (G4 Linux) A part of a file, as a server gives it: a film that's jumped in goes on from there.
++    uint64_t size = std::max<long long>(m_response.expectedContentLength(), 0);
++    auto range = parseRange(m_currentRequest.httpHeaderField(HTTPHeaderName::Range), RangeAllowWhitespace::No);
++    if (range && range->start && *range->start < size && range->end.value_or(size) >= *range->start && G_IS_SEEKABLE(m_inputStream.get())
++        && g_seekable_seek(G_SEEKABLE(m_inputStream.get()), *range->start, G_SEEK_SET, nullptr, nullptr)) {
++        uint64_t last = std::min(range->end.value_or(size), size - 1);
++        m_fileBytesLeft = last - *range->start + 1;
++        m_response.setHTTPStatusCode(206);
++        m_response.setHTTPHeaderField(HTTPHeaderName::ContentRange, ParsedContentRange(*range->start, last, size).headerValue());
++        m_response.setExpectedContentLength(m_fileBytesLeft);
++    }
++
+     dispatchDidReceiveResponse();
+ }
+ 
+--- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
++++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
+@@ -157,6 +157,7 @@
+     PreconnectOnly m_shouldPreconnectOnly { PreconnectOnly::No };
+     GRefPtr<SoupMessage> m_soupMessage;
+     GRefPtr<GFile> m_file;
++    uint64_t m_fileBytesLeft { std::numeric_limits<uint64_t>::max() };
+     GRefPtr<GInputStream> m_inputStream;
+     GRefPtr<SoupMultipartInputStream> m_multipartInputStream;
+     GRefPtr<GCancellable> m_cancellable;

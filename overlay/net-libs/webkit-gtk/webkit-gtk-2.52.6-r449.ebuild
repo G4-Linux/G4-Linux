@@ -37,6 +37,8 @@
 # r448 is r447 with 0302 (a film that goes round), 0303 to 0305 (held keys: a page stops still closer to the key's end, and a key that's held stays so when
 # another is let go) and 0306 (Option with an arrow goes back only if the page leaves it; the Browser needs that).
 # What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
+# r449 is r448 with 0307 (a key that's held over a page's menu is still held when the menu has gone), 0308 (a film in full screen by its own
+# button is seen), 0309 (a film beside a page on the disk plays) and 0312 (a page that crashes in full screen gives the screen back).
 
 EAPI=8
 PYTHON_REQ_USE="xml(+)"
