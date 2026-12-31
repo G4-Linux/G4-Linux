@@ -81,6 +81,8 @@ key ctrl+w
 F="$H/Videos/DVD Concert.mpg"
 play "$F"
 check "the DVD's MPEG-2 opens and plays ($(grep -a -o 'drawn by [A-Za-z0-9 ]*' $T/play.log | tail -1))" 'grep -aq "DVD Concert: playing" $T/play.log'
+scripts=$(cat /proc/$($S pid)/task/*/comm 2> /dev/null | grep -c "^lua/")
+check "...with none of mpv's own scripts running (${scripts})" '[ "$scripts" = 0 ]'
 WID=$($S x xdotool search --name "^DVD Concert$" | head -1)
 bypass() { [ -n "$WID" ] && timeout 5 $S x xprop -id "$WID" _NET_WM_BYPASS_COMPOSITOR; }
 check "playing, it asks the compositor to stand aside (_NET_WM_BYPASS_COMPOSITOR = 1)" 'bypass | grep -q "= 1"'

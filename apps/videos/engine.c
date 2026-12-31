@@ -607,6 +607,17 @@ static void opt(mpv_handle *m, const char *k, const char *v)
 		g_printerr("g4-videos: mpv has no option %s=%s\n", k, v);
 }
 
+/* mpv has scripts of its own (Lua: statistics, its console, menus, commands), each a thread with an
+ * interpreter, started with every player; "load-scripts" is only for other people's. Nothing here
+ * uses them: a 1 GHz G4 spent a fifth of a second on them while a film was opening. */
+void engine_no_scripts(mpv_handle *m)
+{
+	static const char *const own[] = {"osc", "load-stats-overlay", "load-console", "load-auto-profiles", "load-select",
+					  "load-positioning", "load-commands", "load-context-menu", "load-scripts", "ytdl"};
+	for (guint i = 0; i < G_N_ELEMENTS(own); i++)
+		opt(m, own[i], "no");
+}
+
 Engine *engine_new(const char *path, double start, const EngineCalls *calls, gpointer u)
 {
 	Engine *e = g_new0(Engine, 1);
@@ -624,10 +635,8 @@ Engine *engine_new(const char *path, double start, const EngineCalls *calls, gpo
 	}
 	mpv_handle *m = e->mpv;
 	opt(m, "config", "no");
-	opt(m, "load-scripts", "no");
-	opt(m, "ytdl", "no");
+	engine_no_scripts(m);
 	opt(m, "terminal", "no");
-	opt(m, "osc", "no");
 	opt(m, "osd-level", "0");
 	opt(m, "input-default-bindings", "no");
 	opt(m, "input-vo-keyboard", "no");
