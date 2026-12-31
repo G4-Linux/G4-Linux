@@ -168,6 +168,8 @@ static void bar_make(Browser *b)
 	gtk_box_reorder_child(GTK_BOX(all), b->bar, 1);        /* (below the toolbar) */
 	bar_fill(b);           /* (in its place in the window, whose style says how wide a button is) */
 	gtk_widget_show_all(b->bar);
+	if (b->bare)
+		bar_goes(b->bar);
 }
 
 /* In every window: as it's chosen, and with the bookmarks as they are now. */
