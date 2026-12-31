@@ -95,7 +95,7 @@ These work wherever you write in G4 Linux's own programs, and in most of the App
 | Delete to the start of the line | {Command-Delete} |
 | Delete the word before | {Option-Delete} |
 
-They work in what you write on a web page too, except that {Option-Left Arrow} and {Option-Right Arrow} go to the page before and after.
+They work in what you write on a web page too. When the cursor isn't in something you can write in, {Option-Left Arrow} and {Option-Right Arrow} go to the page before and after; {Command-[} and {Command-]} always do.
 
 In a program from the App Store that doesn't take {Command}, try {Control} instead.
 

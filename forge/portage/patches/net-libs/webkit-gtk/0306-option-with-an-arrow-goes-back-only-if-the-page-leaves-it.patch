@@ -1,0 +1,173 @@
+Option with an arrow goes back only if the page leaves it (G4 Linux).
+Alt (Option) with Left or Right moves the cursor a word along where something is being written, and goes to the page before or after
+otherwise. Only the page knows which it is, at the moment when it comes to the key: a field, an editor, one in a frame or in a shadow
+tree, or a script that takes the key. But WebKit's window counts every arrow key as handled, so that GTK doesn't move the focus with
+those a page has no use for, and a program never hears that this one was left over. It had to take the key before the page, and Option-Left
+in a letter went back a page.
+
+Now a key that's Alt with Left or Right and nothing else, and that neither the page's text nor its scripts took, comes back to the
+program's window as any other key does. GTK has no use for it. And a page no longer takes it for something else than text: it doesn't
+scroll sideways, move a slider, choose another radio button or another line of a menu, or go along in a date.
+
+The Browser needs this for going back by keyboard. No switch.
+Test: scripts/tests/browser-option-arrows.py
+
+--- a/Source/WebCore/html/HTMLInputElement.cpp
++++ b/Source/WebCore/html/HTMLInputElement.cpp
+@@ -59,6 +59,7 @@
+ #include "HTMLOptionElement.h"
+ #include "HTMLParserIdioms.h"
+ #include "IdTargetObserver.h"
++#include "KeyForBackOrForward.h"
+ #include "KeyboardEvent.h"
+ #include "LocalDOMWindow.h"
+ #include "LocalFrame.h"
+@@ -1330,7 +1331,8 @@
+     }
+ #endif
+ 
+-    if (auto* keyboardEvent = dynamicDowncast<KeyboardEvent>(event); keyboardEvent && keyboardEvent->type() == eventNames().keydownEvent) {
++    if (auto* keyboardEvent = dynamicDowncast<KeyboardEvent>(event); keyboardEvent
++        && keyboardEvent->type() == eventNames().keydownEvent && !isKeyForBackOrForward(*keyboardEvent)) {
+         auto shouldCallBaseEventHandler = m_inputType->handleKeydownEvent(*keyboardEvent);
+         if (event.defaultHandled() || shouldCallBaseEventHandler == InputType::ShouldCallBaseEventHandler::No)
+             return;
+--- a/Source/WebCore/html/HTMLSelectElement.cpp
++++ b/Source/WebCore/html/HTMLSelectElement.cpp
+@@ -52,6 +52,7 @@
+ #include "HTMLOptGroupElement.h"
+ #include "HTMLOptionsCollectionInlines.h"
+ #include "HTMLParserIdioms.h"
++#include "KeyForBackOrForward.h"
+ #include "KeyboardEvent.h"
+ #include "LocalDOMWindow.h"
+ #include "LocalFrameInlines.h"
+@@ -1659,7 +1660,8 @@
+     }
+ 
+ #if !PLATFORM(IOS_FAMILY)
+-    if (isDisabledFormControl()) {
++    auto* key = dynamicDowncast<KeyboardEvent>(event);
++    if (isDisabledFormControl() || (key && isKeyForBackOrForward(*key))) {
+         HTMLFormControlElement::defaultEventHandler(event);
+         return;
+     }
+--- a/Source/WebCore/html/shadow/DateTimeFieldElement.cpp
++++ b/Source/WebCore/html/shadow/DateTimeFieldElement.cpp
+@@ -31,6 +31,7 @@
+ #include "DateComponents.h"
+ #include "EventNames.h"
+ #include "HTMLNames.h"
++#include "KeyForBackOrForward.h"
+ #include "KeyboardEvent.h"
+ #include "LocalizedStrings.h"
+ #include "NodeDocument.h"
+@@ -78,7 +79,7 @@
+     if (event.type() == eventNames().blurEvent)
+         handleBlurEvent(event);
+ 
+-    if (auto* keyboardEvent = dynamicDowncast<KeyboardEvent>(event)) {
++    if (auto* keyboardEvent = dynamicDowncast<KeyboardEvent>(event); keyboardEvent && !isKeyForBackOrForward(*keyboardEvent)) {
+         if (!isFieldOwnerDisabled() && !isFieldOwnerReadOnly()) {
+             handleKeyboardEvent(*keyboardEvent);
+             if (keyboardEvent->defaultHandled())
+--- a/Source/WebCore/page/EventHandler.cpp
++++ b/Source/WebCore/page/EventHandler.cpp
+@@ -85,6 +85,7 @@
+ #include "ImageOverlay.h"
+ #include "ImageOverlayController.h"
+ #include "InspectorInstrumentation.h"
++#include "KeyForBackOrForward.h"
+ #include "KeyboardEvent.h"
+ #include "KeyboardScrollingAnimator.h"
+ #include "LocalDOMWindow.h"
+@@ -5253,6 +5254,9 @@
+ void EventHandler::defaultArrowEventHandler(FocusDirection focusDirection, KeyboardEvent& event)
+ {
+     ASSERT(event.type() == eventNames().keydownEvent);
++
++    if (isKeyForBackOrForward(event))
++        return;
+ 
+     if (!m_frame->document()->settings().spatialNavigationEnabled()) {
+         ScrollLogicalDirection direction;
+--- /dev/null
++++ b/Source/WebCore/page/KeyForBackOrForward.h
+@@ -0,0 +1,43 @@
++/*
++ * Copyright (C) 2026 G4 Linux
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
++ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
++ * IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
++ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
++ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include "KeyboardEvent.h"
++
++namespace WebCore {
++
++// Alt with Left or Right belongs to the window, which goes to the page before or after with it. A page only has it for moving the cursor
++// a word along in what's written in it, or if one of its scripts takes it. It doesn't scroll, or change a slider or another choice.
++inline bool isKeyForBackOrForward([[maybe_unused]] const KeyboardEvent& event)
++{
++#if PLATFORM(GTK)
++    return event.altKey() && !event.ctrlKey() && !event.shiftKey() && !event.metaKey()
++        && (event.keyIdentifier() == "Left"_s || event.keyIdentifier() == "Right"_s);
++#else
++    return false;
++#endif
++}
++
++} // namespace WebCore
+--- a/Source/WebKit/UIProcess/API/gtk/PageClientImpl.cpp
++++ b/Source/WebKit/UIProcess/API/gtk/PageClientImpl.cpp
+@@ -257,6 +257,7 @@
+         return;
+ 
+     // Always consider arrow keys as handled, otherwise the GtkWindow key bindings will move the focus.
++    // But not Alt with Left or Right: GtkWindow has no use for it, and the program can go to the page before or after with it.
+     guint keyval;
+     gdk_event_get_keyval(event.nativeEvent(), &keyval);
+     switch (keyval) {
+@@ -264,11 +265,21 @@
+     case GDK_KEY_KP_Up:
+     case GDK_KEY_Down:
+     case GDK_KEY_KP_Down:
++        return;
+     case GDK_KEY_Left:
+     case GDK_KEY_KP_Left:
+     case GDK_KEY_Right:
+-    case GDK_KEY_KP_Right:
+-        return;
++    case GDK_KEY_KP_Right: {
++#if USE(GTK4)
++        auto state = gdk_event_get_modifier_state(event.nativeEvent());
++#else
++        GdkModifierType state;
++        gdk_event_get_state(event.nativeEvent(), &state);
++#endif
++        if ((state & gtk_accelerator_get_default_mod_mask()) != GDK_MOD1_MASK)
++            return;
++        break;
++    }
+     default:
+         break;
+     }
