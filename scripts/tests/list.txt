@@ -124,6 +124,8 @@ grub-memory.py                 part   -    grub-memory.sh
 grub-memory.sh                 hand   -    forge/portage/patches/sys-boot/grub       # a disc
 grub-watch.sh                  look   -    forge/iso.sh
 hfsplus-forks.sh               hand   -    kernel/patches/linux       # a machine with the patched kernel, as root
+hfsplus-second-header.sh       hand   -    kernel/patches/linux       # a machine with the patched kernel, as root; or a user-mode Linux and its hfsplus.ko
+iso-keys/run.sh                test   60   kernel/patches/linux       # [LINUX-SOURCE]; left out where the forge has no Linux
 kernel-copy/kernel-copy.sh     hand   -    kernel/patches/linux       # LINUX-SOURCE: a patched tree
 kernel-copy/planted.sh         hand   -    kernel/patches/linux       # LINUX-SOURCE: a patched tree; half an hour
 kernel-icache.sh               look   -    kernel/patches/linux
@@ -560,6 +562,7 @@ browser-disc.sh                hand   -    browser                    # a disc a
 browser-drag-past-quote.py     hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit four of its rounds say BAD, and rightly
 browser-drive.py               hand   -    browser                    # the live preview (scripts/preview.sh start)
 browser-film-changes-size.py   test   900  browser,forge/portage/patches       # BROWSER=PATH with our engine
+browser-film-loops.py          test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine; without, nothing
 browser-film-shown.py          test   600  browser,forge/portage/patches       # BROWSER=PATH with our engine; without, only the pictures
 browser-frame-locks.py         test   180  browser,forge/portage/patches       # some 40 s, with the engine in the build root; without qemu-ppc or that engine it ends with 2
 browser-give-way.py            test   300  browser
@@ -572,6 +575,7 @@ browser-light-sites.py         quick  60   browser                    # --online
 browser-light-way.py           test   900  browser
 browser-links-ahead.py         quick  60   browser
 browser-no-answer.py           test   900  browser
+browser-option-arrows.py       test   300  browser,apps/settings/appearance-module.c,forge/portage/patches       # BROWSER=PATH with our engine; without, five of its rounds are left out
 browser-page-ends.c            part   -    browser-page-ends.py,browser-page-ends-g4.sh
 browser-page-ends-g4.sh        test   180  browser/lastwords.h      # the G4's own code, under qemu-ppc
 browser-page-ends.py           test   480  browser

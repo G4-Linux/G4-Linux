@@ -97,6 +97,10 @@ Notes on the columns:
   Firmware describes with `hwsensor-params-version`; its own help text names the iBook G4
   and the aluminium PowerBooks. Whether the Titaniums and the mini have one is †: the
   Titaniums' fans are believed to be run by the PMU alone.
+- **ISO keyboards** (British, German and most of Europe's: a key beside the left Shift). That key and the one left of 1
+  send each other's codes on some of Apple's. ADB ones all do (adbhid swaps them back); so do the 2005 PowerBooks'
+  built-in USB ones, 05ac:020f and 0215 (linux/0130; Linux swapped 0215 itself until about 5.10). Apple's USB keyboards for the desk,
+  0202, 0205, 0209, 020c, 0221 and 0250, don't. From Apple's own driver and Linux's history; not yet seen on a 2005 PowerBook.
 - **Keyboard light.** The 15- and 17-inch aluminium PowerBooks light their keyboard
   through the LMU (`lmu-controller` or `lmu-micro` on I2C), which pbbuttonsd drives through
   `/dev/i2c-*`: it needs the i2c-dev module, which nothing loaded. Patch 62 loads it as

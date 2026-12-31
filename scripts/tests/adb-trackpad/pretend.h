@@ -126,7 +126,7 @@ enum { ADB_KEYBOARD = 2, ADB_MOUSE = 3, ADB_MISC = 7 };
 #define ADBREQ_SYNC 2
 struct adb_request { int reply_len, complete; unsigned char reply[32]; };
 struct adb_ids { int nids; unsigned char id[16]; };
-static unsigned char one[8]; static int one_len, no_mouse, handler = 4;
+static unsigned char one[8]; static int one_len, no_mouse, handler = 4, keyboard = 0xc4;
 static int adb_request(struct adb_request *q, void (*done)(struct adb_request *), int flags, int n, ...)
 {
 	va_list a; int i, b, c = 0; (void)done;
@@ -138,6 +138,6 @@ static int adb_request(struct adb_request *q, void (*done)(struct adb_request *)
 }
 static int adb_register(int id, int h, struct adb_ids *ids, void (*f)(unsigned char *, int, int)) { (void)h; (void)f; ids->nids = id != ADB_MOUSE || !no_mouse; ids->id[0] = id; return ids->nids; }
 static int adb_try_handler_change(int id, int h) { return id != 3 || h == handler; }
-static int adb_get_infos(int id, int *o, int *h) { *o = id; *h = id == 2 ? 0xc4 : id == 7 ? 0x1f : 1; return 1; }
+static int adb_get_infos(int id, int *o, int *h) { *o = id; *h = id == 2 ? keyboard : id == 7 ? 0x1f : 1; return 1; }
 static void adb_poll(void) { }
 #include "driver.c"
