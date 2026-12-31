@@ -88,6 +88,30 @@ ok "with no team to read it there is no line to write in" '! cmp -s "$D/reply-fa
 ok "reply: it has no complaints of its own" '! grep -E "g4-help:.*(CRITICAL|WARNING)" "$T/reply.log"'
 xdotool windowclose "$w"; sleep .5; kill $p 2> /dev/null; wait $p 2> /dev/null
 
+# Who writes, and the lines of a note as they were written: put among the notes by the agent's own code, copied out of the window.
+q=$(state lines); cp "$d"/{agent.pid,state,log} "$q"; : > "$q/notes"
+G4_HELP_DIR=$q python3 - "$S/help/g4-help-agent" <<'P' > "$T/as-written"
+import importlib.machinery, importlib.util, sys
+sys.dont_write_bytecode = True; l = importlib.machinery.SourceFileLoader("agent", sys.argv[1]); a = importlib.util.module_from_spec(importlib.util.spec_from_loader("agent", l)); l.exec_module(a)
+steps = ["Please try this:", "1. Open <Displays> & look", "2. Close it", "", "Thanks!"]
+for note, want in (({"text": "As ever."}, ["As ever."]), ({"text": "a b", "lines": []}, ["a b"]), ({"text": "a b", "lines": "a"}, ["a b"]), ({"text": "x", "lines": [str(i) for i in range(1, 15)]}, [str(i) for i in range(1, 12)] + ["12 13 14"]),
+                   ({"text": "x", "lines": ["y" * 500, "z" * 500]}, ["y" * 500, "z" * 99]), ({"text": "Please try this: 1. ...", "lines": steps}, steps)):
+    print("same" if a.as_written(note) == want else f"OTHER {a.as_written(note)}")
+a.append(a.NOTES, "fixed", a.as_written({"text": "The clock is right.\u2028you\tnot mine"})); a.append(a.NOTES, "info", a.as_written({"text": "...", "lines": steps}))
+P
+ok "the agent: a note of one line, of several, of too many, and one from an older g4-remote" '[ "$(sort "$T/as-written" | uniq -c | tr -s " ")" = " 6 same" ]'
+ok "...each is one line among the notes, whatever is in it" '[ "$(cut -f1 "$q/notes" | tr "\n" " ")" = "fixed info " ] && [ "$(grep -o "$(printf "\342\200\250")" "$q/notes" | wc -l)" = 4 ]'
+env G4_HELP_MODEL=PowerBook6,2 G4_HELP_NO_UNIQUE=1 G4_HELP_STATE="$q" G4_HELP_PAGE=mac GTK_A11Y=none NO_AT_BRIDGE=1 dbus-run-session -- "$T/g4-help" > "$T/lines.log" 2>&1 & p=$!
+w=; for _ in $(seq 60); do w=$(xdotool search --onlyvisible --name '^Help Improve G4 Linux' 2> /dev/null | head -1); [ -n "$w" ] && break; sleep .5; done; sleep 1.5; import -window root "$D/lines.png"
+eval "$(xdotool getwindowgeometry --shell "$w")"; steps=$(printf '%s\n' "Please try this:" "1. Open <Displays> & look" "2. Close it" "" "Thanks!")
+xdotool windowfocus --sync "$w" mousemove --window "$w" 100 $((HEIGHT - ${NOTE_UP:-110})) click 1; sleep .3; xdotool key ctrl+a ctrl+c; sleep .5
+ok "the window says that it's the G4 Linux team, and has the lines as they were written" '[ "$(timeout 5 xclip -o -selection clipboard)" = "$(printf "G4 Linux team\n%s" "$steps")" ]'
+printf 'info\t1. first' >> "$q/notes"; printf '\342\200\250%s' $(seq 2 12) >> "$q/notes"; echo >> "$q/notes"; sleep 1.5; import -window root "$D/lines-twelve.png"
+xdotool mousemove --window "$w" 85 $((HEIGHT - ${NOTE_UP:-110} - 103)) click --repeat 2 --delay 60 1; sleep .3; xdotool key ctrl+c; sleep .5      # (a word of "G4 Linux team", if that's at the top)
+top=$(timeout 5 xclip -o -selection clipboard); ok "one with more lines than fit is shown from its start ($top)" '[ "$top" = Linux ]'
+ok "lines: it has no complaints of its own" '! grep -E "g4-help:.*(CRITICAL|WARNING)" "$T/lines.log"'
+xdotool windowclose "$w"; sleep .5; kill $p 2> /dev/null; wait $p 2> /dev/null
+
 # Start a Help Session: how long it may last is chosen there, and it's what the agent is started with.
 mkdir -p "$T/bin"; printf '#!/bin/sh\necho "$@" >> "%s/asked"\n' "$T" > "$T/bin/pkexec"; chmod +x "$T/bin/pkexec"
 asks() {  # NAME CONF KEYS...: Start, KEYS in the question, Start Session
