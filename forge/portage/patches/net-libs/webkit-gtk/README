@@ -447,6 +447,10 @@ Tools: overlay/.shchk/jsperf (not published).
              written. WebKit's window counts each arrow key as handled; this one it now gives back to the program when the page has
              left it over. And a page doesn't scroll sideways with it, or change a slider, a radio button, a menu or a date. The
              Browser needs it for going back with that key. No switch. scripts/tests/browser-option-arrows.py
+0307         ours: a key that's held over a page's menu is still held when the menu has gone. With 0305 the window forgot all keys when
+             the focus went, so Space, held, opened and closed a menu over and over and each time counted as a new press. Now it
+             forgets those that aren't down any more when the focus comes back; the X server says which. Needs 0303 and 0305.
+             No switch. scripts/tests/browser-held-keys.py (ONLY=other)
 
 Styles, tested
 --------------

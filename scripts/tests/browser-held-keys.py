@@ -135,18 +135,19 @@ def turns(slow):
 def repeats(after): x.XkbSetAutoRepeatRate(d, 0x100, int(after), int(EVERY * 1000)); x.XSync(d, 0)
 def other():   # "x+" is a press, "x~" its repeats, "x-" its end
     repeats(300 * LONG)   # (three of the rounds let go before a key repeats)
-    def of(what, want, *steps):
+    def of(what, want, *steps, only=""):   # want: one or more, with | between; only: just this key
         fresh("0", *steps[0]); begin = len(state["log"]); steps = steps[1:]
         for name, on, wait in steps: (send(name, on) if name else on()); time.sleep(wait * LONG)
         got = []
         for e in keys(begin):
             e = {" ": "space"}.get(e[3], e[3]) + ("-" if e[0] == "keyup" else "~" if e[4] else "+")
-            if e[-1] != "~" or got[-1:] != [e]: got.append(e)
-        ok(got == want.split(), f"{what}: " + " ".join(got))
+            if e.startswith(only) and (e[-1] != "~" or got[-1:] != [e]): got.append(e)
+        ok(got in [w.split() for w in want.split("|")], f"{what}: " + " ".join(got))
     of("an arrow is held, and Shift let go", "Shift+ ArrowDown+ ArrowDown~ Shift- ArrowDown~ ArrowDown-", [body], ("Shift_L", 1, .1), ("Down", 1, .8), ("Shift_L", 0, .6), ("Down", 0, .3))
     of("Shift is pressed and let go meanwhile", "ArrowDown+ ArrowDown~ Shift+ ArrowDown~ Shift- ArrowDown~ ArrowDown-", [body], ("Down", 1, .8), ("Shift_L", 1, .6), ("Shift_L", 0, .6), ("Down", 0, .3))
     of("a letter is held, and the one before let go", "b+ a+ b- a~ a-", [field], ("b", 1, .06), ("a", 1, .06), ("b", 0, .8), ("a", 0, .3))
     of("a key's end goes to the address box", "ArrowDown+ Control+ ArrowDown+ ArrowDown-", [body], ("Down", 1, .1), ("Control_L", 1, .05), ("l", 1, .1), ("l", 0, .05), ("Control_L", 0, .05), ("Down", 0, .3), (None, lambda: click(*body), .3), ("Down", 1, .1), ("Down", 0, .3))
+    of("a key is held over a menu that it opens, and closes, and opens", "space+ space~ | space+ space~ space-", [editor, ("Tab",)], ("space", 1, .9), ("space", 0, .3), ("Escape", 1, .1), ("Escape", 0, .3), only="space")
     of("a key's end goes to a menu", "space+ Escape- space+ Escape-", [editor, ("Tab",)], ("space", 1, .2), ("space", 0, .3), ("Escape", 1, .1), ("Escape", 0, .4), ("space", 1, .2), ("space", 0, .3), ("Escape", 1, .1), ("Escape", 0, .4)); repeats(300)
 
 

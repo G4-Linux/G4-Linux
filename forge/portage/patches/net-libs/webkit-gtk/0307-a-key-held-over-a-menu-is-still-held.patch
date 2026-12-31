@@ -1,0 +1,112 @@
+A key that's held over a menu is still held when the menu goes (G4 Linux).
+With 0305 the window forgot all keys that were down when the focus went, since their end may go elsewhere. But a page's menu takes the
+focus too, and Space opens it: held, its next repeat closed the menu, the one after that came to the page as a new press and opened the
+menu again, and so on. A page's scripts counted a press for each (repeat false).
+
+Now the window keeps them, and forgets those that aren't down any more when the focus comes back: the X server knows. On another display
+it forgets them all, as before.
+
+Needs 0303 and 0305. No switch.
+Test: scripts/tests/browser-held-keys.py (ONLY=other)
+
+--- a/Source/WebKit/UIProcess/API/glib/KeyAutoRepeatHandler.cpp
++++ b/Source/WebKit/UIProcess/API/glib/KeyAutoRepeatHandler.cpp
+@@ -36,6 +36,13 @@
+     m_pressedKeys.removeFirst(keyCode);
+ }
+ 
++void KeyAutoRepeatHandler::forgetReleasedKeys(NOESCAPE const Function<bool(unsigned)>& isDown)
++{
++    m_pressedKeys.removeAllMatching([&](unsigned keyCode) {
++        return !isDown(keyCode);
++    });
++}
++
+ void KeyAutoRepeatHandler::reset()
+ {
+     m_pressedKeys.clear();
+--- a/Source/WebKit/UIProcess/API/glib/KeyAutoRepeatHandler.h
++++ b/Source/WebKit/UIProcess/API/glib/KeyAutoRepeatHandler.h
+@@ -19,6 +19,7 @@
+ 
+ #pragma once
+ 
++#include <wtf/Function.h>
+ #include <wtf/Noncopyable.h>
+ #include <wtf/Vector.h>
+ 
+@@ -32,7 +33,8 @@
+     bool keyPress(unsigned);
+     void keyRelease(unsigned);
+ 
+-    // For when the keys go elsewhere, and with them the end of those that are down now.
++    // For when the keys come back from elsewhere, where the end of those that were down may have gone.
++    void forgetReleasedKeys(NOESCAPE const Function<bool(unsigned)>& isDown);
+     void reset();
+ 
+ private:
+--- a/Source/WebKit/UIProcess/API/gtk/WebKitWebViewBase.cpp
++++ b/Source/WebKit/UIProcess/API/gtk/WebKitWebViewBase.cpp
+@@ -52,6 +52,7 @@
+ #include "ScreenManager.h"
+ #include "ToplevelWindow.h"
+ #include "ViewGestureController.h"
++#include "WaitingKeysX11.h"
+ #include "WebEventFactory.h"
+ #include "WebInspectorUIProxy.h"
+ #include "WebKit2Initialize.h"
+@@ -1167,6 +1168,14 @@
+ {
+     WebKitWebViewBase* webViewBase = WEBKIT_WEB_VIEW_BASE(widget);
+     webkitWebViewBaseSetFocus(webViewBase, true);
++    // A key can still be held: a menu that it opened took the focus, and the next repeat closed it.
++#if PLATFORM(X11)
++    webViewBase->priv->keyAutoRepeatHandler.forgetReleasedKeys([widget](unsigned keyCode) {
++        return isKeyDownOnX11(widget, keyCode);
++    });
++#else
++    webViewBase->priv->keyAutoRepeatHandler.reset();
++#endif
+     webViewBase->priv->inputMethodFilter.notifyFocusedIn();
+ 
+     return GTK_WIDGET_CLASS(webkit_web_view_base_parent_class)->focus_in_event(widget, event);
+@@ -1176,7 +1185,6 @@
+ {
+     WebKitWebViewBase* webViewBase = WEBKIT_WEB_VIEW_BASE(widget);
+     webkitWebViewBaseSetFocus(webViewBase, false);
+-    webViewBase->priv->keyAutoRepeatHandler.reset();
+     webViewBase->priv->inputMethodFilter.notifyFocusedOut();
+ 
+     return GTK_WIDGET_CLASS(webkit_web_view_base_parent_class)->focus_out_event(widget, event);
+--- a/Source/WebKit/UIProcess/gtk/WaitingKeysX11.cpp
++++ b/Source/WebKit/UIProcess/gtk/WaitingKeysX11.cpp
+@@ -68,6 +68,17 @@
+     return search.isFound;
+ }
+ 
++bool isKeyDownOnX11(GtkWidget* widget, unsigned keyCode)
++{
++    GdkDisplay* display = widget ? gtk_widget_get_display(widget) : nullptr;
++    if (!display || !GDK_IS_X11_DISPLAY(display) || keyCode > 255)
++        return false;
++
++    char keys[32]; // A bit for each key.
++    XQueryKeymap(GDK_DISPLAY_XDISPLAY(display), keys);
++    return keys[keyCode / 8] & (1 << (keyCode % 8));
++}
++
+ } // namespace WebKit
+ 
+ #endif
+--- a/Source/WebKit/UIProcess/gtk/WaitingKeysX11.h
++++ b/Source/WebKit/UIProcess/gtk/WaitingKeysX11.h
+@@ -34,6 +34,9 @@
+ // Which key it is can't be told: an XInput 2 event says so only in its data, and that can be fetched just once.
+ bool isKeyReleaseWaitingOnX11(GtkWidget*);
+ 
++// Asks the X server. On another display no key counts as down.
++bool isKeyDownOnX11(GtkWidget*, unsigned keyCode);
++
+ } // namespace WebKit
+ 
+ #endif
