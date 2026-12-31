@@ -5462,6 +5462,15 @@ static gboolean draw_help(GtkWidget *w, cairo_t *cr, gpointer u)
 	return TRUE;
 }
 
+/* (Asked first: it stands beside the item that shows the window, and a slip of the pointer ended a session.) */
+static void on_help_stop(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	if (confirm(_("Stop the help session now?"), _("The G4 Linux team can't do anything on this computer after that, until you start a new one."),
+		    _("Stop Session")))
+		run("pkexec /usr/libexec/g4linux/g4-help-stop");
+}
+
 static void on_help_menu(GtkWidget *menu, gpointer u)
 {
 	(void)u;
@@ -5477,7 +5486,8 @@ static void on_help_menu(GtkWidget *menu, gpointer u)
 	gtk_widget_set_sensitive(menu_add(menu, say, NULL, NULL), FALSE);
 	menu_line(menu);
 	menu_add(menu, _("Show Help Improve G4 Linux…"), G_CALLBACK(on_run), "g4-help");
-	menu_add(menu, _("Stop Session"), G_CALLBACK(on_run), "pkexec /usr/libexec/g4linux/g4-help-stop");
+	menu_line(menu);
+	menu_add(menu, _("Stop Session…"), G_CALLBACK(on_help_stop), NULL);
 	gtk_widget_show_all(menu);
 }
 
