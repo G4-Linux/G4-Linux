@@ -457,6 +457,9 @@ Tools: overlay/.shchk/jsperf (not published).
 0309         ours: a film beside a page on the disk plays. The network's process reads it, as it reads the page and its pictures: the
              page's own can't see the home folder from its sandbox, and GStreamer opened the film there. A page from the web
              still gets none. No switch. scripts/tests/browser-film-from-disk.py. WebKit bug 293696 (a draft since May 2025).
+0312         ours: when a page's process ends while the page has the whole screen, the window is given back. In the GTK port nobody
+             did it, and the next page in that tab couldn't have the whole screen. No switch.
+             scripts/tests/browser-film-full-screen.py (ONLY=ends)
 
 Styles, tested
 --------------

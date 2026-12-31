@@ -4,7 +4,7 @@
 
   BROWSER=PATH browser-film-full-screen.py      with a G4's own Browser and engine, on the X server there is; about a minute and a half on a G4
   WM=COMMAND   starts this first, for a screen without a window manager: without one nothing goes to full screen
-  ONLY=WORDS   some cases: own old box waiting paused poster back
+  ONLY=WORDS   some cases: own old box waiting paused poster back ends
   LONG=3       for a slow computer: all waits this many times as long; PICTURES=FOLDER keeps the screens
 
 The film is a second each of red, blue, green and yellow, and goes round. "own": the film's element goes to full screen, as sites do that leave the controls to the browser; "old": by the way the browser's own controls take; "box": a box around it, as sites with controls of their own do."""
@@ -96,10 +96,21 @@ def round_(name):
     elif name == "back":
         do("play")
         for k in (1, 2, 3): do("go", "own"); plays(f"there, time {k}", 3.5); do("leave"); do("pause"); do("to", 1.5); time.sleep(LONG); c = page(); ok(c, f"back in the page, time {k}: the film is where it was"); do("play")
+    elif name == "ends":   # the page's process ends while it has the whole screen; the Browser opens the page again by itself, or says so, and F5 does it
+        do("play"); do("go", "own"); state = {}; [os.kill(q, 6) for q in kids()]; time.sleep(6 * LONG); k = x.XKeysymToKeycode(d, ctypes.c_ulong(0xffc2)); "turn" in state or [X.XTestFakeKeyEvent(d, k, down, now) for down in (1, 0)]; x.XSync(d, 0); until(lambda: "turn" in state, 60, "the page is there again"); time.sleep(3 * LONG); ok(not state["full"] and state["inner"][0] < W, f"after the page's end: {state['inner']}"); do("load", ""); do("play"); do("go", "own"); plays("the same tab once more"); do("leave")
     if p.poll() is None: p.terminate()
     try: p.wait(15 * LONG)
     except subprocess.TimeoutExpired: ok(False, f"{name}: the Browser doesn't end"); p.kill(); p.wait()
     time.sleep(LONG)
+
+
+def kids():   # this Browser's page processes
+    all_ = {}
+    for q in filter(str.isdigit, os.listdir("/proc")):
+        try: f = open(f"/proc/{q}/stat").read(); all_[int(q)] = (int(f.rsplit(")", 1)[1].split()[1]), f)
+        except OSError: pass
+    def under(q): return q == p.pid or q in all_ and under(all_[q][0])
+    return [q for q, (_, f) in all_.items() if "(WebKitWebProces" in f and under(q)]
 
 
 def page():   # a blue film of 480 x 270 somewhere on the screen
@@ -111,7 +122,7 @@ def page():   # a blue film of 480 x 270 somewhere on the screen
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pages); server.daemon_threads = True; threading.Thread(target=server.serve_forever, daemon=True).start(); manager = None
 try:
     if os.environ.get("WM"): manager = subprocess.Popen(os.environ["WM"].split(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(3 * LONG); ok(manager.poll() is None, f"{os.environ['WM']} runs")
-    for name in ("own", "old", "box", "waiting", "paused", "poster", "back"):
+    for name in ("own", "old", "box", "waiting", "paused", "poster", "back", "ends"):
         if not ONLY or name in ONLY:
             try: round_(name)
             except SystemExit: p.poll() is None and (p.kill(), p.wait())
