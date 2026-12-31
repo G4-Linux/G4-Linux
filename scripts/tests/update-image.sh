@@ -31,8 +31,11 @@
 #            picture of its screen
 #   other-disc  two Macs with the same update that began with different discs: this one, and OTHER (u24-smp). Packages that OTHER lacks
 #            something of are put over themselves there by an image that was made on this one (FROM is REVISION then, as there's no update between them)
-# And of the update by Portage itself, asked for by name only:
+# And of the update by Portage itself, asked for by name only (with the tries on the file system that "portage" was made on, not on one in memory: Portage
+# keeps some lists of a package's files in the order in which its file system names them, and that's compared too):
 #   stuck-portage  what "stuck" leaves to Portage, by Portage: it ends as any update of its
+#   stuck-middle   ... with half of the files in place, and what's still to be done written in a way that the program doesn't know (JOURNAL): every
+#            file is the new one then, and nothing of the image is left
 #   once     what each package has done after it, once at the end (g4-after-packages): the same files as "portage" has, and how long both took
 #   once-cut the same cut off at CUTS (1) random moments: at the next start all of it is done, and the next g4-update ends with the same files
 # In the forge VM: [FLAVOUR=smp] [STATE=u21-smp] scripts/tests/update-image.sh RELEASE REVISION FROM [PART...]
@@ -586,6 +589,36 @@ stuck-portage() {
   if run "export G4_UPDATE_BASE=$BASE; time g4-update --yes" > "$M/log.txt" 2>&1 && ! sudo test -e "$T/var/lib/g4linux/image-packages" && [ "$(sudo cat "$T/etc/g4linux/revision")" = "$N" ]; then ok "stuck as it had nearly finished, then by Portage: $(grep -c '^>>> Completed' "$M/log.txt") packages, $(sed -n 's/^real[[:space:]]*//p' "$M/log.txt") here"; else bad "stuck, then by Portage"; tail -n 12 "$M/log.txt"; fi
   shut; as_each stuck
 }
+# How far a Mac is that was cut off: what's in its place already, what isn't, and which packages have files of both. halves where: at which step most have both.
+halves() { sudo python3 -c 'import json, os, sys
+top = sys.argv[1]; home = top + "/var/lib/g4linux/image"; steps = json.loads(open(home + "/journal").readline())["steps"]; at = {s[2]: n for n, s in enumerate(steps, 1) if s[0] == "ren"}
+of = {}
+for d in sorted(os.listdir(home + "/new")):
+    if os.path.isfile(f := f"{home}/new/{d}/CONTENTS"):
+        of[open(f"{home}/new/{d}/PF").read().strip()] = {l.split(" ", 1)[1].rsplit(" ", 2)[0] for l in open(f, errors="surrogateescape") if l.startswith("obj ")} & at.keys()
+if sys.argv[2:]:
+    turns = [sorted(at[p] for p in its) for its in of.values() if its]
+    print(max(at.values(), key=lambda n: (sum(t[0] < n <= t[-1] for t in turns), -abs(n - sorted(at.values())[len(at) // 2]))))
+else:
+    waits = {p for p, n in at.items() if os.path.lexists(f"{home}/new/{steps[n - 1][1]}")}; both = [k for k, its in of.items() if its & waits and its - waits]
+    print(len(at) - len(waits), len(waits), len(both), *both)' "$T" "$@"; }
+# What an image and its journal are called, wherever that may be on this Mac.
+of_image() { (cd "$(layer "$(basename "$M")")" && sudo find . ! -type c \( -name '*.g4-new*' -o -path './var/lib/g4linux/image*' -o -path './var/cache/g4linux/update/image*' -o -path './run/g4linux/update-progress*' -o -name '.pkg.portage_lockfile' \) -prune -print | sort | tr '\n' ' '); }
+stuck-middle() {
+  local d=/var/cache/g4linux/update/image there waits both names left after; server
+  mac middle; new_g4; cut_at 1; run "$BREAK kill $(halves where) finish" > /dev/null 2>&1; read -r there waits both names <<< "$(halves)"
+  if [ "${there:-0}" -gt 0 ] && [ "${waits:-0}" -gt 0 ] && [ "${both:-0}" -gt 0 ]; then ok "cut off with $there new files in their places and $waits not yet, $both package(s) with some of each: $names"; else bad "cut off, but not in the middle: ${there:-?} in, ${waits:-?} not, ${both:-?} packages with both"; fi
+  # (g4-update had fetched it to there.)
+  sudo mkdir -p "$T$d"; sudo cp "$O/$NAME.list" "$O/$NAME.data" "$T$d/"
+  note 'j["format"] += 90; del j["state"]'; run ". /etc/init.d/g4-update-boot; start" > "$M/start" 2>&1; left=$(of_image)
+  if grep -q "can't be finished this way" "$M/start" && sudo grep -q 'is written another way (9' "$T/var/log/g4-update.log" && [ "$left" = "./var/lib/g4linux/image-packages " ]; then ok "a number that isn't known: the start leaves it to Portage, and only the list of its packages is left"; else bad "a number that isn't known: $left"; cat "$M/start"; fi
+  run "export G4_UPDATE_BASE=$BASE; time g4-update --yes" > "$M/log.txt" 2>&1; after=$?; left=$(of_image)
+  if [ "$after" = 0 ] && [ "$(sudo cat "$T/etc/g4linux/revision")" = "$N" ]; then ok "... which does it: $(grep -c '^>>> Completed' "$M/log.txt") packages, $(sed -n 's/^real[[:space:]]*//p' "$M/log.txt") here"; else bad "... by Portage: $after"; tail -n 12 "$M/log.txt"; fi
+  if [ -z "$left" ]; then ok "... and nothing of the image is left"; else bad "... left of the image: $left"; fi
+  # (It ends with 1 if there's nothing to do.)
+  left=$(run "export G4_UPDATE_BASE=$BASE; g4-update --check" 2>&1); if [[ $left == *"is up to date"* ]]; then ok "... and the Mac is up to date"; else bad "... and the Mac isn't up to date"; fi
+  shut; as_each middle
+}
 # ---- The App Store ----
 store() {
   local was
@@ -734,7 +767,7 @@ once-cut() {
 { # (Read whole before it begins: this file may change while it runs.)
 [ "$#" -gt 0 ] || set -- portage make same left-out owned others kills steps power full update killed stuck stuck-again store
 for p in "$@"; do
-  case "$p" in portage|apps-portage|apps|make|same|left-out|other-disc|owned|others|kills|steps|power|full|update|killed|stuck|stuck-again|stuck-portage|store|restart|once|once-cut) [[ $p = *portage ]] || [ -n "${LOCKED:-}" ] || { exec 8> "$TRIES/lock"; flock -n 8 || { echo "it's running already" >&2; exit 2; }; LOCKED=1; }; echo "---- $p"; "$p" ;; *) echo "no part is called $p" >&2; exit 2 ;; esac
+  case "$p" in portage|apps-portage|apps|make|same|left-out|other-disc|owned|others|kills|steps|power|full|update|killed|stuck|stuck-again|stuck-portage|stuck-middle|store|restart|once|once-cut) [[ $p = *portage ]] || [ -n "${LOCKED:-}" ] || { exec 8> "$TRIES/lock"; flock -n 8 || { echo "it's running already" >&2; exit 2; }; LOCKED=1; }; echo "---- $p"; "$p" ;; *) echo "no part is called $p" >&2; exit 2 ;; esac
 done
 echo "$pass passed, $fail failed"; [ "$fail" = 0 ]; exit $?
 }

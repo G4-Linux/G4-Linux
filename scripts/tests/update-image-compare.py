@@ -78,7 +78,7 @@ def main(a, b, layers):
             if f in ("COUNTER", "metadata") and d <= {"has", "time"} and written(f"{x}/{f}") == written(f"{y}/{f}"):
                 named["which package was put in when (COUNTER, and metadata, which has it too)"] += bool(d)
             elif d:
-                differ["database: " + " ".join(sorted(d))].append(f"{e}/{f}")
+                differ["database: " + " ".join(sorted(d))].append(f"{e}/{f}" + (lines(what(f"{x}/{f}")["has"], what(f"{y}/{f}")["has"]) if "has" in d else ""))
     print(f"the same: {same} paths, {len(entries[0] & entries[1])} packages' entries. As named: " + "; ".join(f"{n} {w}" for w, n in named.items() if n))
     for d, ps in sorted(differ.items()):
         print(f"DIFFERENT ({d}): {len(ps)}", *ps[:12], sep="\n   ")
@@ -117,6 +117,14 @@ def what(p):
     folder = k == stat.S_IFDIR
     return {"kind": k, "mode": stat.S_IMODE(s.st_mode), "owner": (s.st_uid, s.st_gid), "time": folder or ANOTHER or s.st_mtime_ns, "has": has, "names": folder or s.st_nlink,
             "attributes": {n: os.getxattr(p, n, follow_symlinks=False) for n in os.listxattr(p, follow_symlinks=False) if "overlay" not in n}}
+
+
+def lines(x, y):
+    """What differs in an entry's file, if it's lines that were compared."""
+    x, y = ([l.rstrip(b"\n") for l in (v.splitlines() if isinstance(v, bytes) else v)] if isinstance(v, (bytes, list)) else [] for v in (x, y))
+    if x and sorted(x) == sorted(y):
+        return " (the same lines in another order)"
+    return "".join(f"\n      only {who}: {l[:200].decode(errors='replace')}" for who, one, other in (("A", x, y), ("B", y, x)) for l in [l for l in one if l not in set(other)][:6])
 
 
 def difference(x, y):
