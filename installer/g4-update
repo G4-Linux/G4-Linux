@@ -251,10 +251,13 @@ brings_said() {
 # One that was cut off as its files change places, by whatever, waits for the next start, which finishes it (g4-update-boot): until then nothing is begun
 # here. After that start it's in nobody's way: finished, or left to the packages, as below. (System Settings knows the first words: pane-update.c.)
 half_way() {
+	local said code
 	[ -d /var/lib/g4linux/image ] || return 0
-	# (What it says goes to the file that's named, if one is. Not by a redirection of all of this: "fail" ends the program, and would wait for ever.)
-	if [ -n "${1:-}" ]; then "$LIBEXEC/g4-update-image" waits >> "$1" 2>&1; else "$LIBEXEC/g4-update-image" waits 2>> "$LOG"; fi
-	case $? in
+	# (What it says goes to the file that's named, if one is, or only what went wrong, to the log. Written afterwards: on a full disk that may be
+	# impossible, and it's still to be known what waits here.)
+	if [ -n "${1:-}" ]; then said=$("$LIBEXEC/g4-update-image" waits 2>&1); code=$?; else { said=$("$LIBEXEC/g4-update-image" waits 2>&1 >&3); code=$?; } 3>&1; fi
+	[ -z "$said" ] || printf '%s\n' "$said" 2>/dev/null >> "${1:-$LOG}"
+	case $code in
 		0) fail "restart the Mac to finish the update." ;;
 		3) fail "something else is being installed. Try again once that's through." ;;
 		5) fail "the update that was cut off can't be finished now. Restart the Mac, and try again." ;;
