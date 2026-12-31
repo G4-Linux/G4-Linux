@@ -1,0 +1,14 @@
+A saver that gets an error from OpenGL, such as "out of memory" on a small graphics card, ends with 3
+instead of 1. G4 Linux's lock screen understands that as "can't run here": the screen stays black, and
+it doesn't start the saver again and again.
+--- a/hacks/glx/xlock-gl-utils.c
++++ b/hacks/glx/xlock-gl-utils.c
+@@ -141,7 +141,7 @@
+     e = buf; sprintf (buf, "unknown error %d", (int) i); break;
+   }
+   fprintf (stderr, "%s: %s error: %s\n", progname, type, e);
+-  exit (1);
++  exit (3);  /* G4 Linux's lock screen: "can't run here" (it doesn't try again) */
+ }
+ 
+ 

@@ -1,12 +1,14 @@
-# Six of XScreenSaver's screen savers for G4 Linux's lock screen (g4linux/lock), without
+# Five of XScreenSaver's screen savers for G4 Linux's lock screen (g4linux/lock), without
 # XScreenSaver itself: the lock screen is the one that starts them, and System Settings has
-# them in its list as soon as they're installed. Each is XScreenSaver's own program (with a patch
-# for the colours of its pictures on a G4), in /usr/libexec/g4linux/savers-classic, and a small one
-# of ours in savers/ that starts it (files/starter.c). An add-on in the App Store.
+# them in its list as soon as they're installed. Each is XScreenSaver's own program (with patches
+# for the colours of its pictures on a G4, for Pipes' speed and for what it says when it can't
+# draw), in /usr/libexec/g4linux/savers-classic, and a small one of ours in savers/ that starts
+# it (files/starter.c). An add-on in the App Store.
 #
 # They draw with OpenGL 1.x and no shaders. Not here: Lava Lamp (very slow, says its author, and
 # the lamp's shape is a trademark), Flying Toasters (its name was one), Molecule (nerve gas and
 # heroin among its molecules), and all that take a picture of the screen or read from the web.
+# Nor Earth (glplanet): on a GeForce FX its screen stays black.
 EAPI=8
 inherit flag-o-matic toolchain-funcs
 
@@ -47,10 +49,13 @@ SAVERS=(
 	'boing|Boing Ball|The Amiga'"'"'s red and white ball of 1984, bouncing.|"--delay", "33000", "--smooth", "--lighting",'
 	'glmatrix|Digital Rain|Green characters streaming down through the dark.|"--delay", "33000",'
 	'moebiusgears|Möbius Gears|A ring of gears with a twist in it, every one turning the next.|"--delay", "33000",'
-	'glplanet|Earth|The Earth from space, by day and by night.|"--delay", "33000", "--mode", "globe",'
 )
 
-PATCHES=( "${FILESDIR}/${P/savers-classic/xscreensaver}-big-endian-textures.patch" )
+PATCHES=(
+	"${FILESDIR}/xscreensaver-${PV}-big-endian-textures.patch"
+	"${FILESDIR}/xscreensaver-${PV}-cant-run-here.patch"
+	"${FILESDIR}/xscreensaver-${PV}-pipes-stay.patch"
+)
 
 src_configure() {
 	# As Gentoo's: some of its files take __VEC__ for Apple's compiler
