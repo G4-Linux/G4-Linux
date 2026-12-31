@@ -1,0 +1,79 @@
+hfsplus: a disk without its second header is opened, to be read only
+
+An HFS+ volume keeps a copy of its header in its last kilobyte but one, for repairs. A memory stick that a Mac had written to had
+only zeros there: macOS opens such a stick, Linux refused it ("invalid secondary volume header", "unable to find HFS+ superblock").
+
+All there is to read can be found with the first header. So if that one is good and only the second is missing, damaged or out of
+reach, the volume is now opened, read-only, with one line in the log. It stays read-only: "remount,rw" says so and changes nothing,
+nor does "force", and nothing is ever written to it. If the first header is bad it is refused, as before.
+
+Linux itself has no mend for this yet; its newer way of keeping a corrupted volume read-only is what this follows.
+
+Tested: scripts/tests/hfsplus-second-header.sh, with a user-mode Linux on a PC, on images made by macOS: 84 checks good with this,
+8 bad without it. Compiled for the G4. Not tried on a Mac.
+
+--- a/fs/hfsplus/hfsplus_fs.h
++++ b/fs/hfsplus/hfsplus_fs.h
+@@ -169,6 +169,7 @@
+ #define HFSPLUS_SB_NOBARRIER	5
+ #define HFSPLUS_SB_UID		6
+ #define HFSPLUS_SB_GID		7
++#define HFSPLUS_SB_CORRUPTED	8	/* read-only for good: the second header is bad */
+ 
+ static inline struct hfsplus_sb_info *HFSPLUS_SB(struct super_block *sb)
+ {
+--- a/fs/hfsplus/super.c
++++ b/fs/hfsplus/super.c
+@@ -384,7 +384,11 @@
+ 		struct hfsplus_sb_info *sbi = HFSPLUS_SB(sb);
+ 		struct hfsplus_vh *vhdr = sbi->s_vhdr;
+ 
+-		if (!(vhdr->attributes & cpu_to_be32(HFSPLUS_VOL_UNMNT))) {
++		if (test_bit(HFSPLUS_SB_CORRUPTED, &sbi->flags)) {
++			pr_warn("invalid secondary volume header, leaving read-only.\n");
++			sb->s_flags |= SB_RDONLY;
++			fc->sb_flags |= SB_RDONLY;
++		} else if (!(vhdr->attributes & cpu_to_be32(HFSPLUS_VOL_UNMNT))) {
+ 			pr_warn("filesystem was not cleanly unmounted, running fsck.hfsplus is recommended.  leaving read-only.\n");
+ 			sb->s_flags |= SB_RDONLY;
+ 			fc->sb_flags |= SB_RDONLY;
+@@ -526,7 +530,10 @@
+ 	sb->s_op = &hfsplus_sops;
+ 	sb->s_maxbytes = MAX_LFS_FILESIZE;
+ 
+-	if (!(vhdr->attributes & cpu_to_be32(HFSPLUS_VOL_UNMNT))) {
++	if (test_bit(HFSPLUS_SB_CORRUPTED, &sbi->flags)) {
++		pr_warn("invalid secondary volume header, mounting read-only.\n");
++		sb->s_flags |= SB_RDONLY;
++	} else if (!(vhdr->attributes & cpu_to_be32(HFSPLUS_VOL_UNMNT))) {
+ 		pr_warn("Filesystem was not cleanly unmounted, running fsck.hfsplus is recommended.  mounting read-only.\n");
+ 		sb->s_flags |= SB_RDONLY;
+ 	} else if (test_and_clear_bit(HFSPLUS_SB_FORCE, &sbi->flags)) {
+--- a/fs/hfsplus/wrapper.c
++++ b/fs/hfsplus/wrapper.c
+@@ -190,18 +190,18 @@
+ 		goto reread;
+ 	}
+ 
++	/*
++	 * The second header is a copy for repairs: all there is to read can be
++	 * found with the first. Without a good one the volume is only read, see
++	 * hfsplus_fill_super() and hfsplus_reconfigure().
++	 */
+ 	error = hfsplus_submit_bio(sb, part_start + part_size - 2,
+ 				   sbi->s_backup_vhdr_buf,
+ 				   (void **)&sbi->s_backup_vhdr, REQ_OP_READ);
+-	if (error)
+-		goto out_free_backup_vhdr;
++	if (error || sbi->s_backup_vhdr->signature != sbi->s_vhdr->signature)
++		set_bit(HFSPLUS_SB_CORRUPTED, &sbi->flags);
+ 
+ 	error = -EINVAL;
+-	if (sbi->s_backup_vhdr->signature != sbi->s_vhdr->signature) {
+-		pr_warn("invalid secondary volume header\n");
+-		goto out_free_backup_vhdr;
+-	}
+-
+ 	blocksize = be32_to_cpu(sbi->s_vhdr->blocksize);
+ 
+ 	/*
