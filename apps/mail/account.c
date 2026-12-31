@@ -163,7 +163,6 @@ Account *account_new(void)
 	a->smtp_port = 465;
 	a->imap_sec = a->smtp_sec = SEC_TLS;
 	a->enabled = TRUE;
-	a->pop_leave = TRUE;
 	a->provider = g_strdup("other");
 	return a;
 }
@@ -195,9 +194,6 @@ Account *account_copy(const Account *a)
 	c->name = g_strdup(a->name);
 	c->email = g_strdup(a->email);
 	c->pop = a->pop;
-	c->pop_leave = a->pop_leave;
-	c->pop_days = a->pop_days;
-	c->pop_follow = a->pop_follow;
 	c->want = a->want;
 	c->imap_host = g_strdup(a->imap_host);
 	c->imap_user = g_strdup(a->imap_user);
@@ -260,13 +256,6 @@ void accounts_load(void)
 		char *t = g_key_file_get_string(k, g, "IncomingType", NULL);
 		a->pop = t && !g_ascii_strcasecmp(t, "pop3");
 		g_free(t);
-		if (a->pop) {
-			GError *e = NULL;       /* (only a plain no lets the server's copies go) */
-			a->pop_leave = g_key_file_get_boolean(k, g, "LeaveOnServer", &e) || e;
-			a->pop_days = MAX(g_key_file_get_integer(k, g, "RemoveAfterDays", NULL), 0);
-			a->pop_follow = g_key_file_get_boolean(k, g, "RemoveWhenDeleted", NULL);
-			g_clear_error(&e);
-		}
 		a->imap_port = g_key_file_get_integer(k, g, "IncomingPort", NULL);
 		a->smtp_port = g_key_file_get_integer(k, g, "OutgoingPort", NULL);
 		char *s = g_key_file_get_string(k, g, "IncomingSecurity", NULL);
@@ -325,12 +314,8 @@ void accounts_save(void)
 		S("Description", a->desc);
 		S("Name", a->name);
 		S("Email", a->email);
-		if (a->pop) {
+		if (a->pop)
 			S("IncomingType", "pop3");
-			g_key_file_set_boolean(k, g, "LeaveOnServer", a->pop_leave);
-			g_key_file_set_integer(k, g, "RemoveAfterDays", a->pop_days);
-			g_key_file_set_boolean(k, g, "RemoveWhenDeleted", a->pop_follow);
-		}
 		S("IncomingServer", a->imap_host);
 		g_key_file_set_integer(k, g, "IncomingPort", a->imap_port);
 		S("IncomingSecurity", a->imap_sec == SEC_STARTTLS ? "starttls" : "tls");
@@ -993,7 +978,7 @@ static gboolean nobody_at(const char *host, int port)
 	return !c && conn_why_not() == ECONNREFUSED;
 }
 
-gboolean account_try_in(Account *a, const char *secret, gboolean bearer, gboolean *no_uidl, GError **err)
+gboolean account_try_in(Account *a, const char *secret, gboolean bearer, GError **err)
 {
 	GError *e = NULL, *e2 = NULL;
 	char *tls = NULL;
@@ -1037,16 +1022,15 @@ gboolean account_try_in(Account *a, const char *secret, gboolean bearer, gboolea
 		p = try_pop(a, a->imap_port, &a->imap_sec, secret, bearer, &e);
 		a->pop |= p != NULL || second_counts(e);
 	}
+	gboolean ok = p && pop_has_uidl(p, &e);
 	if (p) {
-		if (no_uidl)
-			*no_uidl = !pop_has_uidl(p);
 		g_free(a->tls_summary);
 		a->tls_summary = g_strdup(pop_tls_summary(p));
 		pop_quit(p);
 	}
 	if (e)
 		g_propagate_error(err, e);
-	return p != NULL;
+	return ok;
 }
 
 gboolean account_try_smtp(Account *a, const char *secret, gboolean bearer, GError **err)

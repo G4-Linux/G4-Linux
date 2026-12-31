@@ -594,6 +594,7 @@ static void on_shutdown(GApplication *ga, gpointer u)
 	(void)u;
 	for (guint i = 0; i < accounts->len; i++)
 		sync_stop(accounts->pdata[i]);
+	popbox_leave();
 	notify_badge(0);
 	/* attachments opened this session go with it */
 	char *cmd = g_strdup_printf("%s", dir_runtime());

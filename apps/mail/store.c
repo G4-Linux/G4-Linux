@@ -46,13 +46,13 @@ static const char *SCHEMA =
 	"CREATE TABLE IF NOT EXISTS missing(folder INTEGER PRIMARY KEY, since INTEGER);"
 	/* what has been fetched by POP3 (popbox.c) */
 	"CREATE TABLE IF NOT EXISTS popped(id INTEGER PRIMARY KEY, account TEXT NOT NULL, uidl TEXT, size INTEGER DEFAULT -1,"
-	" head TEXT, whole TEXT, uid INTEGER DEFAULT 0, at INTEGER DEFAULT 0, told INTEGER DEFAULT 0, gone INTEGER DEFAULT 0,"
-	" lost INTEGER DEFAULT 0, part INTEGER DEFAULT 0, day INTEGER DEFAULT 0);"
-	"CREATE INDEX IF NOT EXISTS popped_gone ON popped(account, gone, at);"
+	" head TEXT, whole TEXT, uid INTEGER DEFAULT 0, gone INTEGER DEFAULT 0, lost INTEGER DEFAULT 0, part INTEGER DEFAULT 0,"
+	" told INTEGER DEFAULT 0);"
+	"CREATE INDEX IF NOT EXISTS popped_gone ON popped(account, gone);"
 	"CREATE INDEX IF NOT EXISTS popped_uid ON popped(account, uid);"
-	/* ...and what's known of each account's server: whose names those are, on how many days it was seen */
-	"CREATE TABLE IF NOT EXISTS popseen(id INTEGER PRIMARY KEY, account TEXT NOT NULL UNIQUE, server TEXT, days INTEGER DEFAULT 0,"
-	" day_at INTEGER DEFAULT 0, newest INTEGER DEFAULT 0, look INTEGER DEFAULT 0, heal INTEGER DEFAULT 0);"
+	/* ...and what's known of each account: whose names those are, on how many days its server was seen, what's to be looked at */
+	"CREATE TABLE IF NOT EXISTS popboxes(id INTEGER PRIMARY KEY, account TEXT NOT NULL UNIQUE, server TEXT, days INTEGER DEFAULT 0,"
+	" day_at INTEGER DEFAULT 0, look INTEGER DEFAULT 0, heal INTEGER DEFAULT 0, told INTEGER DEFAULT -1);"
 	"PRAGMA user_version = 1;";
 
 void folder_free(Folder *f)
@@ -227,7 +227,7 @@ static gboolean salvaged(const char *table, sqlite3_stmt *row, int c, gint64 *v)
 	const char *column = sqlite3_column_name(row, c);
 	if (!strcmp(table, "msgs") && !strcmp(column, "flags"))
 		*v = sqlite3_column_int64(row, c) & ~F_GONE;
-	else if (!strcmp(table, "popseen") && !strcmp(column, "heal"))
+	else if (!strcmp(table, "popboxes") && !strcmp(column, "heal"))
 		*v = 1;
 	else
 		return FALSE;
@@ -295,9 +295,9 @@ static gboolean salvage_here(sqlite3 *old, sqlite3 *db)
 		salvage_rows(old, db, "folders", accts);
 		salvage_rows(old, db, "msgs", NULL);
 		salvage_rows(old, db, "popped", accts);
-		salvage_rows(old, db, "popseen", accts);
+		salvage_rows(old, db, "popboxes", accts);
 	}
-	/* (if this fails, popbox_prepare does it: a popseen that isn't there says as much as one that's marked) */
+	/* (if this fails, popbox_prepare does it: a line of popboxes that isn't there says as much as one that's marked) */
 	if (any)
 		exec(db, "UPDATE folders SET unseen=(SELECT COUNT(*) FROM msgs WHERE folder=folders.id AND (flags & 9)=0),"
 			 " total=(SELECT COUNT(*) FROM msgs WHERE folder=folders.id)");
@@ -815,7 +815,7 @@ void store_forget_account(sqlite3 *db, const char *acct)
 	sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
 	run(s);
 	sqlite3_finalize(s);
-	static const char *const also[] = {"DELETE FROM ops WHERE account=?", "DELETE FROM popped WHERE account=?", "DELETE FROM popseen WHERE account=?"};
+	static const char *const also[] = {"DELETE FROM ops WHERE account=?", "DELETE FROM popped WHERE account=?", "DELETE FROM popboxes WHERE account=?"};
 	for (guint i = 0; i < G_N_ELEMENTS(also); i++) {
 		s = prep(db, also[i]);
 		sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);

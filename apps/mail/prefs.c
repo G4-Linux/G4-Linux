@@ -215,7 +215,6 @@ static GtkWidget *page_composing(void)
 typedef struct {
 	GtkWidget *list, *detail;
 	GtkWidget *enabled, *desc, *email, *name, *ihost, *iport, *isec, *iuser, *ohost, *oport, *osec, *ouser, *saves, *conn;
-	GtkWidget *leave, *days_on, *days, *follow;     /* POP3: when messages go from the server */
 	Account *a;
 } AccountsPage;
 
@@ -236,45 +235,6 @@ static GtkWidget *sec_combo(Security s)
 	return combo(ids, ls, 2, s == SEC_STARTTLS ? "starttls" : "tls");
 }
 
-/* Which messages stay on a POP3 account's server, and until when: the last two only matter while the first is on. */
-static void on_leave_toggled(GtkToggleButton *b, gpointer u)
-{
-	(void)b;
-	(void)u;
-	gboolean leave = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ap.leave));
-	gtk_widget_set_sensitive(ap.days_on, leave);
-	gtk_widget_set_sensitive(ap.days, leave && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ap.days_on)));
-	gtk_widget_set_sensitive(ap.follow, leave);
-}
-
-static GtkWidget *leave_box(Account *a)
-{
-	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6), *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	ap.leave = gtk_check_button_new_with_label(_("Leave messages on the server"));
-	/* (the number is where the language wants it) */
-	gchar **t = g_strsplit(_("Remove them after %d days"), "%d", 2);
-	ap.days_on = gtk_check_button_new_with_label(g_strstrip(t[0]));
-	ap.days = gtk_spin_button_new_with_range(1, 999, 1);
-	gtk_spin_button_set_value(GTK_SPIN_BUTTON(ap.days), a->pop_days > 0 ? a->pop_days : 30);
-	ap.follow = gtk_check_button_new_with_label(_("Remove them when I delete them here"));
-	gtk_box_pack_start(GTK_BOX(h), ap.days_on, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(h), ap.days, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(h), gtk_label_new(t[0] && t[1] ? g_strstrip(t[1]) : ""), FALSE, FALSE, 0);
-	g_strfreev(t);
-	gtk_widget_set_margin_start(h, 22);
-	gtk_widget_set_margin_start(ap.follow, 22);
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ap.leave), a->pop_leave);
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ap.days_on), a->pop_days > 0);
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ap.follow), a->pop_follow);
-	g_signal_connect(ap.leave, "toggled", G_CALLBACK(on_leave_toggled), NULL);
-	g_signal_connect(ap.days_on, "toggled", G_CALLBACK(on_leave_toggled), NULL);
-	gtk_box_pack_start(GTK_BOX(v), ap.leave, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(v), h, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(v), ap.follow, FALSE, FALSE, 0);
-	on_leave_toggled(NULL, NULL);
-	return v;
-}
-
 static gboolean ask_first(GtkWindow *parent, const char *what, const char *more, const char *yes)
 {
 	GtkWidget *d = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", what);
@@ -293,19 +253,6 @@ static void on_account_save(GtkButton *b, gpointer u)
 	Account *a = ap.a;
 	if (!a)
 		return;
-	if (a->pop) {
-		gboolean leave = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ap.leave));
-		if (a->pop_leave && !leave &&
-		    !ask_first(GTK_WINDOW(prefs_win), _("Remove this account’s messages from its server?"),
-			       _("Mail removes each message there once it’s safely on this computer. Your other devices won’t find it on the server any more."),
-			       _("Remove"))) {
-			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ap.leave), TRUE);
-			return;
-		}
-		a->pop_leave = leave;
-		a->pop_days = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ap.days_on)) ? gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ap.days)) : 0;
-		a->pop_follow = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ap.follow));
-	}
 #define T(e) g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(e))))
 	g_free(a->desc), a->desc = T(ap.desc);
 	g_free(a->email), a->email = T(ap.email);
@@ -383,7 +330,7 @@ static void show_account(Account *a)
 	form_row(g, r++, _("Port:"), pb);
 	form_row(g, r++, _("User Name:"), ap.iuser = entry_with(a->imap_user, 240));
 	if (a->pop) {
-		form_row(g, r++, NULL, leave_box(a));
+		gtk_grid_attach(GTK_GRID(g), note(_("Mail leaves your messages on the server. Deleting one here doesn’t delete it there.")), 1, r++, 1, 1);
 		gtk_grid_attach(GTK_GRID(g), note(_("With POP3, this account’s mail is kept on this computer: its mailboxes, drafts and sent messages are only "
 						    "here. Backups copies them with your other files.")), 1, r++, 1, 1);
 	}
@@ -1290,7 +1237,7 @@ typedef struct {
 	GError *err;
 	CertInfo *cert;
 	char *log;
-	gboolean ok, no_uidl;
+	gboolean ok;
 	GThread *thread;
 	gint stop;                     /* 1: the sheet is gone, and nobody waits for the thread's answer */
 } Setup;
@@ -1351,7 +1298,7 @@ static gpointer setup_thread(gpointer u)
 	if (!a->imap_host || !*a->imap_host)
 		ok = autoconfig_find(a, log, &s->err);
 	if (ok && !g_atomic_int_get(&s->stop)) {
-		ok = account_try_in(a, s->pass, s->bearer, &s->no_uidl, &s->err);
+		ok = account_try_in(a, s->pass, s->bearer, &s->err);
 		if (!ok && s->err->code == MAIL_ERR_CERT)
 			s->cert = conn_take_cert_problem();
 	}
@@ -1386,7 +1333,7 @@ static void on_kind_changed(GtkComboBox *c, Setup *s)
 	(void)c;
 	int kind = setup_kind(s);
 	gtk_label_set_text(GTK_LABEL(s->in_caption), kind == IN_POP ? _("Incoming (POP3)") : kind == IN_IMAP ? _("Incoming (IMAP)") : _("Incoming (IMAP or POP3)"));
-	gtk_label_set_text(GTK_LABEL(s->kind_note), kind == IN_POP ? _("New messages are copied to this computer, and your mailboxes are only here.")
+	gtk_label_set_text(GTK_LABEL(s->kind_note), kind == IN_POP ? _("New messages are copied to this computer, and left on the server. Your mailboxes are only here.")
 							   : kind == IN_IMAP ? _("Your mail stays on the server, and looks the same on all your devices.")
 									     : _("Mail uses IMAP. If it finds only POP3, it asks you first."));
 	/* (the usual port goes with it) */
@@ -1570,23 +1517,14 @@ static gboolean setup_done_cb(gpointer u)
 	if (ok && s->a->pop && s->a->want == IN_ANY &&
 	    !ask_first(GTK_WINDOW(s->dlg), s->a->pop_alone ? _("This server only answered for POP3. Set it up that way?")
 							   : _("This is a POP3 server. Set the account up that way?"),
-		       _("New messages are copied to this computer, and stay on the server too until you choose otherwise in Mail’s Preferences. "
+		       _("New messages are copied to this computer, and Mail leaves them on the server. "
 			 "Your mailboxes, drafts and sent messages are only here."), _("Use POP3"))) {
-		ok = FALSE;
-		g_set_error_literal(&s->err, MAIL_ERROR, MAIL_ERR_CANCELLED, _("The account wasn’t added."));
-	}
-	if (ok && s->a->pop && s->no_uidl &&
-	    !ask_first(GTK_WINDOW(s->dlg), _("This server can’t leave your messages where they are."),
-		       _("It doesn’t say which messages are new, so Mail would fetch all of them again each time. Mail can move them to this "
-			 "computer instead: each one is removed from the server once it’s safely here."), _("Move Them Here"))) {
 		ok = FALSE;
 		g_set_error_literal(&s->err, MAIL_ERROR, MAIL_ERR_CANCELLED, _("The account wasn’t added."));
 	}
 	if (ok) {
 		Account *a = s->a;
 		s->a = NULL;
-		if (a->pop && s->no_uidl)
-			a->pop_leave = FALSE;
 		if (!a->desc || !*a->desc) {
 			g_free(a->desc);
 			a->desc = g_strdup(s->provider && s->provider->imap_host ? s->provider->label : a->email);

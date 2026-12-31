@@ -111,46 +111,54 @@ Built and tested against stand-ins; waiting only for G4 Linux's own registration
 
 ## POP3 (2026-12-31)
 
-- pop.c talks to the server; popbox.c keeps the account's mail, and its head says how (the files, the store, what's fetched,
-  what's removed). sync.c gives such an account two threads: the worker does what's changed here (no network), the visitor looks
-  at the server every few minutes and holds no connection in between.
+- Mail only ever reads a POP3 server. pop.c hasn't got the command that removes a message (DELE) at all, and there's no setting for
+  it; mail-pop3.sh looks for the word in what's built. The code that can remove them is on the branch u25/pop3-remove. The keys
+  `LeaveOnServer`, `RemoveAfterDays` and `RemoveWhenDeleted` of an account made while that was tried are ignored.
+- pop.c talks to the server; popbox.c keeps the account's mail, and its head says how (the files, the store, what's fetched). sync.c
+  gives such an account two threads: the worker does what's changed here (no network), the visitor looks at the server every few
+  minutes and holds no connection in between.
 - A message is a file, `~/.local/share/g4linux/mail/local/ACCOUNT/NUMBER.eml`, and keeps its number wherever it's moved. Backups
   copies those and the store. The words to search are in `~/.cache/g4linux/mail/words.db`, made again from the files.
-- An account stays IMAP or POP3 as it was made (`IncomingType=pop3`, `LeaveOnServer`, `RemoveAfterDays`, `RemoveWhenDeleted`).
-- Which kind: IMAP, unless POP3 was chosen. POP3 is looked for only where nobody at all answers at 993 and 143 (refused, or no
-  such name; not slow, busy or hanging up), or where the published settings have nothing else and no IMAP server was found;
-  and then it's asked first. While an account is set up the hosts of a domain are asked side by side, each no further once it
-  has timed out; Cancel closes the sheet at once, and the thread's answer is thrown away.
+- An account stays IMAP or POP3 as it was made (`IncomingType=pop3`).
+- Which kind: IMAP, unless POP3 was chosen. POP3 is looked for only where nobody at all answers at 993 and 143 (refused, or no such
+  name; not slow, busy or hanging up), or where the published settings have nothing else and no IMAP server was found; and then it's
+  asked first. While an account is set up the hosts of a domain are asked side by side, each no further once it has timed out;
+  Cancel closes the sheet at once, and the thread's answer is thrown away.
 - With a removed account its files go into the Trash as a folder of .eml files.
 - What can't be read isn't taken for what isn't there: a list out of the store that breaks off says so (`uids_from`), and then
-  nothing is taken for a stray or for missing; a file that can't be read stays where it is. `popbox_prepare` then says so, and
-  is done again after 1, 2, 4... minutes, up to an hour; the window shows the error until it has gone well.
+  nothing is taken for a stray or for missing; a file that can't be read stays where it is. `popbox_prepare` then says so, and is
+  done again after 1, 2, 4... minutes, up to an hour; the window shows the error until it has gone well.
 - Mail's start removes no message file: one that seems to be a double, and what was here of a message that came again, goes into
-  `found-again/` in the account's folder, as NUMBER-DAY.eml, for 30 days on which Mail has seen the server. A box says so once.
+  `found-again/` in the account's folder, as NUMBER-DAY.eml, for 30 days on which Mail has seen the server (`popboxes.days`, one a
+  day at most: a clock can jump). A better copy takes the old one's place only once that one has a second name there (`link`). A box
+  says so, again at each start until it has been closed (`popboxes.told`, `popped.told`).
 - A number is never used twice: the next one is above every file, every row and all that's in `popped`. No file is named over
   another (`name_file`).
-- A message goes from the server only if its file is what it was when it came and it has a row in the list (`safely_here`).
-- "After N days" isn't only the clock's word: Mail must have seen the server on N days since (`popseen.days`, one a day at most),
-  or a message must have come there N days later.
-- Whole is what's as long as LIST says (`came_whole`), counted in the three ways servers count: line ends as they're sent, as two
-  bytes, or as one; with up to two bytes more at the end. Anything else is kept, but stays on the server (`popped.part`). One
-  that's shorter is asked for again at the next two visits, then once an hour, ten times in all; whatever is longer than what's
-  here takes its place, in the same row. Where more than ten messages are less than a tenth short, that's how the server counts,
-  and they aren't asked for again.
-- A server's names (UIDL) are believed if the length is the same too, and, where it has TOP, if the last known message still has
-  the headers it had, or at least its Message-ID. Not covered: a server without TOP that gives a name to another message of the
-  same length. After a change of server or user what was fetched is remembered for ten years, by its contents.
+- A message that comes shorter than LIST says (counting line ends as they're sent, or as two bytes) is kept, and asked for again
+  (`popped.part`): at the next two visits, then once an hour, and after ten times once a day. Only a longer copy takes its place, or
+  one as long that's whole; in the same row. One with parts whose last line says that it's the end is believed. Where more than ten
+  messages and more than a quarter of all come short, that's how the server counts: only one a day is asked for again, and if that
+  comes whole, the others are too. Not noticed: a server that counts line ends as one byte and cuts a message by less than that
+  makes.
+- A server's names (UIDL) are believed if the length is the same too, and, where it has TOP, if the last known message still has the
+  headers it had, or at least its Message-ID. Not covered: an old message's name given to a new one of exactly the same length, by a
+  server without TOP, or while the last known message stays as it was. The new one isn't shown then; it stays on the server. After a
+  change of server or user what was fetched is remembered for ten years, by its contents.
 - A letter that ends Mail: its number is in `reading`, in the account's folder, while it's being read. At the next start a second
-  Mail (`g4-mail --try-message FILE`) reads it first, for at most three minutes. If that ends badly, or if Mail has ended over the same
-  letter three times in a row though that went well, the file goes into `set-aside/` for good, the message stays on the server,
-  and a box says so once.
+  Mail (`g4-mail --try-message FILE`) reads it first, for at most three minutes. If a fault of the program ends that one (SIGSEGV,
+  SIGBUS, SIGILL, SIGFPE; not a kill, or too little memory), or if Mail has ended over the same letter three times in a row though
+  that went well, the file goes into `set-aside/` for good, and a box says so. Until it's there and written down, nothing of the
+  account is read or fetched. When Mail quits by itself, `reading` is cleared (`popbox_leave`).
+- A store that can't be opened (too many files, no memory): `store_open` gives an empty one in memory, and `store_on_disk` tells.
+  The threads of every account, IMAP as well, and the window try again every five seconds; nobody asks a server meanwhile, and the
+  window says that the mail can't be opened just now.
 - What's out of sight (F_GONE) though nothing that's to be done says so is shown again at every start (`store_show_hidden`).
 - One Mail at a time has an account's files (a lock on its folder); a second one can read them, and waits.
 - After a store was damaged, messages that were on their way somewhere are shown where they were.
-- `scripts/tests/mail-pop3.sh`: a make-believe server that goes wrong, the line cut after every byte, a full disk, damage,
-  kill -9, and every call to SQLite and to the disk failing once, one after another (`faults`; what's here has to be here
-  afterwards). Letters that end the program are made with a wrapped `mime_parse`. `BROKEN=1` breaks the code's rules one at a time: each has to be noticed. Not tested: any real provider, and
-  Microsoft's sign-in for POP3.
+- `scripts/tests/mail-pop3.sh`: a make-believe server that goes wrong, the line cut after every byte, a full disk, damage, kill -9,
+  and every call to SQLite and to the disk failing once, one after another (`faults`; what's here has to be here afterwards).
+  Letters that end the program are made with a wrapped `mime_parse`. `BROKEN=1` breaks the code's rules one at a time: each has to
+  be noticed. Not tested: any real provider, and Microsoft's sign-in for POP3.
 
 ## A damaged store, and one thread for the window's (2026-12-22)
 

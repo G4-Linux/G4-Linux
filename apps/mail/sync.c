@@ -1468,11 +1468,14 @@ static void here_mailbox(Worker *w, sqlite3 *db, PopBox *b, Job *j)
 /* What Mail has put aside, said once. */
 static void tell_aside(Worker *w, PopBox *b)
 {
-	for (char *t; (t = popbox_told(b));) {
-		Event *e = ev(w, EV_NOTE);
-		e->text = t;
-		post(e);
-	}
+	int day = 0;
+	char *t = popbox_told(b, &day);
+	if (!t)
+		return;
+	Event *e = ev(w, EV_NOTE);
+	e->text = t;
+	e->code = day;
+	post(e);
 }
 
 /* The files and the store are held against each other. FALSE: they couldn't all be read, and that's said. */
@@ -1503,6 +1506,7 @@ static gpointer here_main(gpointer p)
 	while (!stopping(w)) {
 		if (!good && g_get_monotonic_time() >= look_at) {
 			good = here_prepare(w, b);
+			words = TRUE;           /* (they weren't looked at while it was stuck) */
 			wait = MIN(wait * 2, 3600);
 			look_at = g_get_monotonic_time() + (gint64)wait * G_USEC_PER_SEC;
 			post(ev(w, EV_FOLDERS));

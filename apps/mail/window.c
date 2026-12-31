@@ -1192,7 +1192,7 @@ static void take_away(GArray *ids, gint64 dest, int role, const char *label)
 		Account *a = account_of_folder(((Group *)gs->pdata[i])->folder, &f);
 		if (role == ROLE_TRASH && f && f->role == ROLE_TRASH) {
 			forever += ((Group *)gs->pdata[i])->uids->len;
-			there |= a && (!a->pop || (a->pop_leave && a->pop_follow));
+			there |= a && !a->pop;
 		}
 		folder_free(f);
 	}
@@ -2789,6 +2789,46 @@ static void on_sent_event(Account *a, Event *e)
 	}
 }
 
+/* What Mail has put aside (popbox.c): one note for each account, which says all that nobody has read yet. */
+static GHashTable *notes;        /* account id -> the dialog */
+
+static void on_note_read(GtkDialog *d, int r, gpointer u)
+{
+	(void)r;
+	(void)u;
+	popbox_was_told(ui_db, g_object_get_data(G_OBJECT(d), "account"), GPOINTER_TO_INT(g_object_get_data(G_OBJECT(d), "day")));
+	gtk_widget_destroy(GTK_WIDGET(d));
+}
+
+/* (with the window, or because Mail ends: nobody has said that they've read it, so it comes again) */
+static void on_note_gone(GtkWidget *d, gpointer u)
+{
+	(void)u;
+	if (g_hash_table_lookup(notes, g_object_get_data(G_OBJECT(d), "account")) == d)
+		g_hash_table_remove(notes, g_object_get_data(G_OBJECT(d), "account"));
+}
+
+static void show_note(const Event *e)
+{
+	if (!notes)
+		notes = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	GtkWidget *d = g_hash_table_lookup(notes, e->acct);
+	if (d && !strcmp(g_object_get_data(G_OBJECT(d), "text"), e->text))
+		return;
+	if (d)
+		gtk_widget_destroy(d);
+	char *more = strchr(e->text, '\n'), *what = g_strndup(e->text, more ? (gsize)(more - e->text) : strlen(e->text));
+	d = message_dialog(main_window, GTK_MESSAGE_INFO, what, more ? more + 1 : NULL);
+	g_free(what);
+	g_object_set_data_full(G_OBJECT(d), "account", g_strdup(e->acct), g_free);
+	g_object_set_data_full(G_OBJECT(d), "text", g_strdup(e->text), g_free);
+	g_object_set_data(G_OBJECT(d), "day", GINT_TO_POINTER(e->code));
+	g_signal_handlers_disconnect_by_func(d, gtk_widget_destroy, NULL);
+	g_signal_connect(d, "response", G_CALLBACK(on_note_read), NULL);
+	g_signal_connect(d, "destroy", G_CALLBACK(on_note_gone), NULL);
+	g_hash_table_replace(notes, g_strdup(e->acct), d);
+}
+
 /* Where we were last time, or the Inbox; as soon as there are mailboxes to show. */
 static void first_view(void)
 {
@@ -2879,12 +2919,9 @@ void ui_event(Event *e)
 	case EV_SENT:
 		on_sent_event(a, e);
 		break;
-	case EV_NOTE: {
-		char *more = strchr(e->text, '\n'), *what = g_strndup(e->text, more ? (gsize)(more - e->text) : strlen(e->text));
-		message_dialog(main_window, GTK_MESSAGE_INFO, what, more ? more + 1 : NULL);
-		g_free(what);
+	case EV_NOTE:
+		show_note(e);
 		break;
-	}
 	}
 }
 

@@ -18,9 +18,9 @@ Mail uses **IMAP** wherever it finds it. Your mail stays on the server, and look
 
 Some older accounts only have **POP3**. If Mail finds nothing else, it asks you before it uses it. Mail then copies new messages to this computer. Your mailboxes, drafts and sent messages are only here, so [back up](backups) this computer. You can also choose POP3 yourself, next to Account Type, when you add an account.
 
-Messages stay on the server as well. To change that, open Preferences from the Mail menu, click **Accounts** and choose when Mail removes them there. Mail never removes a message from the server before it's safely on this computer. If a message doesn't come whole, Mail keeps what came, leaves the message on the server and asks for it again.
+**Mail leaves your messages on the server.** Deleting one here doesn't delete it there. If the mailbox there gets full, empty it at your provider's website. If a message doesn't come whole, Mail keeps what came and asks for it again.
 
-If Mail tells you that it has put a file aside, nothing is lost: it's a second copy, or a message Mail can't read. Mail says which folder it's in.
+If Mail tells you that it has put something aside, nothing is lost: they're spare copies of your mail, or a message Mail can't read. Mail says which folder they're in.
 
 ## App passwords {#app-passwords}
 

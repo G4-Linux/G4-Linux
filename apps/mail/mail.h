@@ -11,9 +11,9 @@
  *   build.c     writing messages: headers, quoted-printable, attachments
  *   tls.c       connections: TCP with a time limit, TLS with OpenSSL, certificates
  *   imap.c      the IMAP protocol: responses, LIST, SELECT, FETCH, IDLE...
- *   pop.c       the POP3 protocol: signing in, UIDL, RETR, DELE...
+ *   pop.c       the POP3 protocol: signing in, UIDL, RETR... (it only reads)
  *   popbox.c    a POP3 account's mail, which lives on this Mac: a file for each message, what has been fetched from the
- *               server and what may be removed there, its mailboxes, the words to search
+ *               server, its mailboxes, the words to search
  *   smtp.c      the SMTP protocol: sending
  *   store.c     the local cache (SQLite): folders, headers, recently read messages
  *   sync.c      each account's worker threads: keeping the cache up to date, IDLE
@@ -92,6 +92,7 @@ typedef struct {
 Message *mime_parse(GBytes *raw);
 void mime_free(Message *m);
 char *mime_header(const char *head, gsize len, const char *name);   /* raw, unfolded, or NULL */
+char *mime_boundary(const char *type);         /* of a Content-Type, or NULL */
 char *mime_header_decoded(const char *head, gsize len, const char *name);
 GBytes *mime_decode_body(const Part *p);       /* transfer encoding undone */
 char *mime_part_text(const Part *p);           /* decoded, as UTF-8 text */
@@ -163,7 +164,7 @@ enum {
 	MAIL_ERR_DISK,         /* it couldn't be written down here, so it wasn't done */
 	MAIL_ERR_BUSY,         /* POP3: the mailbox is in use, or the server wants a pause: again in a while */
 	MAIL_ERR_POP3,         /* IMAP was wanted, and a POP3 server answers */
-	MAIL_ERR_NO_UIDL,      /* POP3: the server can't tell which messages are new, so none can be left there */
+	MAIL_ERR_NO_UIDL,      /* POP3: the server can't tell which messages are new */
 };
 
 typedef struct {
@@ -276,24 +277,24 @@ void node_free(Node *n);
 
 /* ---- pop.c ---- */
 typedef struct Pop Pop;
-typedef enum { POP_RETR, POP_TOP, POP_DELE } PopVerb;
+typedef enum { POP_RETR, POP_TOP } PopVerb;
 typedef gboolean (*PopSink)(const char *d, gsize n, gpointer u, GError **err);   /* a piece of a message (FALSE: stop) */
 Pop *pop_connect(const char *host, int port, gboolean tls, const char *user, const char *secret, gboolean bearer, GError **err);
-void pop_close(Pop *p);                  /* hung up: nothing is removed there */
-gboolean pop_quit(Pop *p);               /* and closed. TRUE: the server has answered (whether it removed what it was told to, its next list says) */
+void pop_close(Pop *p);                  /* hung up */
+void pop_quit(Pop *p);                   /* and closed */
 void pop_wake(Pop *p);
 const char *pop_tls_summary(Pop *p);
 gboolean pop_usable(Pop *p);             /* (after an error) it was the server's no; the connection is good */
 gboolean pop_doubtful(Pop *p);           /* a message's end wasn't plain: nothing more is to be asked on this connection */
 gboolean pop_has_top(Pop *p);
-gboolean pop_has_uidl(Pop *p);           /* (it's asked) */
+gboolean pop_has_uidl(Pop *p, GError **err);            /* (it's asked) */
+gboolean pop_no_names(const char *host, GError **err);  /* FALSE, and what to say of a server without UIDL */
 int pop_login_delay(Pop *p);             /* seconds the server wants between two visits, or 0 */
 guint pop_window(Pop *p);                /* how many commands may be on their way */
 gboolean pop_stat(Pop *p, guint *n, guint64 *size, GError **err);
 GPtrArray *pop_uidl(Pop *p, GError **err);
 GArray *pop_list(Pop *p, GError **err);
 gboolean pop_ask(Pop *p, PopVerb v, guint num, GError **err);   /* answers come in the order they were asked for */
-gboolean pop_take_ok(Pop *p, GError **err);
 gboolean pop_take_message(Pop *p, PopSink sink, gpointer u, GError **err);
 int pop_refusal(const char *text, gboolean signing_in);         /* a MAIL_ERR_... */
 
@@ -314,9 +315,6 @@ typedef struct Account {
 	char *id;                      /* "a1": its group in accounts.conf */
 	char *desc, *name, *email;
 	gboolean pop;                  /* POP3, not IMAP: its mail lives here (popbox.c). It stays what it was made */
-	gboolean pop_leave;            /* messages stay on the server: */
-	int pop_days;                  /* for so many days (0: always), */
-	gboolean pop_follow;           /* or until they're deleted here */
 	/* while it's set up: which kind is looked for (any: IMAP first); whether its server answered for POP3, and nobody for IMAP; and
 	 * what turns 1 when it isn't wanted any more */
 	enum { IN_ANY, IN_IMAP, IN_POP } want;
@@ -395,8 +393,8 @@ Pop *account_pop_connect(Account *a, GError **err);
 /* While an account is set up: as its settings say; but where TLS from the start doesn't come about, the same port is
  * asked for STARTTLS, and *_sec of A says so if that's what it speaks. */
 Imap *account_try_imap(Account *a, const char *secret, gboolean bearer, GError **err);
-/* The same for the account's incoming server, whichever kind it is. NO_UIDL (POP3): messages can't be left there. */
-gboolean account_try_in(Account *a, const char *secret, gboolean bearer, gboolean *no_uidl, GError **err);
+/* The same for the account's incoming server, whichever kind it is. */
+gboolean account_try_in(Account *a, const char *secret, gboolean bearer, GError **err);
 gboolean account_try_smtp(Account *a, const char *secret, gboolean bearer, GError **err);
 gboolean account_smtp(Account *a, GPtrArray *rcpts, GBytes *msg, SmtpHanding handing, gpointer u, GError **err);   /* msg NULL: only log in */
 
@@ -581,7 +579,9 @@ gboolean popbox_unreadable(PopBox *b, gint64 msg);      /* this message's file c
 GHashTable *popbox_accounts(void);            /* char*: the ids of all that have */
 GBytes *popbox_read(const char *acct, guint32 uid);
 gboolean popbox_prepare(PopBox *b, gboolean (*go_on)(gpointer u), gpointer u, GError **err);   /* FALSE: once more, later */
-char *popbox_told(PopBox *b);                 /* what has been put aside: "what\nmore", until there's no more to tell (NULL) */
+char *popbox_told(PopBox *b, int *day);       /* what has been put aside: "what\nmore"; NULL: nothing (more) to tell */
+void popbox_was_told(sqlite3 *db, const char *acct, int day);   /* and somebody has read that */
+void popbox_leave(void);                      /* Mail quits: what's being read now isn't why */
 #define POPBOX_TRY "--try-message"            /* Mail started with this and a file: only popbox_try */
 int popbox_try(const char *f);                /* -> what the program ends with */
 gboolean popbox_op(PopBox *b, const Op *o, GArray *folders, GError **err);       /* folders: gint64, those that changed */
@@ -597,7 +597,8 @@ typedef struct {                              /* what a visit to the server leav
 	int delay;                            /* seconds the server wants between two visits */
 	GHashTable *trouble;                  /* messages that couldn't be fetched -> how often */
 	gboolean doubt;                       /* its names for messages (UIDL) go from one to another */
-	gint64 parts_at;                      /* when messages that came in part were last asked for */
+	gboolean cuts;                        /* messages came short, and whole later: so the server does know how long they are */
+	gint64 hour_at, day_at;               /* when messages that had come short were last asked for (popbox.c's ask_again) */
 } PopMemory;
 void popbox_memory_clear(PopMemory *m);
 typedef struct {

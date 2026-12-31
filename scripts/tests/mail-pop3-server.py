@@ -17,14 +17,15 @@
 #   raw-end          no CR LF is put before the last dot (a message that ends in LF: "text LF . CR LF")
 #   broken N         message N can't be read: -ERR               empty N       ...or comes as nothing
 #   short N          message 1 comes with only N % of it, and a proper end      stat N    STAT claims N messages
-#   forget           QUIT is answered, and nothing is removed    quit-cut      QUIT isn't answered, and all is removed
-#   quit-err         QUIT: -ERR, and nothing is removed          no-sizes      LIST: -ERR
+#   short-all N      ...and so does every message
+#   quit-cut         QUIT isn't answered                         quit-err      QUIT: -ERR                 no-sizes      LIST: -ERR
 #   lf-sizes         LIST counts a line end as one byte          extra-end     one more CR LF than there is after each message
-#   more N           LIST says N bytes more than there are       at-once       what DELE takes away has no number any more
+#   more N           LIST says N bytes more than there are
 #   hide N           the last N messages aren't there            shift N       each has the UIDL of the one N further on
 #   drop N           UIDL leaves every Nth out
 #   imap WHAT        the IMAP server beside it: ok; "NO [INUSE] text" and the like as the answer to a sign-in; bye; hangs-up
 #   many N           N messages that aren't files, "m00000001" and so on
+# It removes what it's told to, as real ones do, and "deleted" gets a line for each: Mail never says that.
 # log: what was said to it, without passwords. The password is "Ruru at midnight 7"; the token "made-up-token".
 import base64, hashlib, os, re, socket, ssl, sys, threading, time
 
@@ -183,9 +184,8 @@ def pop(s, how):
                 if box and "quit-err" in c:
                     log("QUIT refused")
                     return t.out(b"-ERR some messages weren't removed\r\n")
-                if box and box.gone and "forget" not in c:
+                if box:
                     box.finish()
-                log("REMOVED %d" % (len(box.gone) if box and "forget" not in c else 0))
                 if "quit-cut" in c:
                     return
                 return t.out(b"+OK bye\r\n")
@@ -230,16 +230,15 @@ def pop(s, how):
                     t.out(b"-ERR can't read it\r\n")
                     continue
                 raw = b"" if c.get("empty") == str(i) else box.raw(i)
-                if "short" in c and i == 1 and verb == "RETR":
-                    raw = raw[:len(raw) * int(c["short"]) // 100]
+                if verb == "RETR" and ("short-all" in c or ("short" in c and i == 1)):
+                    raw = raw[:len(raw) * int(c.get("short-all", c.get("short"))) // 100]
                 if verb == "TOP":
                     raw = raw.split(b"\r\n\r\n", 1)[0] + b"\r\n\r\n"
                 t.out(b"+OK\r\n")
                 t.out((stuffed(raw, c) if raw else b"") + (b"\r\n" if "extra-end" in c else b"") + b".\r\n", False)
-            elif verb == "DELE" and "at-once" in c and w[1].isdigit() and 0 < int(w[1]) <= len(box.left()):
-                box.gone.add(box.left()[int(w[1]) - 1])
-                t.out(b"+OK\r\n")
             elif verb == "DELE" and w[1].isdigit() and int(w[1]) in box.left():
+                with open(f"{D}/deleted", "a") as f:
+                    print(l.decode("latin-1"), file=f)
                 box.gone.add(int(w[1]))
                 t.out(b"+OK\r\n")
             elif verb == "NOOP":

@@ -599,13 +599,6 @@ static GtkWidget *check_with(void *in, const char *label)
 	return b;
 }
 
-static void tick_it(const char *label, gboolean on)
-{
-	GtkWidget *b = check_with(prefs(), label);
-	if (b)
-		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(b), on);
-}
-
 #define POP_IN(role) count("SELECT COUNT(*) FROM msgs m, folders f WHERE f.id=m.folder AND f.account='a3' AND f.role=" #role " AND (m.flags & 1024)=0")
 
 static int s_pop3(int n)
@@ -617,13 +610,14 @@ static int s_pop3(int n)
 	case 0:
 		if (POP_IN(1) != 1 || !d)
 			return 0;
-		check(says(d, "Mail has put a file aside.") && says(d, "Mail deletes them after 30 days.") && says(d, "/local/a3/found-again"),
+		check(says(d, "Mail has put spare copies of your mail aside.") && says(d, "Mail deletes them after 30 days.") && says(d, "/local/a3/found-again"),
 		      "a second copy of a message is put aside, and that's said");
 		answer(d, GTK_RESPONSE_OK);
 		return 20;
 	case 20:
 		if (d)
 			return 20;
+		check(count("SELECT told FROM popboxes WHERE account='a3'") >= 0, "and that it was read is kept");
 		window_select_message(count("SELECT m.id FROM msgs m, folders f WHERE f.id=m.folder AND f.account='a3'"));
 		return 1;
 	case 1:
@@ -660,34 +654,19 @@ static int s_pop3(int n)
 		gtk_list_box_select_row(GTK_LIST_BOX(gtk_widget_get_parent(row)), GTK_LIST_BOX_ROW(row));
 		return 6;
 	}
-	case 6:
+	case 6: {
 		if (!says(prefs(), "Incoming Mail Server (POP3)"))
 			return 6;
-		check(a->pop_leave && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(check_with(prefs(), "Leave messages on the server"))),
-		      "messages stay on the server, unless it's changed");
-		tick_it("Leave messages on the server", FALSE);
-		check(!gtk_widget_is_sensitive(check_with(prefs(), "Remove them when I delete them here")), "without that there's no more to choose");
-		press(prefs(), "Save");
-		return 7;
-	case 7:
-		if (!d)
-			return 7;
-		check(says(d, "Remove this account’s messages from its server?"), "it asks before it takes them off the server");
-		answer(d, GTK_RESPONSE_CANCEL);
-		return 8;
-	case 8:
-		if (d)
-			return 8;
-		check(a->pop_leave && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(check_with(prefs(), "Leave messages on the server"))), "Cancel: they stay");
-		tick_it("Remove them after", TRUE);
-		tick_it("Remove them when I delete them here", TRUE);
+		check(says(prefs(), "Mail leaves your messages on the server."), "it's said that messages stay on the server");
+		check(!check_with(prefs(), "Leave messages on the server"), "and there's no choice about it");
 		press(prefs(), "Save");
 		waited = 0;
 		return 9;
+	}
 	case 9:
 		if (++waited < 10)
 			return 9;
-		check(!d && a->pop_leave && a->pop_days == 30 && a->pop_follow, "removed after 30 days, or when they're deleted here");
+		check(!d && a->pop, "saved, and nothing asked");
 		return press(prefs(), "−") ? 10 : 9;
 	case 10:
 		if (!d)
@@ -704,6 +683,23 @@ static int s_pop3(int n)
 		check(count("SELECT (SELECT COUNT(*) FROM folders WHERE account='a3') + (SELECT COUNT(*) FROM popped)") == 0, "nothing else is left of it");
 	}
 	return DONE;
+}
+
+/* The same, but the window is closed while the note is there, and nobody has said that they've read it. */
+static int s_note(int n)
+{
+	int sheets;
+	GtkWidget *d = sheet_n(&sheets);
+	if (!d)
+		return n;
+	check(sheets == 1 && says(d, "Mail has put spare copies"), "one note says it");
+	gtk_widget_destroy(GTK_WIDGET(main_window));
+	return ENDS;
+}
+
+static void s_note_after(void)
+{
+	check(count("SELECT told FROM popboxes WHERE account='a3'") == -1, "Mail ends with the note still there: it will be said again");
 }
 
 /* A server that takes the call and says nothing. */
@@ -823,16 +819,17 @@ static int s_setup(int n)
 }
 
 /* A server that has only POP3 (how that's found out is mail-pop3.sh's): it's asked first. */
-static int pop_only;    /* 1: and it refuses the password */
-gboolean __real_account_try_in(Account *a, const char *secret, gboolean bearer, gboolean *no_uidl, GError **err);
+static int pop_only;    /* 1: and it refuses the password; 3: it was at POP3's own port that it was asked */
+gboolean __real_account_try_in(Account *a, const char *secret, gboolean bearer, GError **err);
 gboolean __real_account_try_smtp(Account *a, const char *secret, gboolean bearer, GError **err);
-gboolean __wrap_account_try_in(Account *a, const char *secret, gboolean bearer, gboolean *no_uidl, GError **err);
+gboolean __wrap_account_try_in(Account *a, const char *secret, gboolean bearer, GError **err);
 gboolean __wrap_account_try_smtp(Account *a, const char *secret, gboolean bearer, GError **err);
-gboolean __wrap_account_try_in(Account *a, const char *secret, gboolean bearer, gboolean *no_uidl, GError **err)
+gboolean __wrap_account_try_in(Account *a, const char *secret, gboolean bearer, GError **err)
 {
 	if (!pop_only)
-		return __real_account_try_in(a, secret, bearer, no_uidl, err);
-	a->pop = a->pop_alone = TRUE;
+		return __real_account_try_in(a, secret, bearer, err);
+	a->pop = TRUE;
+	a->pop_alone = pop_only < 3;
 	a->imap_port = 995;
 	if (pop_only == 1)
 		g_set_error(err, MAIL_ERROR, MAIL_ERR_AUTH, "no");
@@ -898,7 +895,8 @@ static int s_only_pop(int n)
 		g_list_free(l);
 		if (!q)
 			return n;
-		check(says(q, "only answered for POP3") && accounts->len == 2, "only POP3 answers: Mail asks first");
+		check(says(q, n == 4 ? "only answered for POP3" : "This is a POP3 server") && says(q, "Mail leaves them on the server") && accounts->len == 2,
+		      n == 4 ? "only POP3 answers: Mail asks first" : "POP3's own port, and nobody has said POP3: it asks too");
 		answer(q, n == 4 ? GTK_RESPONSE_CANCEL : GTK_RESPONSE_OK);
 		return n + 1;
 	}
@@ -906,13 +904,13 @@ static int s_only_pop(int n)
 		if (sheets != 1 || !says(d, "wasn’t added"))
 			return 5;
 		check(accounts->len == 2 && !g_strcmp0(kind_of(d), "any"), "Cancel: there's no account, and the form is as it was");
+		pop_only = 3;
 		gtk_dialog_response(GTK_DIALOG(d), 1);
 		return 6;
 	case 7:
 		if (sheet() && ++waited < 20)
 			return 7;
-		check(!sheet() && accounts->len == 3 && ((Account *)accounts->pdata[2])->pop && ((Account *)accounts->pdata[2])->pop_leave,
-		      "and else it's a POP3 account that leaves its messages there");
+		check(!sheet() && accounts->len == 3 && ((Account *)accounts->pdata[2])->pop, "and else it's a POP3 account");
 	}
 	return DONE;
 }
@@ -1150,6 +1148,7 @@ static const struct {
 	{"twice", s_twice, NULL},
 	{"setup", s_setup, NULL},
 	{"pop3", s_pop3, NULL},
+	{"note", s_note, s_note_after},
 	{"only-pop", s_only_pop, NULL},
 	{"away", s_away, NULL},
 	{"setup-keys", s_setup_keys, s_setup_keys_after},
@@ -1196,7 +1195,7 @@ int main(int argc, char **argv)
 	}
 	printf("%s\n", argv[1]);
 	seed();
-	if (SCENARIOS[now].go == s_pop3)
+	if (SCENARIOS[now].go == s_pop3 || SCENARIOS[now].go == s_note)
 		seed_pop();
 	if (SCENARIOS[now].go == s_unread) {
 		char *p = g_build_filename(dir_config(), "accounts.conf", NULL);

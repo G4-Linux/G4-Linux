@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The POP3 protocol, as a client: RFC 1939, with CAPA and pipelining (RFC 2449), STLS (RFC 2595), signing in with SASL
  * (RFC 5034: PLAIN, or an access token by XOAUTH2 or OAUTHBEARER), and the reasons a server gives for a no (RFC 2449, 3206).
- * What's done with the messages is popbox.c's.
+ * What's done with the messages is popbox.c's. They're only read: the command that removes one from the server isn't here at all,
+ * so nothing that goes wrong anywhere else in Mail can send it.
  *
  * As everywhere in Mail, nothing is said before the connection is encrypted: TLS from the first byte (995), or STLS (110).
  * A password goes by SASL PLAIN or USER and PASS, whichever the server offers; APOP only where it offers neither.
@@ -366,7 +367,6 @@ fail:
 	return NULL;
 }
 
-/* Hung up: the server forgets which messages it was to remove. */
 void pop_close(Pop *p)
 {
 	if (!p)
@@ -379,16 +379,14 @@ void pop_close(Pop *p)
 	g_free(p);
 }
 
-/* Done: only now does the server remove what it was told to. TRUE: it has answered, yes or no. (FALSE: nobody knows.) */
-gboolean pop_quit(Pop *p)
+/* Done, and said so: the server gives the mailbox free at once. */
+void pop_quit(Pop *p)
 {
 	GError *e = NULL;
-	gboolean ok = !p->asked && (command(p, "QUIT", &e) || !p->broken);
-	if (e)
+	if (!p->asked && !command(p, "QUIT", &e))
 		dbg("%s: QUIT: %s", p->host, e->message);
 	g_clear_error(&e);
 	pop_close(p);
-	return ok;
 }
 
 void pop_wake(Pop *p) { if (p) conn_wake(p->c); }
@@ -473,13 +471,22 @@ GPtrArray *pop_uidl(Pop *p, GError **err)
 	return NULL;
 }
 
-/* Can messages be left there? (Some refuse the list of an empty mailbox, though they have it.) */
-gboolean pop_has_uidl(Pop *p)
+/* A server without them can't be asked what's new, and everything would come again each time. */
+gboolean pop_no_names(const char *host, GError **err)
 {
+	g_set_error(err, MAIL_ERROR, MAIL_ERR_NO_UIDL, _("%s can’t tell Mail which messages are new, so Mail can’t receive its mail."), host);
+	return FALSE;
+}
+
+/* Does the server have them? (Some refuse the list of an empty mailbox, though they do: that isn't a no.) */
+gboolean pop_has_uidl(Pop *p, GError **err)
+{
+	guint n = 0;
+	guint64 size;
 	GPtrArray *a = pop_uidl(p, NULL);
 	if (a)
 		g_ptr_array_unref(a);
-	return a || p->uidl;
+	return a || p->uidl || (pop_usable(p) && pop_stat(p, &n, &size, NULL) && !n) || pop_no_names(p->host, err);
 }
 
 GArray *pop_list(Pop *p, GError **err)   /* gint64: each one's size; -1: it isn't said */
@@ -496,14 +503,8 @@ GArray *pop_list(Pop *p, GError **err)   /* gint64: each one's size; -1: it isn'
 gboolean pop_ask(Pop *p, PopVerb v, guint num, GError **err)
 {
 	char line[64];
-	g_snprintf(line, sizeof line, v == POP_TOP ? "TOP %u 0" : v == POP_DELE ? "DELE %u" : "RETR %u", num);
+	g_snprintf(line, sizeof line, v == POP_TOP ? "TOP %u 0" : "RETR %u", num);
 	return send_line(p, line, line, err);
-}
-
-/* (DELE's) */
-gboolean pop_take_ok(Pop *p, GError **err)
-{
-	return answer(p, FALSE, err);
 }
 
 /* Was that dot the end? Something is asked, if nothing is on its way already: its answer comes next, or the message goes on. */
