@@ -3,14 +3,15 @@
 """What the Browser opens with (browser/startpage.h): its start page or a page of the person's own, chosen in the settings window or written into settings.ini, good addresses and broken ones.
 The bookmarks on the start page: which, how they're written, and that no website gets at them, whatever way it tries; how long a new tab takes with them; tabs that are blank.
 "Import bookmarks…" with files good and bad (how they're read is browser-import.sh's), the menu when there are hundreds, and the window that has all of them.
-The bookmarks bar: what fits, what's behind "»", and that there's nothing of it while it's off.
+The bookmarks bar: what fits, what's behind "»", and that there's nothing of it while it's off; that no more buttons are made than fit, whatever happens to the window and the bookmarks.
+The menu on a screen with a menu bar and a Dock: as many bookmarks as leave room for everything else.
 Bookmarks' icons: from the imported file and from the sites, that a site is asked once and only for a bookmarked page, that the page sees nothing of it, and what happens to a damaged file of them.
 Renaming and removing a bookmark: from the bar, the menus and the window, in every window at once, names that aren't one line, a disk that can't be written.
 Several or all removed together in the window, and one step back.
 The real Browser with our window manager and theme on a virtual screen; a few lines around it say what its windows and tabs show.
 
   browser-start-page.py                     the checks, some ten minutes on a busy machine; on Linux with WebKitGTK, Xvfb, xdotool, a compiler, and the build root's fonts and icons if it's there
-  browser-start-page.py PART                one part of them: opens_with, bookmarks, importing, bar, icons, renaming, together
+  browser-start-page.py PART                one part of them: opens_with, bookmarks, importing, bar, bar_room, menu_room, icons, renaming, together
   browser-start-page.py --pictures FOLDER [icons]   pictures of what it's about, or of bookmarks with icons only, light and dark
 """
 import base64, http.server, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, threading, time
@@ -50,6 +51,7 @@ static gboolean asked(gpointer u)
 	FILE *f = fopen(ANSWER ".new", "w"); fprintf(f, "{\"served\": %d, \"tabs\": [", served);
 	for (GList *l = g_list_last(views); l; l = l->prev) fprintf(f, "%s{\"uri\": \"%s\", \"title\": \"%s\", \"tab\": \"%s\", \"front\": %d}", l->next ? ", " : "", said(webkit_web_view_get_uri(l->data)), said(webkit_web_view_get_title(l->data)),
 		said(gtk_label_get_text(g_object_get_data(l->data, "label"))), in_front(l->data));
+	fprintf(f, "], \"made\": [[]"); for (GList *l = gtk_window_list_toplevels(); l; l = l->next) { Browser *b = GTK_IS_APPLICATION_WINDOW(l->data) ? g_object_get_data(l->data, "browser") : NULL; if (b && b->bar_row) { GList *k = gtk_container_get_children(GTK_CONTAINER(b->bar_row)); const char *c = ", ["; for (GList *i = k; i; i = i->next, c = ", ") { int w; gtk_widget_get_preferred_width(i->data, NULL, &w); fprintf(f, "%s%d", c, w); } fprintf(f, "]"); g_list_free(k); } }
 	fprintf(f, "], \"widgets\": [{\"kind\": \"\", \"text\": \"\"}");
 	for (GList *l = gtk_window_list_toplevels(); l; l = l->next) if (GTK_IS_BIN(l->data) && gtk_widget_get_mapped(l->data) && gtk_bin_get_child(l->data)) tell(gtk_bin_get_child(l->data), f);
 	fprintf(f, "]}\n"); fclose(f); g_rename(ANSWER ".new", ANSWER); return TRUE;
@@ -183,7 +185,7 @@ def bookmarks():
     end()
     start(marks=[(SITE + "/two", "Two")]); v = widgets("WebKitWebView")[0]; a = re.search(r"g4-start:page", tabs()[0]["uri"]); ok(bool(a), "its address: " + tabs()[0]["uri"]); at = lambda: [float(n) for n in page("var r = document.querySelector('.marks a').getBoundingClientRect(); (r.x + r.width / 2) + ' ' + (r.y + r.height / 2)").split()]
     px, py = at(); x("mousemove", int(v["x"] + px), int(v["y"] + py)); time.sleep(.3); x("click", 2); time.sleep(1.2); settled(); ok([t["title"] for t in tabs()] == ["Start Page", "two"] and tabs()[0]["front"], "a middle click on its link: a new tab"); v = widgets("WebKitWebView")[0]
-    x("mousemove", int(v["x"] + px), int(v["y"] + py)); time.sleep(.3); x("click", 1); time.sleep(1.2); settled(); ok(tabs()[0]["title"] == "two", "its link opens the page"); key("alt+Left"); ok(until(lambda: tabs()[0]["title"] == "Start Page", 8) and "marks" in page() and address()["text"] == "", "Back: the start page, with the bookmarks"); key("ctrl+r"); time.sleep(1); settled(); ok("marks" in page(), "loaded again: the same"); end()
+    x("mousemove", int(v["x"] + px), int(v["y"] + py)); time.sleep(.3); x("click", 1); time.sleep(1.2); settled(); ok(tabs()[0]["title"] == "two", "its link opens the page"); key("ctrl+bracketleft"); ok(until(lambda: tabs()[0]["title"] == "Start Page", 8) and "marks" in page() and address()["text"] == "", "Back: the start page, with the bookmarks"); key("ctrl+r"); time.sleep(1); settled(); ok("marks" in page(), "loaded again: the same"); end()
     os.makedirs(CONF, exist_ok=True); start(marks=[(SECRET, "Secret")]); end(); open(CONF + "/start.html", "w").write("<!DOCTYPE html><title>My own</title><!-- bookmarks -->"); start(keep=True); ok(tabs()[0]["title"] == "My own" and tabs()[0]["uri"].startswith("file://") and "Secret" not in page() and address()["text"] == "", "somebody's own start.html: left as it is"); end(); os.unlink(CONF + "/start.html")
 
     for program, what in (("g4-browser", "a website that wants to see it"), ("not-isolated", "the same if WebKit didn't keep the scheme apart")):
@@ -254,6 +256,56 @@ def bar():
     key("ctrl+l"); x("type", SITE + "/new"); key("Return"); time.sleep(1.2); end(); start(SITE + "/new", marks=many[:3], ini="[bookmarks]\nbar=true\n"); ok(len(on()) == 3 and not more()["can"], "switched on in settings.ini, three bookmarks: no \"»\"")
     key("ctrl+d"); time.sleep(.5); ok(bool(widgets("GtkButton", "new")), "a page is bookmarked: it's on the bar at once"); subprocess.run([T + "/g4-browser"], env=env, timeout=30, capture_output=True); time.sleep(2); ok(len(widgets("GtkButton", "new")) == 2, "a second window has one too"); main_menu(); click(widgets("GtkCheckMenuItem", "Show bookmarks bar")[-1]); time.sleep(.6); ok(not on() and setting("bar") == "false", "switched off: gone from both"); end()
     start(SITE + "/front", ini="[bookmarks]\nbar=true\n"); ok(bool(widgets("GtkLabel", "The pages you bookmark are shown here.")), "no bookmarks yet: it says what it's for"); end()
+
+
+def bar_room():     # buttons are made as there's room for them
+    print("-- no more buttons than fit", flush=True); names = [("Some words for number %d" if i % 7 == 3 else "Nr %d") % i for i in range(40)]; many = [(f"{SITE}/{i}", n) for i, n in enumerate(names)]; made = lambda: now()["made"][1:]
+    def on(): return [w for w in sorted(widgets("GtkButton"), key=lambda w: w["x"]) if w["text"].startswith(("Nr", "Some words", "Other"))]
+    def fine(all_of, what, fresh=False):      # the first ones, whole; the next one has no room; "»" is there if there are others; when it's filled anew one more is made than is seen, at most
+        s = on(); more = widgets("GtkButton", "»")[0]; k = len(s); said = [t for _, t in marks_now()]; wide = max(w["x"] + w["w"] for w in s); m = made()[0]; good = [w["text"] for w in s] == said[:k] and wide <= more["x"] and more["can"] == (k < len(said)) and k <= len(m) and (len(m) <= k + 1 or not fresh)
+        full = k in (len(said), 30) or (k < len(m) and wide + m[k] > more["x"]); return ok(good and full and (all_of is None or k == all_of), f"{what}: {k} on the bar, {len(m)} made, up to {wide} of {more['x']}" + (f", and the next one needs {m[k]}" if k < len(m) else ""))
+    marks_now = lambda: [l.split("\t") for l in saved()]
+    start(SITE + "/front", marks=many, ini=BAR); win = x("search", "--onlyvisible", "--class", "g4-browser").split()[-1]; fine(None, "as it opens", True); first = len(on())
+    def wide(w): x("windowsize", win, w, 500); time.sleep(.7)
+    wide(1020); fine(None, "wider", True); most = len(on()); ok(most > first, f"{first}, then {most}")
+    for w in (440, 1000, 700, 701, 730, 760, 520, 900, 480, 1020): wide(w); fine(most if w == 1020 else None, f"{w} wide")
+    for w in range(500, 1020, 8): x("windowsize", win, w, 500)
+    time.sleep(.8); fine(None, "drawn wider bit by bit"); wide(1020); fine(most, "and all the way")
+    click(widgets("GtkButton", "»")[0]); time.sleep(.4); m = [w["text"] for w in widgets("GtkMenuItem")]; ok(m == names[most:most + 8] + ["All 40 bookmarks…"], f"\"»\" goes on where the bar ends: {m[0]}"); key("Escape")
+    print("-- and the bookmarks change", flush=True); click(on()[3], 3); click(widgets("GtkMenuItem", "Rename…")[0]); time.sleep(.5); key("ctrl+a"); x("type", "Nr x"); key("Return"); time.sleep(.6); fine(None, "a long title made short", True); ok(len(on()) > most, "there's room for another")
+    click(on()[2], 3); click(widgets("GtkMenuItem", "Remove")[0]); time.sleep(.6); fine(None, "one removed", True); ok(on()[2]["text"] == "Nr x" and len(saved()) == 39, "the next one is in its place")
+    click(on()[0], 3); click(widgets("GtkMenuItem", "Rename…")[0]); time.sleep(.5); key("ctrl+a"); x("type", "Other words, and so many that nobody would read them"); key("Return"); time.sleep(.6); fine(None, "a short title made very long", True); ok(on()[0]["w"] < 200, "it's cut")
+    key("ctrl+l"); x("type", SITE + "/new"); key("Return"); time.sleep(1.2); n = len(on()); key("ctrl+d"); time.sleep(.6); ok(len(saved()) == 40 and len(on()) == n and len(made()[0]) <= n + 1, "a page is bookmarked: it's behind \"»\", and no button is made for it"); subprocess.run([T + "/g4-browser"], env=env, timeout=30, capture_output=True); time.sleep(2)
+    ok(len(made()) == 2 and all(len(i) < 20 for i in made()), f"a second window: {[len(i) for i in made()]} made"); end()
+    start(SITE + "/front", marks=[(f"{SITE}/{i}", "ab"[i % 2]) for i in range(60)], ini=BAR); win = x("search", "--onlyvisible", "--class", "g4-browser").split()[-1]; wide(1020); n = len([w for w in widgets("GtkButton") if w["text"] in "ab" and w["text"]]); ok(15 < n <= 30 and n <= len(made()[0]) <= min(n + 1, 30) and widgets("GtkButton", "»")[0]["can"], f"sixty with one letter: {n}, and \"»\""); end()
+    start(SITE + "/front", ini=BAR); none = lambda: bool(widgets("GtkLabel", "The pages you bookmark are shown here.")); ok(none() and not widgets("GtkButton", "»")[0]["can"], "none yet: a line of words"); key("ctrl+d"); time.sleep(.6); ok(not none() and len(saved()) == 1 and len(made()[0]) == 1 and bool(widgets("GtkButton", saved()[0].split("\t")[1])), "the first one: its button, and the words are gone"); key("ctrl+d"); time.sleep(.6); ok(none() and not saved() and len(made()[0]) == 1, "removed again: the words are back")
+    main_menu(); click(widgets("GtkCheckMenuItem", "Show bookmarks bar")[0]); time.sleep(.5); key("ctrl+d"); time.sleep(.4); main_menu(); click(widgets("GtkCheckMenuItem", "Show bookmarks bar")[0]); time.sleep(.6); ok(len(made()[0]) == 1 and not none() and not widgets("GtkButton", "»")[0]["can"], "switched off, bookmarked, and on again in a window that's there already"); end()
+
+
+STRUT = r"""#include <gtk/gtk.h>
+#include <stdlib.h>
+int main(int c, char **v)      /* a menu bar, a Dock below and one at the left, so many lines each */
+{
+	gtk_init(&c, &v); GtkWidget *w = gtk_window_new(GTK_WINDOW_TOPLEVEL); long s[12] = { atoi(v[3]), 0, atoi(v[1]), atoi(v[2]), 0, atoi(v[3]) ? 767 : 0, 0, 0, 0, atoi(v[1]) ? 1023 : 0, 0, atoi(v[2]) ? 1023 : 0 };
+	gtk_window_set_type_hint(GTK_WINDOW(w), GDK_WINDOW_TYPE_HINT_DOCK); gtk_window_set_default_size(GTK_WINDOW(w), 8, 8); gtk_widget_realize(w); gdk_property_change(gtk_widget_get_window(w), gdk_atom_intern("_NET_WM_STRUT_PARTIAL", FALSE), gdk_atom_intern("CARDINAL", FALSE), 32, GDK_PROP_MODE_REPLACE, (guchar *)s, 12); gtk_widget_show(w); gtk_main(); return 0;
+}
+"""
+
+
+def edges(top, low, left):      # a program that keeps so many lines of the screen for itself
+    if not os.path.exists(T + "/strut"): open(T + "/strut.c", "w").write(STRUT); subprocess.run(f"cc -w -o {T}/strut {T}/strut.c $(pkg-config --cflags --libs gtk+-3.0)", shell=True, check=True)
+    p = subprocess.Popen([T + "/strut", str(top), str(low), str(left)], env=env); time.sleep(1); return p
+
+
+def menu_room():     # beside a menu bar and a Dock
+    print("-- the menu on a screen that isn't all free", flush=True); many = [(f"{SITE}/{i}", f"Place number {i}") for i in range(30)]; found = {}
+    for top, low, left in ((0, 0, 0), (22, 0, 0), (22, 53, 0), (22, 53, 80), (22, 0, 80), (22, 90, 0), (22, 128, 0), (22, 300, 0)):
+        dock = edges(top, low, left); start(SITE + "/front", marks=many)
+        for again in (False, True):      # (the first time the menu opens, and the next)
+            main_menu(); time.sleep(.3); w = sorted((w for k in ("GtkMenuItem", "GtkCheckMenuItem", "GtkSeparatorMenuItem") for w in widgets(k)), key=lambda w: w["y"]); n = len([i for i in w if i["text"].startswith("Place")]); a, b = w[0]["y"], w[-1]["y"] + w[-1]["h"]; key("Escape")
+            row = w[0]["h"]; whole = a >= top and b <= 768 - low; found[top, low, left] = n; ok([i["text"] for i in w if "All 30" in i["text"]] == ["All 30 bookmarks…"] and (whole or n == 3) and (n == 8 or b - a + row + 12 > 768 - top - low or n == 3) and 3 <= n <= 8 and w[-1]["text"].startswith("About"), f"{top} lines above, {low} below, {left} at the left: {n} bookmarks, from {a} to {b}")
+        end(); dock.terminate(); dock.wait()
+    ok(found[22, 53, 0] == found[22, 53, 80] < 8 and found[22, 0, 80] == found[22, 0, 0] and found[22, 300, 0] == 3 and found[0, 0, 0] == 8, f"a Dock at the side or hidden leaves more room: {found}")
 
 
 def png(colour, side=16, shape="square", words=""):     # a small picture, made up
@@ -335,7 +387,7 @@ def together():     # several at once in the window with all of them, and one st
     def held(k, *rows): x("keydown", k); [click(row(i)) for i in rows]; x("keyup", k); time.sleep(.3)
     def opened(n=21): main_menu(); click(widgets("GtkMenuItem", f"All {n} bookmarks…")[0]); until(lambda: widgets("GtkTreeView")); time.sleep(.6); return widgets("GtkTreeView")[0]
     print("-- several at once", flush=True); start(SITE + "/front", ini=BAR); give("21.html", with_icons(many, red)); key("Return"); s = saved(); time.sleep(6); p = points(); ok(len(s) == 21 and len(p) == 3, f"{len(s)} bookmarks, {len(p)} of them with an icon"); v = opened(); ok(not can("Undo") and not can("Remove"), "nothing to undo yet, and nothing chosen")
-    click(row(2)); held("shift", 5); ok(can("Remove") and not can("Rename…") and not can("Open"), "a click and another with Shift: four are chosen, and only Remove is for several"); click(widgets("GtkButton", "Remove")[0]); ok(left() == but(2, 3, 4, 5) and not asks(), f"gone, without a question: {len(left())} left"); ok(on_bar(2) == "Place number 6", "from the bar too")
+    click(row(2)); held("shift", 5); ok(can("Remove") and not can("Rename…") and not can("Open"), "a click and another with Shift: four are chosen, and only Remove is for several"); click(widgets("GtkButton", "Remove")[0]); ok(left() == but(2, 3, 4, 5) and not asks(), f"gone, without a question: {len(left())} left"); ok(widgets("GtkTreeView")[0]["focus"] == 1, "and the list still has the focus"); ok(on_bar(2) == "Place number 6", "from the bar too")
     ok(can("Undo") and can("Rename…"), "there's a step back, and the next one is chosen"); time.sleep(6); ok(len(points()) == 1, "their icons are gone from the disk"); click(widgets("GtkButton", "Undo")[0]); ok(saved() == s and not can("Undo") and on_bar(2) == "Place number 2", "Undo: every one in its old place, on the disk and on the bar"); time.sleep(6); ok(points() == p, "with their icons"); key("super+z"); ok(saved() == s, "one step, no more")
     click(row(1)); held("super", 3, 8); click(row(3), 3); m = {w["text"]: w["can"] for w in widgets("GtkMenuItem")}; ok(m == {"Open in new tab": 0, "Rename…": 0, "Remove": 1}, f"Command adds one at a time; a right click on one of them is for all: {m}"); click(widgets("GtkMenuItem", "Remove")[0]); ok(left() == but(1, 3, 8), f"{len(left())} left"); key("super+z"); ok(saved() == s, "Command-Z")
     click(row(0)); held("ctrl", 2); held("ctrl", 2); key("Delete"); ok(left() == but(0), "one taken out of the choice again; the Delete key"); front("Front|localhost|127|Browser"); key("ctrl+d"); front("^Bookmarks$"); t = saved(); key("ctrl+z"); ok(sorted(saved()) == sorted(t) and len(t) == 21 and len(set(l.split("\t")[0] for l in saved())) == 21, "bookmarked again in the meantime: it's not there twice"); end()
@@ -355,7 +407,7 @@ def together():     # several at once in the window with all of them, and one st
     key("super+z"); ok(saved() == s and on_bar(0) == "Place number 0", "all back, in their order"); click(widgets("GtkSearchEntry")[0]); x("type", "--delay", 40, "number 1"); time.sleep(.8); click(row(0)); key("super+a"); key("Delete"); ok(len(saved()) == 400 - 111 and not asks(), f"the 111 with \"number 1\" in them: {len(saved())} left"); key("super+z"); ok(saved() == s, "and back between the others"); click(row(1)); key("Delete"); ok(left() == [i for i in range(400) if i != 10], "the list shows what there is: its second row is number 10"); end()
 
 
-PARTS = [opens_with, bookmarks, importing, bar, icons, renaming, together]
+PARTS = [opens_with, bookmarks, importing, bar, bar_room, menu_room, icons, renaming, together]
 
 
 NAMES = ["Stuff", "MetService: Wellington weather", "Trade Me", "The Guardian", "Low End Mac", "A forum for PowerPC Macs", "Gentoo Wiki", "National Library of New Zealand", "Radio New Zealand", "Papers Past", "Te Papa", "Macintosh Garden", "Kernel.org", "Thingiverse"]
@@ -382,6 +434,7 @@ def pictures():
         start(marks=[(f"https://place.example/{i}", f"{NAMES[i % 14]} {i // 14 or ''}") for i in range(400)]); main_menu(); picture(f"menu-{d}"); click(widgets("GtkMenuItem", "All 400 bookmarks…")[0]); time.sleep(1); picture(f"all-bookmarks-{d}"); end()
         start(marks=[(f"https://place.example/{i}", t) for i, t in enumerate(NAMES)], ini="[bookmarks]\nbar=true\n"); picture(f"bar-{d}"); click(widgets("GtkButton", "»")[0]); picture(f"bar-more-{d}"); end()
         start(ini="[start]\nnew-tabs=blank\n"); key("ctrl+t"); time.sleep(1); picture(f"blank-tab-{d}"); end()
+        for low in (53, 300): dock = edges(22, low, 0); start(marks=[(f"https://place.example/{i}", t) for i, t in enumerate(NAMES)]); main_menu(); picture(f"menu-{low}-below-{d}"); end(); dock.terminate(); dock.wait()
 
 
 try:
