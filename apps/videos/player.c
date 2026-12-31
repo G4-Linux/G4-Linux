@@ -734,6 +734,23 @@ static gboolean on_delete(GtkWidget *w, GdkEvent *e, Player *p)
 	return FALSE;
 }
 
+/* mpv ends while its window is still there: as this one loses its X window, before it's told that it's
+ * destroyed. Had X taken mpv's window with ours first, mpv went on sending it pictures, and waited for
+ * ever for word that they had been read. */
+static void end_engine(Player *p)
+{
+	if (!p->e)
+		return;
+	p->closing = TRUE;
+	char *s = g_getenv("G4_VIDEOS_TIMING") ? engine_stats(p->e) : NULL;
+	if (s)
+		g_printerr("g4-videos: %s: %s\n", p->name, s);
+	g_free(s);
+	Engine *e = p->e;
+	p->e = NULL;
+	engine_free(e);
+}
+
 static void on_destroy(GtkWidget *w, Player *p)
 {
 	(void)w;
@@ -744,14 +761,7 @@ static void on_destroy(GtkWidget *w, Player *p)
 		g_source_remove(p->tick_id);
 	if (p->save_id)
 		g_source_remove(p->save_id);
-	if (p->e) {
-		char *s = g_getenv("G4_VIDEOS_TIMING") ? engine_stats(p->e) : NULL;
-		if (s)
-			g_printerr("g4-videos: %s: %s\n", p->name, s);
-		g_free(s);
-		engine_free(p->e);
-		p->e = NULL;
-	}
+	end_engine(p);
 	g_clear_object(&p->blank);
 	g_free(p->path);
 	g_free(p->name);
@@ -1088,6 +1098,7 @@ void player_open(const char *path)
 	g_signal_connect(p->win, "key-press-event", G_CALLBACK(on_key), p);
 	g_signal_connect(p->win, "window-state-event", G_CALLBACK(on_window_state), p);
 	g_signal_connect(p->win, "delete-event", G_CALLBACK(on_delete), p);
+	g_signal_connect_swapped(p->win, "unrealize", G_CALLBACK(end_engine), p);
 	g_signal_connect(p->win, "destroy", G_CALLBACK(on_destroy), p);
 	gtk_drag_dest_set(p->win, GTK_DEST_DEFAULT_ALL, NULL, 0, GDK_ACTION_COPY);
 	gtk_drag_dest_add_uri_targets(p->win);
