@@ -13,7 +13,8 @@
  * With the address gone a page can look like anything, a login window or the desktop. So for the first seconds a notice says whose page
  * it is and how to leave. It's a window of its own above the Browser's: no page can draw over it, move it or end it, and clicks go through it.
  * The name is that of the page that's really there: the address box shows the next one as soon as it's asked for, and a page may ask for
- * any address and stay.
+ * any address and stay. The notice isn't see-through: the compositor stands aside for a window as large as the screen, but not with a see-through one
+ * above it, and drew the whole screen again for each picture of a film until the notice was gone.
  *
  * Out of it: Escape, Command with F or Ctrl with F, another tab, and the address box's own key. WebKit asks the page, which is the one that
  * leaves; one that doesn't answer has two seconds. A tab that's closed, or whose process has ended, gives the screen back at once. */
@@ -149,14 +150,11 @@ static void notice_comes(Browser *b)
 {
 	const char *name = g_object_get_data(G_OBJECT(b->whole), "whole-name");
 	GtkWidget *page = GTK_WIDGET(b->window), *w = gtk_window_new(GTK_WINDOW_POPUP), *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3), *site = gtk_label_new(name ? name : "This page"), *how = gtk_label_new("Press Escape to leave full screen.");
-	GdkVisual *clear = gdk_screen_get_rgba_visual(gtk_widget_get_screen(w));
 	GdkRectangle screen;
 	int width, height;
 	notice_goes(b);
 	b->whole_notice = w;
 	b->notice_seen = 0;
-	if (clear && gdk_screen_is_composited(gtk_widget_get_screen(w)))
-		gtk_widget_set_visual(w, clear);
 	gtk_window_set_type_hint(GTK_WINDOW(w), GDK_WINDOW_TYPE_HINT_NOTIFICATION);
 	gtk_window_set_transient_for(GTK_WINDOW(w), GTK_WINDOW(b->window));
 	gtk_window_set_accept_focus(GTK_WINDOW(w), FALSE);

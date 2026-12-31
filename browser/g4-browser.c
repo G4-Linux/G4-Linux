@@ -2484,7 +2484,7 @@ static void setup(GApplication *app, gpointer data)
 	gtk_css_provider_load_from_data(css, "entry.reading image.left { color: @theme_selected_bg_color; }"
 		".g4-settings .note { font-size: 9pt; opacity: .75; } .g4-settings scale { padding: 4px 12px 0 0; }"
 		".marks-bar { padding: 0 3px 3px; } .marks-bar button { padding: 0 8px; min-height: 22px; }"
-		".whole-notice { background: transparent; } .whole-notice > box { background: #2b2b2b; color: #f2f2f2; padding: 13px 24px 14px; border: 1px solid #555; }"
+		".whole-notice { background: #2b2b2b; } .whole-notice > box { background: #2b2b2b; color: #f2f2f2; padding: 13px 24px 14px; border: 1px solid #555; }"
 		".whole-notice .site { font-size: 14pt; font-weight: bold; }", -1, NULL);
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
