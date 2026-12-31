@@ -219,6 +219,9 @@ gboolean file_is_trash(GFile *f);
 GIcon *file_place_icon(GFile *f, gboolean is_dir);
 const char *temp_dir(void);
 void show_error(GtkWindow *parent, const char *primary, const char *secondary);
+void drive_put_away(GDrive *d);                             /* (volumes.c) it was ejected: out of the sidebar, though it's still in its slot */
+gboolean volume_put_away(GVolume *v);
+void rebuild_sidebars(void);                                /* (window.c) */
 char *volume_trouble(const char *said);                     /* (volumes.c) why a disk didn't open, in plain words; the system's own after them */
 void message_ready(GtkWidget *d, int response);   /* a message dialog, its default button RESPONSE */
 

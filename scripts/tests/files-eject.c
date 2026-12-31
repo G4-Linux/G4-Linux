@@ -51,28 +51,32 @@ static void disk_mount(GMountIface *i)
 	i->unmount_with_operation = unmount; i->unmount_with_operation_finish = unmount_end;
 }
 
+static int put_away;
+static void drive_put_away(GDrive *d) { (void)d; put_away++; }
+static void rebuild_sidebars(void) { }
 #include "eject.inc"
 
 static int bad;
-static void look(const char *what, const char *path, gboolean ejects, const char *fails, int want)
+static void look(const char *what, const char *path, gboolean ejects, const char *fails, int want, int away)
 {
 	Disk *d = g_object_new(disk_get_type(), NULL);
 	d->path = g_strdup(path); d->ejects = ejects; d->fails = fails;
-	said = 0; *why = 0;
+	said = put_away = 0; *why = 0;
 	ops_eject_mount(NULL, G_MOUNT(d));
 	for (gint64 t = g_get_monotonic_time() + 300000; g_get_monotonic_time() < t;)
 		g_main_context_iteration(NULL, FALSE);
-	printf("   %s: %s: %d message%s%s%s\n", said == want ? "ok" : "FAILED", what, said, said == 1 ? "" : "s", *why ? ": " : "", why);
-	bad += said != want;
+	gboolean good = said == want && put_away == away;
+	printf("   %s: %s: %d message%s%s%s, %s\n", good ? "ok" : "FAILED", what, said, said == 1 ? "" : "s", *why ? ": " : "", why, put_away ? "out of the list" : "still in the list");
+	bad += !good;
 	g_object_unref(d);
 }
 int main(int argc, char **argv)
 {
 	gtk_init(&argc, &argv);
-	look("a stick that was ejected", "/not/there", TRUE, NULL, 0);
-	look("a disk that can only be unmounted", "/not/there", FALSE, NULL, 0);
-	look("its files are put away, but it can't be pushed out", "/not/there", TRUE, "Not supported", 0);
-	look("a disk still in use, that ejects", "/proc", TRUE, "The disk is busy", 1);
-	look("a disk still in use, that doesn't", "/proc", FALSE, "The disk is busy", 1);
+	look("a stick that was ejected", "/not/there", TRUE, NULL, 0, 1);
+	look("a disk that can only be unmounted", "/not/there", FALSE, NULL, 0, 0);
+	look("its files are put away, but it can't be pushed out", "/not/there", TRUE, "Not supported", 0, 1);
+	look("a disk still in use, that ejects", "/proc", TRUE, "The disk is busy", 1, 0);
+	look("a disk still in use, that doesn't", "/proc", FALSE, "The disk is busy", 1, 0);
 	return bad != 0;
 }

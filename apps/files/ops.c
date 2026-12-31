@@ -3497,6 +3497,9 @@ static void eject_done(GObject *src, GAsyncResult *res, gpointer p)
 		show_error(e->parent, msg, err ? err->message : NULL);
 		g_free(msg);
 		g_free(name);
+	} else if (e->eject && !eject_failed(e)) {
+		drive_put_away(e->drive);
+		rebuild_sidebars();
 	}
 	g_clear_error(&err);
 	g_clear_object(&e->parent);

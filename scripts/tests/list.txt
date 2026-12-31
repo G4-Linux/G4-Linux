@@ -385,6 +385,7 @@ diskutil-helper.sh             part   -    diskutil-app.sh
 diskutil-identity.sh           hand   -    apps/diskutil              # isolate.sh --disks, for loop devices of its own
 files-appledouble.sh           test   600  apps/files,apps/archive
 files-ask-changed.sh           test   300  apps/files
+files-card.sh                  hand   -    apps/files                 # in the build VM itself: it loads a kernel module that simulates a card
 files-copy.sh                  test   600  apps/files
 files-disk-name.sh             quick  60   apps/files/window.c
 files-disk-trouble.sh          quick  60   apps/files/volumes.c

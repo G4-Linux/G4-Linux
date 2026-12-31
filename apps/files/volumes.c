@@ -94,6 +94,48 @@ char *volume_trouble(const char *said)
 	return g_strdup(said);
 }
 
+/* Ejected, but still there: a card in the PC Card slot can't be switched off as a stick is, so the system goes on listing it until it's
+ * pulled out, and it looked as if ejecting had done nothing. The drive is marked, since its volumes are made anew as it's ejected.
+ * The mark goes with the drive, or when the drive is empty (a card reader: the next card is another one). */
+#define PUT_AWAY "g4-put-away"
+
+static void on_drive_changed(GDrive *d, gpointer u)
+{
+	(void)u;
+	if (g_drive_has_media(d))
+		return;
+	g_object_set_data(G_OBJECT(d), PUT_AWAY, NULL);
+	g_signal_handlers_disconnect_by_func(d, on_drive_changed, NULL);
+}
+
+void drive_put_away(GDrive *d)
+{
+	if (!d || !g_drive_has_media(d) || g_object_get_data(G_OBJECT(d), PUT_AWAY) || !(g_drive_is_removable(d) || g_drive_is_media_removable(d)))
+		return;
+	g_object_set_data(G_OBJECT(d), PUT_AWAY, GINT_TO_POINTER(1));
+	g_signal_connect(d, "changed", G_CALLBACK(on_drive_changed), NULL);
+}
+
+/* Is this volume, which isn't open, on a drive that was put away? Not any more once something on it was opened again. */
+gboolean volume_put_away(GVolume *v)
+{
+	GDrive *d = g_volume_get_drive(v);
+	gboolean away = d && g_object_get_data(G_OBJECT(d), PUT_AWAY);
+	GList *vols = away ? g_drive_get_volumes(d) : NULL;
+	for (GList *l = vols; l; l = l->next) {
+		GMount *m = g_volume_get_mount(l->data);
+		if (m && away) {
+			away = FALSE;
+			g_object_set_data(G_OBJECT(d), PUT_AWAY, NULL);
+			g_signal_handlers_disconnect_by_func(d, on_drive_changed, NULL);
+		}
+		g_clear_object(&m);
+	}
+	g_list_free_full(vols, g_object_unref);
+	g_clear_object(&d);
+	return away;
+}
+
 static void on_mounted(GObject *src, GAsyncResult *res, gpointer u)
 {
 	(void)u;
