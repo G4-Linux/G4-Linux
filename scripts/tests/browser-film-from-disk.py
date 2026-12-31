@@ -80,16 +80,21 @@ class Pages(http.server.BaseHTTPRequestHandler):
 
 
 def look():
-    "who has a film open"
+    "who has a film open: WebKit's processes are looked for once a second, their files ten times, as a slow Mac has only one processor"
+    known, then = {}, 0
     while True:
-        for pid in filter(str.isdigit, os.listdir("/proc")):
-            try:
-                said = open(f"/proc/{pid}/cmdline", "rb").read(); who = next((w for w in ("WebKitWebProcess", "WebKitNetworkProcess") if w.encode() in said), "")
-                for f in os.listdir(f"/proc/{pid}/fd") if who else ():
-                    name = os.path.basename(os.readlink(f"/proc/{pid}/fd/{f}"))
-                    if name in FILMS: holders.setdefault(name, set()).add(who)
-            except OSError: pass
-        time.sleep(.02)
+        if time.time() > then + 1:
+            known = {}; then = time.time()
+            for pid in filter(str.isdigit, os.listdir("/proc")):
+                try: said = open(f"/proc/{pid}/cmdline", "rb").read()
+                except OSError: continue
+                known.update({pid: w for w in ("WebKitWebProcess", "WebKitNetworkProcess") if w.encode() in said})
+        for pid, who in known.items():
+            try: names = [os.path.basename(os.readlink(f"/proc/{pid}/fd/{f}")) for f in os.listdir(f"/proc/{pid}/fd")]
+            except OSError: continue
+            for name in names:
+                if name in FILMS: holders.setdefault(name, set()).add(who)
+        time.sleep(.1)
 
 
 def until(what, seconds):
