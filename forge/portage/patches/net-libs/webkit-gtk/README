@@ -443,6 +443,10 @@ Tools: overlay/.shchk/jsperf (not published).
 0305         ours: a key that's held goes on counting as held when another is let go or pressed meanwhile. The window forgot it, and
              its next repeat came to a page as a new press. And one that has taken the focus elsewhere counts as new when it's
              pressed again. No switch. scripts/tests/browser-held-keys.py (ONLY=other)
+0306         ours: Option with Left or Right goes to the page before or after only if the page has no use for it, as where nothing is
+             written. WebKit's window counts each arrow key as handled; this one it now gives back to the program when the page has
+             left it over. And a page doesn't scroll sideways with it, or change a slider, a radio button, a menu or a date. The
+             Browser needs it for going back with that key. No switch. scripts/tests/browser-option-arrows.py
 
 Styles, tested
 --------------
