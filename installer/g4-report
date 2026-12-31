@@ -222,6 +222,8 @@ model_facts() {
 	echo "--- sleep and battery"
 	printf 'sleep states: %s; mem_sleep: %s\n' "$(cat /sys/power/state 2>/dev/null)" "$(cat /sys/power/mem_sleep 2>/dev/null)"
 	tr ' ' '\n' < /proc/cmdline | grep -E 'pmac_sleep|agpmode|modeset|video=|g4linux\.graphics' | tr '\n' ' '; echo
+	n=$(find "$DT" -name pmu-version 2>/dev/null | head -n 1)   # (which firmware the power manager has, and which kind it is)
+	[ -n "$n" ] && printf 'pmu-version: %s\n' "$(od -An -tx1 "$n" | tr -d ' \n')"
 	cat /proc/pmu/info 2>/dev/null
 	cat /proc/pmu/battery_0 2>/dev/null
 }

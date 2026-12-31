@@ -95,6 +95,7 @@ void player_open(const char *path);         /* a file, folder, playlist, DVD, cd
 void open_location_dialog(GtkWindow *parent);
 void open_folder_dialog(GtkWindow *parent);
 int players_open(void);
+void player_window_size(int w, int h, double most_w, double most_h, int *W, int *H);   /* the window for a film of w x h */
 
 /* ---- The library (library.c) ---- */
 

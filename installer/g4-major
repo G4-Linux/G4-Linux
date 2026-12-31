@@ -712,6 +712,9 @@ rebuild_caches() {
 	[ -x /usr/libexec/g4linux/g4-applications-sync ] && /usr/libexec/g4linux/g4-applications-sync >/dev/null 2>&1
 }
 
+# All that was written is where GRUB finds it.
+on_disk() { sync; "${LIBEXEC:-/usr/libexec/g4linux}/g4-on-disk" /boot/grub 2>/dev/null; true; }
+
 # GRUB's menu, from the stage it is at (/etc/grub.d/45_g4linux_update reads it). Only on an
 # installed Mac (the live CD and the system image have none).
 grub_menu() {
@@ -721,12 +724,14 @@ grub_menu() {
 	if grub-mkconfig -o /boot/grub/grub.cfg.new >> "$LOG" 2>&1 &&
 	   grep -qE '^[[:space:]]*linux[[:space:]].* root=(/dev/|UUID=|PARTUUID=)' /boot/grub/grub.cfg.new &&
 	   ! grep -qE '^[[:space:]]*linux[[:space:]].* root=([^/UP]|/[^d])' /boot/grub/grub.cfg.new; then
-		sync && mv -f /boot/grub/grub.cfg.new /boot/grub/grub.cfg
+		# (The old one has another name until the new one is in its place on the disk, so that nothing else is written where GRUB still finds it.)
+		on_disk && ln -f /boot/grub/grub.cfg /boot/grub/grub.cfg.g4-old; mv -f /boot/grub/grub.cfg.new /boot/grub/grub.cfg
 	else
 		rm -f /boot/grub/grub.cfg.new
 		note "could not write GRUB's menu (kept the one it had)"
 	fi
-	sync
+	on_disk
+	rm -f /boot/grub/grub.cfg.g4-old
 }
 
 reboot_now() {

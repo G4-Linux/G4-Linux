@@ -75,6 +75,8 @@ LICENSE="GPL-2"
 SLOT="${PVR}"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror strip binchecks"
+# (Its grub-mkconfig makes the menu, below: the new one, if an update brings both.)
+RDEPEND="sys-boot/grub"
 
 pkg_nofetch() {
 	einfo "${A} is made from the forge's kernel build by forge/overlay.sh."
@@ -113,6 +115,8 @@ pkg_postinst() {
 				sh -n "${new}" 2>/dev/null && mv "${new}" /etc/default/grub ||
 				{ ewarn "/etc/default/grub was left as it is"; [[ -z ${new} ]] || rm -f "${new}"; }
 		fi
-		grub-mkconfig -o /boot/grub/grub.cfg || ewarn "Could not update GRUB's menu: run grub-mkconfig -o /boot/grub/grub.cfg"
+		# (Without it this kernel never starts, and the menu there is starts an older one, which a clean-up would take away.)
+		grub-mkconfig -o /boot/grub/grub.cfg ||
+			die "GRUB's menu could not be made: this Mac goes on starting the kernel it had. (Is the disk full?) To make it: grub-mkconfig -o /boot/grub/grub.cfg"
 	fi
 }

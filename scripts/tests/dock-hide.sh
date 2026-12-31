@@ -12,7 +12,7 @@ all=0 bad=0
 yes() { "$@" && echo yes; }
 one() ( # SIDE SIZE LOOK STYLE EFFECTS
 	export OWN_SIZE=$2; . "$ROOT/scripts/tests/own-screen.sh"; . "$ROOT/scripts/tests/own-procs.sh"; . "$ROOT/scripts/tests/dock-lib.sh"
-	own_folder dockhide; trap 'comp_stop; own_end' EXIT
+	own_folder dockhide; trap 'comp_stop; own_end' EXIT; NAME=$1-$2-$4-
 	dock_home; [ "$4" = modern ] || printf '[Dock]\nStyle=%s\n' "$4" > "$XDG_CONFIG_HOME/g4linux/dock-style"
 	dock_place "$1" yes; own_screen; own_look "$3"; [ "$5" = no ] || dock_effects
 	xdotool mousemove $((W / 2)) $((H / 2)); echo "$1 $2 $3 $4, effects: $5"; dock_start "$B/new"
@@ -24,11 +24,12 @@ one() ( # SIDE SIZE LOOK STYLE EFFECTS
 	grab bare; dock_window under "Under" $((W / 2 - 200)) 80 400 300 ddeeff; under=$WIN
 	ok "the windows have the whole screen, but for the menu bar" "$(area)" "0 22 $W $((H - 22))"
 	xdotool windowunmap "$under"; sleep .5; grab bare
-	# To the edge and back
-	edge $1 $mid; sleep .15; first=$(there early); sleep 1.4; ok "at the edge: not at once, but it comes" "$first $(there out)" "hidden there"
+	# To the edge and back (two of the pictures have to be of one short moment: it's said how long after the pointer each was there)
+	now() { date +%s%3N; }; late() { echo "      ($1: the picture was there $(($(date -r "$T/$1.png" +%s%3N) - t)) ms after the pointer)"; }
+	t=$(now); edge $1 $mid; sleep .15; first=$(there early); late early; sleep 1.4; ok "at the edge: not at once, but it comes" "$first $(there out)" "hidden there"
 	grep -a 'dock: came' "$T/shell.log" | tail -1 | sed 's/^/      /'
 	along $mid; sleep 1.2; ok "it stays while the pointer's on it" "$(there on)" there
-	away; sleep .2; a=$(there leaving); sleep 1.6; ok "the pointer gone: a moment, and it goes" "$a $(there gone)" "there hidden"; ok "nothing's left of it" "$(differ bare gone "${W}x$((H - 22))+0+22")" 0
+	t=$(now); away; sleep .2; a=$(there leaving); late leaving; sleep 1.6; ok "the pointer gone: a moment, and it goes" "$a $(there gone)" "there hidden"; ok "nothing's left of it" "$(differ bare gone "${W}x$((H - 22))+0+22")" 0
 	grep -a 'dock: went' "$T/shell.log" | tail -1 | sed 's/^/      /'
 	edge $1 $mid; sleep .12; away; sleep 1.2; ok "a pointer that only touches the edge doesn't bring it" "$(there touched)" hidden
 	edge $1 60; sleep 1.5; a=$(there far); sleep 2; b=$(there far2); away; sleep 1.8; ok "beside the bar, at the edge: it comes, stays, and goes" "$a $b $(there far3)" "there there hidden"

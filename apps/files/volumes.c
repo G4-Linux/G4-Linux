@@ -77,6 +77,23 @@ static void open_window(GMount *m)
 	g_object_unref(root);
 }
 
+/* said: "Error mounting /dev/sdb2 at ...: wrong fs type, bad option, bad superblock on /dev/sdb2, missing codepage or helper program,
+ * or other error", as mount puts it. That stays underneath, for whoever helps. */
+char *volume_trouble(const char *said)
+{
+	static const struct { const char *has, *means; } known[] = {
+		{"unknown filesystem type", N_("Its format is one that G4 Linux can’t read. Nothing on it was changed.")},
+		{"wrong fs type", N_("Its format is damaged, or one that G4 Linux can’t read. Nothing on it was changed. If something on it has no copy anywhere, try another computer before you repair or erase it.")},
+		{"needs cleaning", N_("Its format is damaged. If something on it has no copy anywhere, try another computer before you repair or erase it.")},
+		{"can't read superblock", N_("It couldn’t be read. Take it out, put it in again, and try another USB port. If that doesn’t help, it may be worn out.")},
+		{"no medium found", N_("There’s nothing in the drive.")},
+	};
+	for (guint i = 0; said && i < G_N_ELEMENTS(known); i++)
+		if (strstr(said, known[i].has))
+			return g_strdup_printf("%s\n\n%s", _(known[i].means), said);
+	return g_strdup(said);
+}
+
 static void on_mounted(GObject *src, GAsyncResult *res, gpointer u)
 {
 	(void)u;
@@ -85,8 +102,9 @@ static void on_mounted(GObject *src, GAsyncResult *res, gpointer u)
 	if (!g_volume_mount_finish(v, res, &err)) {
 		if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED) && !g_error_matches(err, G_IO_ERROR, G_IO_ERROR_ALREADY_MOUNTED)) {
 			char *name = g_volume_get_name(v);
-			char *msg = g_strdup_printf(_("The disk “%s” couldn’t be opened."), name);
-			show_error(NULL, msg, err->message);
+			char *msg = g_strdup_printf(_("The disk “%s” couldn’t be opened."), name), *why = volume_trouble(err->message);
+			show_error(NULL, msg, why);
+			g_free(why);
 			g_free(msg);
 			g_free(name);
 		}

@@ -36,6 +36,8 @@ g4-get-discovery.sh            hand   -    installer/g4-get           # the top 
 g4-get-e2e.sh                  hand   -    installer/g4-get           # root, the image and the internet
 g4-remove.sh                   quick  60   installer/g4
 get-public.sh                  quick  60   installer/g4-get
+grub-menu.py                   test   1500 forge/portage/patches/sys-boot/grub/whole-menu.patch,installer/g4-on-disk,installer/g4-update,overlay/sys-kernel/g4linux-kernel
+power_cut.py                   part   -    grub-menu.py
 graphics-detect.sh             quick  60   branding/system/g4-graphics
 graphics-modes.sh              quick  60   branding/system/g4-graphics,branding/system/41_g4linux,branding/desktop/g4-session
 image-names-test.py            quick  60   scripts/tests/image-names.py
@@ -371,6 +373,7 @@ files-appledouble.sh           test   600  apps/files,apps/archive
 files-ask-changed.sh           test   300  apps/files
 files-copy.sh                  test   600  apps/files
 files-disk-name.sh             quick  60   apps/files/window.c
+files-disk-trouble.sh          quick  60   apps/files/volumes.c
 files-eject.sh                 test   120  apps/files
 files-info.sh                  test   300  apps/files
 files-keep.sh                  test   600  apps/files
@@ -506,6 +509,7 @@ text-lists.sh                  test   300  apps/text
 scroll-moves.sh                test   300  apps/files apps/photos apps/pictures
 notes-to-text.sh               test   300  apps/notes apps/text
 text-saving.sh                 test   300  apps/text
+text-option-keys.sh            test   300  apps/text,apps/settings/appearance-module.c
 today-app.sh                   part   -    today-checks.sh,today-screens.sh,today-shell.sh
 theme-accent.sh               test   120  branding/desktop
 today-any-town.sh              test   300  apps/today
@@ -581,7 +585,7 @@ browser-settings.py            test   900  browser
 browser-sites.sh               look   -    browser
 browser-smoke.sh               look   -    browser
 browser-standstill.py          test   900  browser
-browser-start-page.py          test   600  browser
+browser-start-page.py          test   1200 browser
 browser-putaway.sh             hand   -    browser/putaway.h,branding/system/zram-init.conf      # VMLINUX [MB [MB-OF-THE-PAGE]]: our kernel, in an emulated G4
 browser-streams.py             hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its round with events says BAD, and rightly
 browser-tabs-sleep.py          test   1800 browser

@@ -253,8 +253,12 @@ These are on the disc, and in Launchpad:
   **Show pages as they were while they load**, in its Settings, is off until you choose it: a page you've
   had before is there at once as a picture, with working links, until the new one has loaded.
   Middle-click a link to open it in a new tab. Downloads go to your Downloads folder.
-  Its Settings choose what the first window shows, and whether there's a bar with your bookmarks. When a page doesn't
-  answer for 15 seconds, a bar offers to wait or to stop it.
+  Its Settings choose what the first window shows, and whether there's a bar with your bookmarks. Right-click a bookmark,
+  there or in the menu, to rename or remove it. **Import bookmarks…** in the menu reads the file another browser exports,
+  icons included; if you imported yours before there were icons, import the same file again and they're added.
+  **All bookmarks…** in the menu opens a window with all of them: choose several with Shift or Command, or all with
+  Command-A, and remove them together. **Undo** brings back what you removed last, until you close that window.
+  When a page doesn't answer for 15 seconds, a bar offers to wait or to stop it.
 - **Mail**, **Calendar** and **Contacts**, with your own accounts: see [Mail and calendar
   accounts](#mail-and-calendar-accounts).
 - **Files**, for your folders and disks. Press the space bar to look at a file without opening it.
