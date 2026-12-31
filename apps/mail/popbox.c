@@ -2378,7 +2378,8 @@ static gboolean take_message(Visit *v, Want *w, gboolean *enough, GError **err)
 		/* a new one; one whose file is lost; more than what's here of it; or as much, and that's all, if what's here was short or
 		 * isn't the same (a file that was found: the disk may have damaged it) */
 		const gboolean better = !h || h->lost || more > 0 || (open && !more && !w->shorter && (h->part > 0 || differs));
-		w->rest = h && open && (more > 0 || h->part > 0);
+		/* (as much as before: it had never been cut, the server only names lengths that don't fit) */
+		w->rest = h && open && more > 0 && more <= w->got;
 		/* (until the better one is saved, what's here isn't known to be all) */
 		if (h)
 			is_known(v, w, h, better ? MAX(h->part, !h->lost) : open && (h->part > 0 || w->shorter) ? MIN(h->part + 1, PART_MOST) : h->part);
