@@ -3,6 +3,7 @@
 """An update as one image on a small Mac of its own (a disk of 48 MB, ext4, with the VM's own programs): what may go wrong, in minutes.
 
   scripts/tests/update-image-small.py [PART...] [--tool FILE] [--finish N] [--mixed N] [--seed N]     (in the forge VM; FILE: another installer/g4-update-image)
+  scripts/tests/update-image-small.py --keep update-image-journal-N.json     what "kept" goes by, written anew by the program as it is now
 
 On it kernel r17 runs, r24 came with the last update and wasn't started yet, and an image brings r25: so r24 goes. The parts:
   doubts   somebody changes a file as the image is unpacked; one that was cut off comes back from a backup, or is written another way; "waits" while
@@ -10,6 +11,9 @@ On it kernel r17 runs, r24 came with the last update and wasn't started yet, and
            and its link; an old program that runs as root and has another name; GRUB's menu can't be made, or starts another kernel than its first
   list     forge/update-image.py, on two systems of three files each: what it says of folders, of what the discs leave out, and of whose the files are; and
            which steps of a package's own it knows
+  kept     a small Mac as the program of an earlier update left it, cut off at some places (update-image-journal-*.json, one for each number that JOURNAL
+           has had): the program as it is now finishes it, and it ends as with the one that wrote it. With a number that isn't known it does nothing, and
+           says so. And what the program writes now is still like one of these: if not, the number has to go up
   g4       what g4 and g4-update make of the answers, and a big file over a line that breaks
   power    the power goes at every place it can. Everything that's written to that disk is recorded, write for write (dm-log-writes), while the image is
            put in place and somebody else fills whatever room is given back, and makes and removes files beside the kernels. Then the disk
@@ -21,6 +25,7 @@ On it kernel r17 runs, r24 came with the last update and wasn't started yet, and
 """
 import argparse
 import binascii
+import glob
 import hashlib
 import json
 import os
@@ -127,14 +132,60 @@ umask 077; cat "$2.new" > "$2"; rm "$2.new"
     write("/tmp/index", f"PACKAGES: 2\n\nCPV: {K}-7.3.9-r25\nBUILD_TIME: 25\n\nCPV: a/b-2\nBUILD_TIME: 6\n")
 
 
+def richer():
+    """More in the image, so that there's a step of every kind to it: a package built again as the same version, with a file that only gets a new time, one
+    with two names, one that has another name on this Mac, settings that G4 Linux set itself; and a package that goes, with its folder."""
+    unpack = lambda f: subprocess.run(["zstd", "-dqc", f"/tmp/{NAME}.{f}"], stdout=subprocess.PIPE, check=True).stdout
+    d, data = json.loads(unpack("list")), unpack("data")
+    at = "/opt/c/"
+    old = {at + "tool": b"tool 1\n", at + "data": b"data\n", at + "twin-1": b"twins 1\n", at + "twin-2": b"twins 1\n", at + "stays": b"stays\n", "/etc/c.conf": b"as the package has it\n"}
+    new = old | {at + "tool": b"tool 2\n", at + "twin-1": b"twins 2\n", at + "twin-2": b"twins 2\n", "/etc/c.conf": b"as the new one has it\n"}
+    entry("c/d-1", "0", old, 7, 4), entry("e/f-1", "0", {"/opt/e/f": b"f\n"}, 8, 5)
+    write("/etc/c.conf", "as G4 Linux has it\n"), os.link(at + "stays", "/opt/mine")
+    write("/var/lib/portage/world", open("/var/lib/portage/world").read() + "c/d\n")
+    paths = lambda c: hashlib.sha256("\n".join(sorted(" ".join(l.split(" ")[:2]) for l in open(f"/var/db/pkg/{c}/CONTENTS").read().splitlines())).encode()).hexdigest()
+    split, more = sum(f["size"] for f in d["files"] if "n" in f), b""
+    n = sum("n" in f for f in d["files"])
+    for p in new:
+        f = dict(kind="f", path=p, md5=md5(new[p]), uid=0, gid=0, time=2 * 10**12, mode=0o644, size=len(new[p]), had=True, there=True, old=md5(old[p]), was=[md5(old[p])])
+        if p == "/etc/c.conf":
+            f["was"].append(md5(b"as G4 Linux has it\n"))
+        if p == at + "stays":
+            f["keep"] = True
+        elif p == at + "twin-2":
+            f["same"] = at + "twin-1"
+        else:
+            f["n"], n, more = n, n + 1, more + new[p]
+            if p == at + "twin-1":
+                f["linked"] = True
+        d["files"].append(f)
+    text, files = open("/var/db/pkg/c/d-1/CONTENTS").read(), []
+    for p in new:
+        text = text.replace(f"obj {p} {md5(old[p])} 1000", f"obj {p} {md5(new[p])} 2000")
+    data = data[:split] + more + data[split:]
+    for k, v in (("BUILD_TIME", "9"), ("CONTENTS", text), ("COUNTER", ""), ("SLOT", "0")):
+        files.append(dict(name=k, size=len(v), mode=0o644, uid=0, gid=0, time=2 * 10**12))
+        data += v.encode()
+    d["entries"].append(dict(package="c/d-1", built="9", files=files, mode=0o755, uid=0, gid=0))
+    d["packages"].append(dict(old="c/d-1", old_built="7", old_paths=paths("c/d-1"), new="c/d-1"))
+    d["gone"].append(dict(old="e/f-1", old_built="8", old_paths=paths("e/f-1")))
+    d["going"].append(dict(path="/opt/e/f", kind="f", was=[md5(b"f\n")], time=1000)), d["folders"].append("/opt/e")
+    d["dirs"].append(["/opt/c", 0o755, 0, 0]), d["names"].extend(["c/d:0", "e/f:0"])
+    d["hooks"] = [*json.loads(os.environ["LISTS"]), "depmod", "grub"]
+    packed = subprocess.run(["zstd", "-qc"], input=data, stdout=subprocess.PIPE, check=True).stdout
+    d["data"].update(size=len(packed), sha256=hashlib.sha256(packed).hexdigest())
+    write(f"/tmp/{NAME}.data", packed)
+    write(f"/tmp/{NAME}.list", subprocess.run(["zstd", "-qc"], input=json.dumps(d).encode(), stdout=subprocess.PIPE, check=True).stdout)
+
+
 def inside(what, tool):
     """In the chroot. The tool itself, with what this Mac hasn't got (Portage, g4-setup) answered for."""
     import importlib.machinery
     import importlib.util
     os.environ["PATH"] = "/stubs:/usr/bin:/usr/sbin"
     os.umask(0o022)
-    if what == "furnish":
-        return furnish()
+    if what in ("furnish", "richer"):
+        return globals()[what]()
     loader = importlib.machinery.SourceFileLoader("image", tool)
     sys.dont_write_bytecode = True
     I = importlib.util.module_from_spec(importlib.util.spec_from_loader("image", loader))
@@ -145,7 +196,7 @@ def inside(what, tool):
 
     def run(a, *r, **k):
         if "g4-update-needs" in " ".join(a):
-            return subprocess.CompletedProcess(a, 0, f"{K}-7.3.9-r25\na/b-2\n", "")
+            return subprocess.CompletedProcess(a, 0, f"{K}-7.3.9-r25\na/b-2\n" + "c/d-1\n" * os.path.exists("/opt/c"), "")
         if a[0] == "portageq":
             return subprocess.CompletedProcess(a, 0, "/etc\n", "")
         return real(a, *r, **k)
@@ -187,10 +238,10 @@ class Mounted:
         for a, b in (("/usr", "usr"), ("/proc", "proc"), ("/dev", "dev"), (f"{os.path.dirname(at)}/tool", "tool")):
             sh("mount", "--bind", a, f"{at}/{b}")
 
-    def run(self, what, runs=RUNS, also="", start=subprocess.run):
-        """ALSO: a line of Python for the tool, I, before it begins."""
+    def run(self, what, runs=RUNS, also="", start=subprocess.run, lists="[]"):
+        """ALSO: a line of Python for the tool, I, before it begins. LISTS: for "richer", those that are made at the end."""
         return start(["chroot", self.at, "/usr/bin/python3", "-B", "/tool/test", "inside", what, "/tool/g4-update-image"], stdout=subprocess.PIPE,
-                     stderr=subprocess.STDOUT, text=True, env={"PATH": "/usr/bin:/usr/sbin", "RUNS": runs, "LC_ALL": "C.UTF-8", "ALSO": also})
+                     stderr=subprocess.STDOUT, text=True, env={"PATH": "/usr/bin:/usr/sbin", "RUNS": runs, "LC_ALL": "C.UTF-8", "ALSO": also, "LISTS": lists})
 
     def close(self):
         for d in (*self.BINDS[::-1], ""):
@@ -249,11 +300,14 @@ def main():
     if "OWN_VIEW" not in os.environ:                        # (its mounts are nobody else's)
         os.execvpe("unshare", ["unshare", "--mount", "--propagation", "private", sys.executable, "-B", HERE, *sys.argv[1:]], os.environ | {"OWN_VIEW": "1"})
     a = argparse.ArgumentParser()
-    a.add_argument("parts", nargs="*", default=["doubts", "list", "g4", "power"])
+    a.add_argument("parts", nargs="*", default=["doubts", "list", "kept", "g4", "power"])
+    a.add_argument("--keep", metavar="FILE")
     a.add_argument("--tool", default=INSTALLER + "/g4-update-image")
     a.add_argument("--finish", type=int, default=60), a.add_argument("--mixed", type=int, default=400), a.add_argument("--seed", type=int, default=random.randrange(10**6))
     a = a.parse_args()
     tool = os.path.realpath(a.tool)
+    if a.keep:
+        a.keep, a.parts = os.path.abspath(a.keep), ["kept"]
     print(f"(--seed {a.seed}, {tool})", flush=True)
     W = tempfile.mkdtemp(prefix="update-image-small.", dir="/dev/shm")
     os.chmod(W, 0o755)
@@ -640,6 +694,165 @@ def list_of(W, _):
     shutil.rmtree(at)
 
 
+# ---- What the program of an earlier update wrote ----
+OWN = ("/usr", "/proc", "/dev", "/tool", "/stubs", "/tmp", "/run", "/lost+found", "/var/log", "/var/db/.pkg.portage_lockfile")      # not the Mac's: the VM's, the test's, or of no account
+OLDEN = 10**18                                              # (2001. A file's time before that is one it was given; any other is when this ran)
+
+
+def tree(at, texts):
+    """All there is on this small Mac: {path: [kind, mode, user, group, time, contents]}. TEXTS gets the contents, by their MD5; of a kernel it's its name."""
+    out, first, kernels = {}, {}, {md5(kernel(r)): r for r in ("r17", "r24", "r25")}
+    for d, dirs, files in os.walk(at):
+        dirs[:] = sorted(n for n in dirs if f"{d}/{n}"[len(at):] not in OWN)
+        for n in sorted([*files, *dirs]):
+            p = f"{d}/{n}"
+            r, s = p[len(at):], os.lstat(p)
+            if r in OWN or r in ("/bin", "/lib", "/sbin", "/lib64"):
+                continue
+            kind, what = "dir", None
+            if os.path.islink(p):
+                kind, what = "link", os.readlink(p)
+            elif not os.path.isdir(p):
+                kind = "file"
+                if s.st_nlink > 1 and s.st_ino in first:
+                    kind, what = "same", first[s.st_ino]
+                else:
+                    first[s.st_ino] = r
+                    b = open(p, "rb").read()
+                    what = md5(b)
+                    texts[what] = {"kernel": kernels[what]} if what in kernels else {"zeros": len(b)} if len(b) > 99 and not b.strip(b"\0") else b.decode("latin-1")
+            out[r] = [kind, s.st_mode & 0o7777, s.st_uid, s.st_gid, s.st_mtime_ns, what]
+    return out
+
+
+def plant(at, files, texts):
+    """The other way round. What's left to do says which file, made when, it lies beside: here that's another one."""
+    for n in os.listdir(at):
+        if "/" + n not in OWN and not os.path.islink(f"{at}/{n}"):
+            shutil.rmtree(f"{at}/{n}")
+    for r, (kind, mode, uid, gid, when, what) in files.items():
+        p = at + r
+        if kind == "dir":
+            os.mkdir(p)
+        elif kind == "link":
+            if not os.path.lexists(p):
+                os.symlink(what, p)
+        elif kind == "same":
+            os.link(at + what, p)
+            continue
+        else:
+            b = texts[what]
+            b = b.encode("latin-1") if isinstance(b, str) else kernel(b["kernel"]) if "kernel" in b else bytes(b["zeros"])
+            assert md5(b) == what, f"{r} can't be made as it was"
+            write(p, b)
+        os.chown(p, uid, gid, follow_symlinks=False)
+        kind == "link" or os.chmod(p, mode)
+        os.utime(p, ns=(when, when), follow_symlinks=False)
+    os.makedirs(f"{at}/var/log", exist_ok=True)
+
+
+def journal(at, change=lambda j: None):
+    """What's left to do there, CHANGEd. (The way the file itself is written, one line and its sum, has no number.)"""
+    f = f"{at}/var/lib/g4linux/image/journal"
+    j = json.loads(open(f).readline())
+    change(j)
+    s = os.stat(f"{at}/var/lib/g4linux/image/packages")
+    j["place"] = [s.st_ino, int(s.st_ctime)]
+    t = json.dumps(j)
+    write(f, f"{t}\n{hashlib.sha256(t.encode()).hexdigest()}\n", 0o600)
+    return j
+
+
+def like(j):
+    """What a program has to know of a journal: its keys, its kinds of steps and how many words each has, the kinds of new files, the lists."""
+    steps = j["steps"] + [s for o in j["old"] for s in o["steps"]]
+    return dict(format=j["format"], keys=sorted(j), old=sorted({k for o in j["old"] for k in o}), kernel=sorted(j["kernel"]), steps=sorted({f"{s[0]} {len(s)}" for s in steps}),
+                files=sorted({s[1][0] for s in j["steps"] if s[0] in ("ren", "entry")}), lists=sorted(j["lists"]), first=sorted(j["first"]))
+
+
+# (The lists are the VM's own programs' work. That the program knows each by its name, and does each, is all there is to see here.)
+MAKES = "def make_list(h):\n    I.LISTS[h]\n    write('/var/lib/made/' + h, 'made\\n')\nI.make_list = make_list\n"
+STEP = "t = I.take; c = [0]\ndef take(s):\n    c[0] += 1\n    c[0] < {} or os._exit(9)\n    t(s)\nI.take = take"
+STATE = "w = I.write_journal\ndef write_journal(j, *a):\n    w(j, *a)\n    j['state'] != {!r} or os._exit(9)\nI.write_journal = write_journal"
+PLACES = (("nothing is in its place yet", STEP.format(1)), ("the folders are made, and some of the files are in", STEP.format(9)),
+          ("half of the files are in", "t = I.take\ndef take(s):\n    s[0] != 'del' or os._exit(9)\n    t(s)\nI.take = take"),
+          ("a package's old entry is gone, and the new one isn't there", "u = I.unentry\ndef unentry(c):\n    u(c); c != 'c/d-1' or os._exit(9)\nI.unentry = unentry"),
+          ("all of it is in, GRUB's menu isn't made", STATE.format("menu")), ("GRUB's menu is made, the old kernel is still there", STATE.format("kernels")), ("the lists aren't made", STATE.format("lists")))
+
+
+def kept(W, a):
+    def mac(rich=False):
+        m = Mounted(shutil.copyfile(f"{W}/disk", f"{W}/now"), f"{W}/mac", "-o", "loop")
+        if rich:
+            r = m.run("richer", lists=json.dumps(rich))
+            assert not r.returncode, r.stdout
+        return m
+    lists = re.findall(r'^    "(\w+)": ', re.search(r"^LISTS = \{\n.*?^\}", open(W + "/tool/g4-update-image").read(), re.S | re.M)[0], re.M)
+    whole = lambda v: v and [*v[:4], v[4] if v[0] != "dir" else None, v[5]]
+    ended = lambda t: {r: whole([*v[:4], v[4] if v[4] < OLDEN else None, v[5]]) for r, v in t.items()}
+
+    if a.keep:
+        texts, places = {}, []
+        for what, cut in PLACES:
+            m = mac(lists)
+            r = m.run("apply", also=MAKES + cut)
+            assert r.returncode == 9, f"{what}: {r.returncode} {r.stdout}"
+            places.append((what, tree(m.at, texts)))
+            m.close()
+        m = mac(lists)
+        r = m.run("apply", also=MAKES)
+        assert not r.returncode and not r.stdout, f"{r.returncode} {r.stdout}"
+        end = ended(tree(m.at, texts))
+        m.close()
+        # (A line for each file, so that a change can be read.)
+        rows = lambda t: "{\n" + ",\n".join(f"   {json.dumps(r)}: {json.dumps(v)}" for r, v in t.items()) + "}"
+        with open(a.keep, "w") as f:
+            f.write('{"places": {\n' + ",\n".join(f"  {json.dumps(what)}: {rows(t)}" for what, t in places) + '},\n"end": ' + rows(end) + ',\n"contents": ' + rows(texts) + "}\n")
+        return said(True, f"written: {a.keep}, {len(places)} places, {os.path.getsize(a.keep) >> 10} KB")
+
+    seen = []
+    for name in sorted(glob.glob(os.path.join(os.path.dirname(HERE), "update-image-journal-*.json"))):
+        k, short = json.load(open(name)), os.path.basename(name)
+        for n, (what, files) in enumerate(k["places"].items()):
+            m = mac()
+            plant(m.at, files, k["contents"])
+            j = journal(m.at)
+            if not n:
+                seen.append(like(j))
+            r = m.run("finish", also=MAKES + "I.at_start = True")
+            now, end = ended(tree(m.at, {})), k["end"]
+            wrong = [f"\n   {p}: {now.get(p)}, not {end.get(p)}" for p in sorted(now.keys() | end.keys()) if now.get(p) != end.get(p)]
+            said(not r.returncode and r.stdout == "The update that was cut off is finished.\n" and not wrong, f"{short}, {what}: it's finished, and all is as by the program that wrote it", r.returncode, r.stdout, *wrong[:12])
+            m.close()
+            # A number that isn't known, as a start finds it, and as g4-update does in the start it was cut off in.
+            for how, same in (("a start", False), ("g4-update", True)):
+                m = mac()
+                plant(m.at, files, k["contents"])
+                other = j["format"] + 90
+                journal(m.at, lambda j: (j.update(format=other), j.pop("state"), j.update(steps="something else")))
+                was, texts = tree(m.at, {}), {}
+                r = m.run("waits" if same else "finish", also=MAKES + (f"I.this_start = lambda: {j['start']!r}" if same else ""))
+                now = tree(m.at, texts)
+                log = "".join(open(f).read().strip() for f in glob.glob(m.at + "/var/log/g4-update.log"))
+                its = lambda p: p.startswith("/var/lib/g4linux/image")
+                changed = [p for p in sorted(now.keys() | was.keys()) if whole(now.get(p)) != whole(was.get(p)) and not its(p)]
+                left = texts.get((now.get("/var/lib/g4linux/image-packages") or [None])[-1], "").split()
+                said(r.returncode == same and "can't be finished this way" in r.stdout and f"written another way ({other})" in log and not changed and "/var/lib/g4linux/image" not in now and "a/b-2" in left and "c/d-1" in left,
+                     f"... with a number that isn't known, {how} finds it: nothing is changed, and it's Portage's ({log.split(': ', 1)[-1][:-1]})", r.returncode, r.stdout, log, changed, left)
+                m.close()
+    m = mac(lists)
+    r = m.run("apply", also=MAKES + STEP.format(1))
+    new = like(journal(m.at))
+    m.close()
+    current = [s for s in seen if s["format"] == new["format"]]
+    differs = [f"\n   {k}: {new[k]}, not {s[k]}" for s in current for k in new if new[k] != s[k]]
+    said(new in seen, f"what the program writes now is like the one that's kept with its number, {new['format']}" if new in seen else
+         "what the program writes isn't like the one that's kept: look beside JOURNAL whether its number has to go up, and keep one of these too (--keep)", *differs)
+    knows = {s.split()[0] for s in new["steps"]}
+    takes = set(re.findall(r'^    (?:el)?if what == "(\w+)":', open(W + "/tool/g4-update-image").read(), re.M))
+    said(knows == takes and set(new["files"]) == set("dnlks"), f"every kind of step is in it ({' '.join(sorted(takes))}), and every kind of new file", takes ^ knows, new["files"])
+
+
 # ---- g4 and g4-update ----
 def g4(W, _):
     import http.server
@@ -807,7 +1020,7 @@ def power(W, a):
     said(not wrong, f"the next start: {a.finish} places. It's {', '.join(f'{k} ({v})' for k, v in came.items())}", *[f"\n   after write {i}: {w}" for i, w in wrong[:6]])
 
 
-PARTS = {"doubts": doubts, "list": list_of, "g4": g4, "power": power}
+PARTS = {"doubts": doubts, "list": list_of, "kept": kept, "g4": g4, "power": power}
 
 
 if __name__ == "__main__":

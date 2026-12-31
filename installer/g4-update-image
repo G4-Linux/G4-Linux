@@ -54,7 +54,12 @@ import sys
 import time
 
 FORMAT = 1
-JOURNAL = 1                                         # what the journal is like. (An image may bring a later g4-update-image, which then finds this one's: it has to know it, or gives up.)
+# What the journal is like. An image may bring a later g4-update-image, and if the power goes then, that one finishes what the one before it wrote. So this goes
+# up with whatever would make it do that wrongly, or not at all: a step (take), a word of it, a state, a key, a list (LISTS) or a kind of name in HOME that
+# means something else than before, or isn't known any more. Something new needs no other number, as long as a journal without it is finished as before.
+# With a new number the ones before it still have to be known here, or whoever is cut off just then gets the whole update once more. One that isn't known:
+# nothing of it is done, the log says so, and it's Portage's. update-image-small.py keeps a journal of each number ("kept"), and finishes it.
+JOURNAL = 1
 VDB = "/var/db/pkg"
 HOME = "/var/lib/g4linux/image"                     # the new files, the journal
 COUNTER = "/var/cache/edb/counter"
@@ -667,7 +672,10 @@ def read_journal():
         text, _, sums = f.read().partition("\n")
     if sums.strip() != hashlib.sha256(text.encode()).hexdigest():
         raise ValueError("what is still to be done can't be read")
-    return json.loads(text)
+    j = json.loads(text)
+    if j["format"] != JOURNAL:                          # (first of all: nothing else in it may be what it was)
+        raise ValueError(f"what is still to be done is written another way ({j['format']})")
+    return j
 
 
 def place():
@@ -677,9 +685,7 @@ def place():
 
 
 def belongs(j):
-    """Raises something if what's still to be done isn't for this Mac as it is now, or is written another way than is known here."""
-    if j["format"] != JOURNAL:
-        raise ValueError(f"what is still to be done is written another way ({j['format']})")
+    """Raises something if what's still to be done isn't for this Mac as it is now."""
     if j["place"] != place():
         raise ValueError("it was begun somewhere else, or came back from a backup")
     if (has := word("/etc/g4linux/revision")) not in (str(j["from"]), str(j["revision"])):
