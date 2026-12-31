@@ -230,6 +230,8 @@ static void cut_bar(Player *p)
 		return;
 	}
 	gtk_widget_get_allocation(p->bar, &a);
+	if (a.width <= 2 * BAR_ROUND)
+		return;   /* (one point wide until they have their size: nothing's left between two corners) */
 	cairo_region_t *r = cairo_region_create();
 	for (int y = 0; y < a.height; y++) {
 		double dy = BAR_ROUND - MIN(y, a.height - 1 - y) - .5;
@@ -238,6 +240,19 @@ static void cut_bar(Player *p)
 	}
 	gdk_window_shape_combine_region(w, r, 0, 0);
 	cairo_region_destroy(r);
+}
+
+/* The window for a film of w x h: the film's own size, or smaller to fit within most_w x most_h.
+ * Made smaller, its width comes from its height, by the sum mpv has for the picture (video/out/aspect.c,
+ * in float as there): each rounded by itself, the window was a point or two wider than the picture,
+ * a black line at its edge. */
+void player_window_size(int w, int h, double most_w, double most_h, int *W, int *H)
+{
+	double k = MIN(1.0, MIN(most_w / w, most_h / h));
+	*H = (int)(h * k);
+	*W = k < 1 ? (int)((float)*H / h * w) : w;
+	*W = MAX(320, *W);
+	*H = MAX(180, *H);
 }
 
 static void on_ready(gpointer u, int w, int h, gboolean audio_only)
@@ -259,11 +274,8 @@ static void on_ready(gpointer u, int w, int h, gboolean audio_only)
 	GdkMonitor *m = gdk_display_get_monitor_at_window(d, gtk_widget_get_window(p->win));
 	gdk_monitor_get_workarea(m ? m : gdk_display_get_monitor(d, 0), &wa);
 	int W = 480, H = 270;
-	if (!audio_only && w > 0 && h > 0) {
-		double k = MIN(1.0, MIN(wa.width * 0.8 / w, wa.height * 0.8 / h));
-		W = MAX(320, (int)(w * k));
-		H = MAX(180, (int)(h * k));
-	}
+	if (!audio_only && w > 0 && h > 0)
+		player_window_size(w, h, wa.width * 0.8, wa.height * 0.8, &W, &H);
 	gtk_window_resize(GTK_WINDOW(p->win), W, H);
 	gtk_window_move(GTK_WINDOW(p->win), wa.x + (wa.width - W) / 2, wa.y + (wa.height - H) / 2);
 	if (timing_from) {
