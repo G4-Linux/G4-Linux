@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The clock and the knob in a film's controls tell the film's time, also at its very end (our engine's patch 0315), and when the engine lets them rest while nobody sees them (0314): read from the glass, not asked of the page.
 
-  BROWSER=PATH browser-film-clock.py      with a G4's own Browser and engine, on the X server there is; about a minute and a half on a G4
+  BROWSER=PATH browser-film-clock.py      with a G4's own Browser of update 26 or later (before that its bars stayed in full screen, and the film can't be read) and its engine, on the X server there is; about a minute and a half on a G4
   WM=COMMAND   starts this first, for a screen without a window manager: without one nothing goes to full screen
   LONG=3       for a slow computer: most waits this many times as long; PICTURES=FOLDER keeps the clock at each second
 
