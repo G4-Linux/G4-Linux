@@ -2585,7 +2585,8 @@ static void set_status(void)
 	if (!main_window)
 		return;
 	/* the first account with something to say */
-	const char *text = store_on_disk(ui_db) ? NULL : _(STORE_AWAY);
+	char *away = store_on_disk(ui_db) ? NULL : store_away();
+	const char *text = away;
 	gboolean problem = text != NULL;
 	for (guint i = 0; i < accounts->len && !text; i++) {
 		Account *a = accounts->pdata[i];
@@ -2608,6 +2609,7 @@ static void set_status(void)
 	gtk_widget_set_visible(status_icon, problem);
 	gtk_widget_set_visible(status_btn, text != NULL);
 	g_free(sends);
+	g_free(away);
 }
 
 static gboolean status_later(gpointer u)
@@ -3010,10 +3012,19 @@ void window_store_opened(void)
 {
 	if (!main_window)
 		return;
+	/* (first: what was shown of nothing would be chosen again, and be the one that was open last) */
+	g_clear_pointer(&view.key, g_free);
 	window_update_counts();
 	gtk_tree_selection_unselect_all(gtk_tree_view_get_selection(GTK_TREE_VIEW(side_view)));
-	g_clear_pointer(&view.key, g_free);
 	first_view();
+	set_status();
+}
+
+void window_store_away(void)
+{
+	if (!main_window)
+		return;
+	viewer_show(viewer, 0, NULL);
 	set_status();
 }
 
@@ -3194,6 +3205,12 @@ static void on_status_clicked(GtkButton *b, gpointer u)
 {
 	(void)b;
 	(void)u;
+	if (!store_on_disk(ui_db)) {
+		char *t = store_away();         /* (there's hardly room for all of it down there) */
+		message_dialog(main_window, GTK_MESSAGE_WARNING, _("Mail can’t show your mail."), t);
+		g_free(t);
+		return;
+	}
 	for (guint i = 0; i < accounts->len; i++) {
 		Account *a = accounts->pdata[i];
 		if (a->status) {

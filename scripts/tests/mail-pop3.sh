@@ -15,7 +15,7 @@ end() { exec 9>&-; [ -z "${srv:-}" ] || kill "$srv" 2> /dev/null; [ -n "${KEEP:-
 trap end EXIT
 CORE="util mime build tls imap pop smtp store popbox account oauth sync"
 SAN=${SAN--fsanitize=address,undefined}
-WRAP=$(printf -- '-Wl,--wrap=%s ' sqlite3_step sqlite3_exec sqlite3_prepare_v2 sqlite3_open_v2 link read write open open64 close fsync rename unlink mkdir readdir readdir64 g_rename g_unlink g_get_real_time connect mime_parse)
+WRAP=$(printf -- '-Wl,--wrap=%s ' sqlite3_step sqlite3_exec sqlite3_prepare_v2 sqlite3_open_v2 g_get_monotonic_time link read write open open64 close fsync rename unlink mkdir readdir readdir64 g_rename g_unlink g_get_real_time connect mime_parse)
 build() {       # build FOLDER [FILE.c]: the program from the source in it (of FILE only, if the rest is built)
 	local f=$1 c=$CORE d='-DMAIL_OAUTH_CONF="/none"'; [ -n "${2:-}" ] && c=${2%.c}
 	# shellcheck disable=SC2046,SC2086
@@ -106,6 +106,10 @@ short	popbox.c	if (!h && w->again && !v->numbers && !another_letter(v, w->same, 
 short	popbox.c	ok = keeps >= 0 && (!over || same_file(acct, w->uid, w->to) || put_apart(b, w->to, TRUE));	ok = keeps >= 0;
 short	popbox.c	((stays && link(from, to) == 0) || rename(from, to) == 0)	rename(from, to) == 0
 short	popbox.c	if ((w->dropped = keeps == 2))	if (0)
+away	store.c	int store_again(void) { return away_lasts(NULL) ? 60 : 5; }	int store_again(void) { return 5; }
+away	store.c	if (!away_lasts(&why))	if (away_lasts(&why) || 1)
+away	store.c	note_away(!opened, 	if (!opened) note_away(TRUE, 
+away	sync.c	if (g_strcmp0(say, said))	if (!said)
 again	popbox.c	gboolean ok = (over || is_there(to) == 0) && rename(from, to) == 0;	gboolean ok = rename(from, to) == 0;
 again	popbox.c	taken = have_file(acct, (guint32)next + i);	;
 unshown	popbox.c	return good || !go_on(u) || cant_read(err);	return TRUE;

@@ -18,6 +18,7 @@
  * Each thread opens its own connection; WAL lets the window read while a worker
  * writes. */
 #include "mail.h"
+#include <errno.h>
 #include <glib/gstdio.h>
 #include "g4tr.h"
 
@@ -481,12 +482,53 @@ char *store_check(void)
 	return say;
 }
 
+/* The store can't be opened: since when (0: it can), and why. Whichever thread has seen it last. */
+static GMutex away_lock;
+static gint64 away_since;
+static int away_why;
+#define AWAY_LASTS (60 * G_USEC_PER_SEC)
+
+static void note_away(gboolean away, int why)
+{
+	g_mutex_lock(&away_lock);
+	away_since = !away ? 0 : away_since ? away_since : g_get_monotonic_time();
+	away_why = why;
+	g_mutex_unlock(&away_lock);
+}
+
+static gboolean away_lasts(int *why)
+{
+	g_mutex_lock(&away_lock);
+	const gboolean lasts = away_since && g_get_monotonic_time() - away_since >= AWAY_LASTS;
+	if (why)
+		*why = away_why;
+	g_mutex_unlock(&away_lock);
+	return lasts;
+}
+
+/* For a moment, too many files may be open, or too little memory left. If it lasts, somebody has to see to the file (it may be
+ * another user's, after Mail was started as root): so it's named, and tried less often. */
+int store_again(void) { return away_lasts(NULL) ? 60 : 5; }
+
+char *store_away(void)
+{
+	int why;
+	if (!away_lasts(&why))
+		return g_strdup(_("Mail can’t open your mail just now. It will try again."));
+	char *path = g_build_filename(dir_data(), "cache.db", NULL);
+	char *t = g_strdup_printf(_("Mail can’t open this file, and can’t show your mail without it: %s (%s). It tries again every minute."), path, g_strerror(why ? why : EIO));
+	g_free(path);
+	return t;
+}
+
 sqlite3 *store_open(void)
 {
 	store_init();
 	char *path = g_build_filename(dir_data(), "cache.db", NULL);
 	sqlite3 *db = NULL;
-	if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, NULL) != SQLITE_OK) {
+	const gboolean opened = sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, NULL) == SQLITE_OK;
+	note_away(!opened, opened ? 0 : db ? sqlite3_system_errno(db) : ENOMEM);
+	if (!opened) {
 		g_printerr("g4-mail: can't open the cache %s: %s\n", path, db ? sqlite3_errmsg(db) : "?");
 		sqlite3_close(db);
 		/* one in memory, then: nothing's kept in it, and no other thread sees it (store_on_disk) */

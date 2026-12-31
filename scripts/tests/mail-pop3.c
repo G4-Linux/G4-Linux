@@ -49,6 +49,7 @@ static struct {
 	gint no_store;          /* the store can't be opened, whoever tries (that many times; -1: never) */
 	int slow_ms;            /* an fsync takes so long */
 	gint64 ahead;           /* the clock, in seconds */
+	gint64 later;           /* ...and the one that only goes on, in microseconds */
 	char what[200];         /* the last that failed */
 	GString *synced;        /* folders whose names were put on the disk, a line for each */
 	int ports[4][2];        /* a port that's asked for, and the one that's really there for it (0: nobody) */
@@ -114,6 +115,10 @@ int __wrap_sqlite3_open_v2(const char *f, sqlite3 **db, int how, const char *vfs
 	}
 	return __real_sqlite3_open_v2(f, db, how, vfs);
 }
+
+gint64 __real_g_get_monotonic_time(void);
+gint64 __wrap_g_get_monotonic_time(void);
+gint64 __wrap_g_get_monotonic_time(void) { return __real_g_get_monotonic_time() + fault.later; }
 
 ssize_t __real_read(int fd, void *d, size_t n);
 ssize_t __wrap_read(int fd, void *d, size_t n);
@@ -2987,6 +2992,37 @@ static void t_away(void)
 	CHECK(fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0, "it has let go of the account");
 	close(fd);
 	fault.no_store = 0;
+	g_free(d);
+
+	/* it lasts: then it's tried less often, and what's the matter is said, and with which file */
+	fault.no_store = -1;
+	good = ui_db;
+	ui_db = store_open();
+	while (g_main_context_iteration(NULL, FALSE))   /* (what the one before said) */
+		;
+	while ((e = g_async_queue_try_pop(events)))
+		event_free(e);
+	char *first = store_away();
+	CHECK(!strstr(first, "cache.db") && store_again() == 5, "at first: %s Again in %d s", first, store_again());
+	sync_start(a);
+	e = wait_for(EV_ERROR, 10);
+	CHECK(e && !strcmp(e->text, first), "an account says the same: %s", e ? e->text : "nothing");
+	event_free(e);
+	fault.later = 61 * G_USEC_PER_SEC;
+	d = store_away();
+	CHECK(strstr(d, "/mail/cache.db (") && store_again() == 60, "after a minute: %s Again in %d s", d, store_again());
+	e = wait_for(EV_ERROR, 10);
+	CHECK(e && !strcmp(e->text, d), "an account says that, too: %s", e ? e->text : "nothing");
+	event_free(e);
+	sync_stop(a);
+	fault.no_store = 0;
+	store_close(ui_db);
+	ui_db = store_open();
+	CHECK(store_on_disk(ui_db) && store_again() == 5, "it can be opened, and the next time it can't is another time");
+	store_close(good);
+	g_usleep(300000);
+	fault.later = 0;
+	g_free(first);
 	g_ptr_array_free(all, TRUE);
 	g_ptr_array_free(now, TRUE);
 	g_free(say);

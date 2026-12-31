@@ -553,7 +553,9 @@ static gboolean open_again(gpointer u)
 	sqlite3 *db = store_open();
 	if (!store_on_disk(db)) {
 		store_close(db);
-		return G_SOURCE_CONTINUE;
+		window_store_away();
+		g_timeout_add_seconds((guint)store_again(), open_again, NULL);
+		return G_SOURCE_REMOVE;
 	}
 	store_close(ui_db);
 	ui_db = db;
@@ -585,7 +587,7 @@ static void on_startup(GApplication *ga, gpointer u)
 	if (store_on_disk(ui_db))
 		begin();
 	else
-		g_timeout_add_seconds(STORE_AGAIN, open_again, NULL);
+		g_timeout_add_seconds((guint)store_again(), open_again, NULL);
 }
 
 static void on_shutdown(GApplication *ga, gpointer u)

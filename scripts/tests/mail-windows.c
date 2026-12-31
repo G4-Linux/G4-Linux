@@ -928,13 +928,21 @@ static int s_only_pop(int n)
 }
 
 /* Mail's store can't be opened when it starts, for a while: the window says so, and doesn't show an empty Mail. */
-static gboolean away;
+static gboolean away, forbidden;        /* (FORBIDDEN: it's another user's) */
+static int opened;
+static gint64 later;
+gint64 __real_g_get_monotonic_time(void);
+gint64 __wrap_g_get_monotonic_time(void);
+gint64 __wrap_g_get_monotonic_time(void) { return __real_g_get_monotonic_time() + later; }
 int __real_sqlite3_open_v2(const char *f, sqlite3 **db, int how, const char *vfs);
 int __wrap_sqlite3_open_v2(const char *f, sqlite3 **db, int how, const char *vfs);
 int __wrap_sqlite3_open_v2(const char *f, sqlite3 **db, int how, const char *vfs)
 {
 	if (!away || !g_str_has_suffix(f, "/cache.db"))
 		return __real_sqlite3_open_v2(f, db, how, vfs);
+	opened++;
+	if (forbidden)
+		return __real_sqlite3_open_v2("/root/cache.db", db, how, vfs);
 	*db = NULL;
 	return SQLITE_CANTOPEN;
 }
@@ -962,12 +970,61 @@ static int s_away(int n)
 			return 2;
 		check(store_on_disk(ui_db) && !says(main_window, "Mail can’t open your mail"), "then it can be opened");
 		check(accounts_busy(), "and the servers are asked");
+		{
+			char *v = setting_str("view", "");
+			check(!strcmp(v, "role:3") && strstr(gtk_window_get_title(main_window), "Sent"), "the mailbox that was open last is open");
+			g_free(v);
+		}
 		window_select_message(1);
 		return 3;
 	case 3:
 		if (!body_shown())
 			return 3;
 		check(TRUE, "and the mail is there");
+	}
+	return DONE;
+}
+
+/* It never can: another user's, say. */
+static int s_locked(int n)
+{
+	static int waited;
+	int k;
+	GtkWidget *d = sheet_n(&k);
+	switch (n) {
+	case 0:
+		if (!warns("Mail can’t open your mail just now."))
+			return 0;
+		later = 61 * G_USEC_PER_SEC;
+		return 1;
+	case 1:
+		if (!warns("/mail/cache.db (Permission denied)"))
+			return 1;
+		check(!says(main_window, "just now") && !says(main_window, "No Message Selected"), "after a minute the window says which file it is, and why");
+		opened = 0;
+		return 2;
+	case 2:
+		if (++waited < 160)
+			return 2;
+		check(!opened, "and it isn't tried every five seconds any more");
+		GPtrArray *all = all_in(main_window);
+		for (guint i = 0; i < all->len; i++)
+			if (GTK_IS_BUTTON(all->pdata[i]) && says(all->pdata[i], "/mail/cache.db"))
+				gtk_button_clicked(all->pdata[i]);
+		g_ptr_array_free(all, TRUE);
+		return 3;
+	case 3:
+		check(d && says(d, "Mail can’t show your mail.") && says(d, "/mail/cache.db (Permission denied). It tries again every minute."), "a click there shows all of it");
+		if (d)
+			answer(d, GTK_RESPONSE_OK);
+		return 4;
+	case 4:
+		if (d)
+			return 4;
+		compose_new(accounts->pdata[0], "mailto:someone@example.org", NULL);
+		return 5;
+	case 5:
+		check(letter() != NULL, "and Mail goes on");
 	}
 	return DONE;
 }
@@ -1203,6 +1260,7 @@ static const struct {
 	{"note", s_note, s_note_after},
 	{"only-pop", s_only_pop, NULL},
 	{"away", s_away, NULL},
+	{"locked", s_locked, NULL},
 	{"setup-keys", s_setup_keys, s_setup_keys_after},
 	{"setup-quit", s_setup_quit, s_setup_keys_after},
 	{"sending", s_sending, NULL},
@@ -1256,7 +1314,13 @@ int main(int argc, char **argv)
 		g_mkdir_with_parents(p, 0700);
 		g_free(p);
 	}
-	away = SCENARIOS[now].go == s_away;
+	forbidden = SCENARIOS[now].go == s_locked;
+	away = forbidden || SCENARIOS[now].go == s_away;
+	if (away) {
+		char *p = g_build_filename(dir_config(), "settings.conf", NULL);
+		g_file_set_contents(p, "[Mail]\nview=role:3\n", -1, NULL);
+		g_free(p);
+	}
 	g_timeout_add(50, tick, NULL);
 	argv[1] = NULL;
 	mail_main(1, argv);

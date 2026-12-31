@@ -151,7 +151,9 @@ Built and tested against stand-ins; waiting only for G4 Linux's own registration
   account is read or fetched. When Mail quits by itself, `reading` is cleared (`popbox_leave`).
 - A store that can't be opened (too many files, no memory): `store_open` gives an empty one in memory, and `store_on_disk` tells.
   The threads of every account, IMAP as well, and the window try again every five seconds; nobody asks a server meanwhile, and the
-  window says that the mail can't be opened just now.
+  window says that the mail can't be opened just now. After a minute it names the file and the reason (`store_away`), and it's tried
+  once a minute: it may be root's, after Mail was started with sudo. There's no going on without it: each thread would have an empty
+  store of its own, and the window would show none of what the others fetch.
 - What's out of sight (F_GONE) though nothing that's to be done says so is shown again at every start (`store_show_hidden`).
 - One Mail at a time has an account's files (a lock on its folder); a second one can read them, and waits.
 - After a store was damaged, messages that were on their way somewhere are shown where they were.

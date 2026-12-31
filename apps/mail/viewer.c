@@ -829,9 +829,12 @@ static void show_one(Viewer *v, gint64 msg)
 	}
 }
 
-static const char *nothing_to_show(void)
+/* No message is shown: none is chosen, or the store can't be opened. */
+static void say_nothing(Viewer *v)
 {
-	return store_on_disk(ui_db) ? _("No Message Selected") : _(STORE_AWAY);
+	char *t = store_on_disk(ui_db) ? NULL : store_away();
+	gtk_label_set_text(GTK_LABEL(v->empty_label), t ? t : _("No Message Selected"));
+	g_free(t);
 }
 
 void viewer_show(Viewer *v, gint64 msg, GArray *thread)
@@ -844,7 +847,7 @@ void viewer_show(Viewer *v, gint64 msg, GArray *thread)
 		msg_free(v->m);
 		v->m = NULL;
 		forget_message(v);
-		gtk_label_set_text(GTK_LABEL(v->empty_label), nothing_to_show());
+		say_nothing(v);
 		gtk_stack_set_visible_child_name(GTK_STACK(v->stack), "empty");
 		return;
 	}
@@ -878,8 +881,10 @@ Viewer *viewer_new(void)
 	add_class(v->root, "viewer");
 	v->stack = gtk_stack_new();
 	gtk_box_pack_start(GTK_BOX(v->root), v->stack, TRUE, TRUE, 0);
-	v->empty_label = gtk_label_new(nothing_to_show());
+	v->empty_label = gtk_label_new(NULL);
+	say_nothing(v);
 	gtk_label_set_line_wrap(GTK_LABEL(v->empty_label), TRUE);
+	gtk_label_set_line_wrap_mode(GTK_LABEL(v->empty_label), PANGO_WRAP_WORD_CHAR);
 	gtk_label_set_justify(GTK_LABEL(v->empty_label), GTK_JUSTIFY_CENTER);
 	add_class(v->empty_label, "empty");
 	GtkWidget *ebox = gtk_event_box_new();

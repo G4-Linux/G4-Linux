@@ -1209,19 +1209,26 @@ static void do_mailbox(Worker *w, sqlite3 *db, Job *j)
  * again, and kept nowhere. NULL: W is to end. */
 static sqlite3 *open_store(Worker *w)
 {
-	for (gboolean told = FALSE; !stopping(w); told = TRUE) {
+	char *said = NULL;
+	while (!stopping(w)) {
 		sqlite3 *db = store_open();
-		if (store_on_disk(db))
+		if (store_on_disk(db)) {
+			g_free(said);
 			return db;
+		}
 		store_close(db);
-		if (!told)
-			status(w, MAIL_ERR_DISK, "%s", _(STORE_AWAY));
-		const gint64 until = g_get_monotonic_time() + STORE_AGAIN * G_USEC_PER_SEC;
+		char *say = store_away();
+		if (g_strcmp0(say, said))
+			status(w, MAIL_ERR_DISK, "%s", say);
+		g_free(said);
+		said = say;
+		const gint64 until = g_get_monotonic_time() + (gint64)store_again() * G_USEC_PER_SEC;
 		g_mutex_lock(&w->lock);
 		while (!stopping(w) && g_cond_wait_until(&w->wake, &w->lock, until))
 			;
 		g_mutex_unlock(&w->lock);
 	}
+	g_free(said);
 	return NULL;
 }
 

@@ -84,3 +84,4 @@ If an event is cancelled, the message has a button to take it out of Calendar.
 - Check that this Mac is [online](network).
 - Open Preferences from the Mail menu and click **Accounts**. It says whether each account is connected.
 - If your password has changed, click **Change Password** there.
+- If Mail says it can't open a file, the file may belong to `root`, because Mail was once started with `sudo`. In Terminal, `sudo chown -R "$USER" ~/.local/share/g4linux/mail` gives it back to you.

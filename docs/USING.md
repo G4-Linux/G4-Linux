@@ -308,6 +308,8 @@ account.)
   Backups copies them with your other files. Mail leaves your messages on the server: deleting one here doesn't delete it
   there. If the mailbox there gets full, empty it at your provider's website. If a message doesn't come whole, Mail keeps
   what came and asks for it again.
+- If Mail says that it **can't open a file** and can't show your mail without it, the file may belong to `root`: that happens if Mail
+  was once started with `sudo`. To have it back, type `sudo chown -R "$USER" ~/.local/share/g4linux/mail` in Terminal.
 - Many providers want an **app password**: a long one, made for one program. Mail says when, and shows
   how to get it.
 - **Gmail** works in Mail with an app password.
