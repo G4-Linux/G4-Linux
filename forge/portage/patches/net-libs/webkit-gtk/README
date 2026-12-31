@@ -451,6 +451,9 @@ Tools: overlay/.shchk/jsperf (not published).
              the focus went, so Space, held, opened and closed a menu over and over and each time counted as a new press. Now it
              forgets those that aren't down any more when the focus comes back; the X server says which. Needs 0303 and 0305.
              No switch. scripts/tests/browser-held-keys.py (ONLY=other)
+0308         ours: a film whose own element has the whole screen is seen. It was black, with its sound: WebKit leaves it to the
+             compositor, and our Browser has none. (A film with a box around it in full screen was painted always.) No switch.
+             scripts/tests/browser-film-full-screen.py
 
 Styles, tested
 --------------
