@@ -18,3 +18,7 @@ media-libs/libepoxy bind-own-names.conf
 x11-libs/gtk+:3 no-cast-checks.conf
 games-strategy/freeciv freeciv-one-entry.conf
 games-fps/yamagi-quake2 yamagi-no-entry.conf
+media-gfx/gimp usable-languages.conf
+media-gfx/exiv2 usable-languages.conf
+media-libs/gegl usable-languages.conf
+dev-libs/appstream usable-languages.conf
