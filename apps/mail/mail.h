@@ -463,7 +463,10 @@ typedef struct {
 } Msg;
 void msg_free(Msg *m);
 
-sqlite3 *store_open(void);                    /* one per thread */
+sqlite3 *store_open(void);                    /* one per thread. If the file can't be opened, it's an empty one in memory: */
+gboolean store_on_disk(sqlite3 *db);          /* FALSE. Then it's tried again after so many seconds: */
+#define STORE_AGAIN 5
+#define STORE_AWAY N_("Mail can’t open your mail just now. It will try again.")
 void store_close(sqlite3 *db);
 Folder *store_folder(sqlite3 *db, gint64 id);
 Folder *store_folder_by_path(sqlite3 *db, const char *acct, const char *path);
@@ -697,6 +700,7 @@ GtkWindow *window_new(void);
 void window_menus_install(void);   /* the menu bar's menus (once, at start) */
 void window_folders_changed(const char *acct);
 void window_accounts_changed(void);
+void window_store_opened(void);                            /* ui_db is another one */
 void window_show_status(Account *a);
 void window_cert_closed(const char *acct);
 void window_select_message(gint64 msg);

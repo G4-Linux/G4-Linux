@@ -854,6 +854,11 @@ static const char *kind_of(GtkWidget *d)
 	return id;
 }
 
+static gboolean accounts_busy(void)
+{
+	return ((Account *)accounts->pdata[0])->worker != NULL;
+}
+
 static int s_only_pop(int n)
 {
 	static int waited;
@@ -908,6 +913,51 @@ static int s_only_pop(int n)
 			return 7;
 		check(!sheet() && accounts->len == 3 && ((Account *)accounts->pdata[2])->pop && ((Account *)accounts->pdata[2])->pop_leave,
 		      "and else it's a POP3 account that leaves its messages there");
+	}
+	return DONE;
+}
+
+/* Mail's store can't be opened when it starts, for a while: the window says so, and doesn't show an empty Mail. */
+static gboolean away;
+int __real_sqlite3_open_v2(const char *f, sqlite3 **db, int how, const char *vfs);
+int __wrap_sqlite3_open_v2(const char *f, sqlite3 **db, int how, const char *vfs);
+int __wrap_sqlite3_open_v2(const char *f, sqlite3 **db, int how, const char *vfs)
+{
+	if (!away || !g_str_has_suffix(f, "/cache.db"))
+		return __real_sqlite3_open_v2(f, db, how, vfs);
+	*db = NULL;
+	return SQLITE_CANTOPEN;
+}
+
+static int s_away(int n)
+{
+	static int waited;
+	switch (n) {
+	case 0:
+		if (++waited < 20)
+			return 0;
+		check(!store_on_disk(ui_db) && says(main_window, "Mail can’t open your mail just now. It will try again."), "a store that can't be opened: the window says so");
+		check(!says(main_window, "No Message Selected") && !accounts_busy(), "and it doesn't look like a Mail without mail");
+		compose_new(accounts->pdata[0], "mailto:someone@example.org", NULL);
+		waited = 0;
+		return 1;
+	case 1:
+		if (++waited < 120)             /* (it has tried again once) */
+			return 1;
+		check(!store_on_disk(ui_db) && letter(), "it tries again, and Mail can be used as far as that goes");
+		away = FALSE;
+		return 2;
+	case 2:
+		if (!says(main_window, "No Message Selected"))
+			return 2;
+		check(store_on_disk(ui_db) && !says(main_window, "Mail can’t open your mail"), "then it can be opened");
+		check(accounts_busy(), "and the servers are asked");
+		window_select_message(1);
+		return 3;
+	case 3:
+		if (!body_shown())
+			return 3;
+		check(TRUE, "and the mail is there");
 	}
 	return DONE;
 }
@@ -1101,6 +1151,7 @@ static const struct {
 	{"setup", s_setup, NULL},
 	{"pop3", s_pop3, NULL},
 	{"only-pop", s_only_pop, NULL},
+	{"away", s_away, NULL},
 	{"setup-keys", s_setup_keys, s_setup_keys_after},
 	{"setup-quit", s_setup_quit, s_setup_keys_after},
 	{"outbox", s_outbox, NULL},
@@ -1153,6 +1204,7 @@ int main(int argc, char **argv)
 		g_mkdir_with_parents(p, 0700);
 		g_free(p);
 	}
+	away = SCENARIOS[now].go == s_away;
 	g_timeout_add(50, tick, NULL);
 	argv[1] = NULL;
 	mail_main(1, argv);

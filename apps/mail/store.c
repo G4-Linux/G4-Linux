@@ -489,7 +489,7 @@ sqlite3 *store_open(void)
 	if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, NULL) != SQLITE_OK) {
 		g_printerr("g4-mail: can't open the cache %s: %s\n", path, db ? sqlite3_errmsg(db) : "?");
 		sqlite3_close(db);
-		/* a cache in memory, then: Mail still works, it just forgets */
+		/* one in memory, then: nothing's kept in it, and no other thread sees it (store_on_disk) */
 		sqlite3_open(":memory:", &db);
 	}
 	g_chmod(path, 0600);
@@ -539,12 +539,11 @@ static void durable(sqlite3 *db, gboolean on)
 
 void store_durable(sqlite3 *db, gboolean on) { durable(db, on); }
 
-/* The cache couldn't be opened, and is only in memory (store_open): nothing can be promised, and no other
- * thread sees it. */
-static gboolean only_memory(sqlite3 *db)
+/* FALSE: it couldn't be opened, and is only in memory (store_open): nothing can be promised, and what's really there isn't known. */
+gboolean store_on_disk(sqlite3 *db)
 {
 	const char *f = sqlite3_db_filename(db, "main");
-	return !f || !*f;
+	return f && *f;
 }
 
 /* ---- Folders ---- */
@@ -1457,7 +1456,7 @@ static gint64 insert_op(sqlite3 *db, const Op *o)
  * done. 0: it couldn't be kept (the disk is full, say), and nothing has changed. */
 gint64 store_op_add(sqlite3 *db, Op *o, gint64 show_in, int show_flags)
 {
-	if (only_memory(db))
+	if (!store_on_disk(db))
 		return 0;
 	durable(db, TRUE);
 	gint64 id = 0;

@@ -335,6 +335,8 @@ static GMutex holds_lock;
 
 gboolean popbox_ours(PopBox *b, GError **err)
 {
+	if (!store_on_disk(b->db))      /* (an empty one: everything would be fetched again, and be lost with it) */
+		return cant_read(err);
 	g_mutex_lock(&holds_lock);
 	Hold *h = g_hash_table_lookup(holds, b->a->id);
 	gboolean other = FALSE;

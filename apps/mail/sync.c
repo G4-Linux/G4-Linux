@@ -1205,10 +1205,32 @@ static void do_mailbox(Worker *w, sqlite3 *db, Job *j)
 	post(x);
 }
 
+/* The store, as soon as it can be had. What store_open gives instead is empty, and going by that everything would be fetched
+ * again, and kept nowhere. NULL: W is to end. */
+static sqlite3 *open_store(Worker *w)
+{
+	for (gboolean told = FALSE; !stopping(w); told = TRUE) {
+		sqlite3 *db = store_open();
+		if (store_on_disk(db))
+			return db;
+		store_close(db);
+		if (!told)
+			status(w, MAIL_ERR_DISK, "%s", _(STORE_AWAY));
+		const gint64 until = g_get_monotonic_time() + STORE_AGAIN * G_USEC_PER_SEC;
+		g_mutex_lock(&w->lock);
+		while (!stopping(w) && g_cond_wait_until(&w->wake, &w->lock, until))
+			;
+		g_mutex_unlock(&w->lock);
+	}
+	return NULL;
+}
+
 static gpointer worker_main(gpointer p)
 {
 	Worker *w = p;
-	sqlite3 *db = store_open();
+	sqlite3 *db = open_store(w);
+	if (!db)
+		return NULL;
 	Job *first = g_new0(Job, 1);
 	first->kind = J_FOLDERS;
 	push(w, first, TRUE);
@@ -1470,7 +1492,9 @@ static gboolean here_prepare(Worker *w, PopBox *b)
 static gpointer here_main(gpointer p)
 {
 	Worker *w = p;
-	sqlite3 *db = store_open();
+	sqlite3 *db = open_store(w);
+	if (!db)
+		return NULL;
 	PopBox *b = popbox_open(w->a, db);
 	gboolean ours = FALSE, told = FALSE, good = TRUE;
 	gint64 look_at = 0;                     /* (not good: when it's tried again, and how many seconds after the last time) */
@@ -1608,7 +1632,9 @@ static gpointer visitor_main(gpointer p)
 	while (!w->ready && !stopping(w))
 		g_cond_wait(&w->wake, &w->lock);
 	g_mutex_unlock(&w->lock);
-	sqlite3 *db = store_open();
+	sqlite3 *db = open_store(w);
+	if (!db)
+		return NULL;
 	PopBox *b = popbox_open(w->a, db);
 	PopMemory m = {0};
 	PopWatch watch = {goes_on, visit_using, visit_online, visit_arrived, w};

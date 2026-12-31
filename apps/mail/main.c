@@ -537,6 +537,31 @@ static gboolean ask_later(gpointer u)
 	return G_SOURCE_REMOVE;
 }
 
+/* The store is there: what was left to do is done, and the servers are looked at. */
+static void begin(void)
+{
+	store_ops_idle(ui_db);
+	g_timeout_add(1500, ask_later, NULL);
+	for (guint i = 0; i < accounts->len; i++)
+		sync_start(accounts->pdata[i]);
+}
+
+/* It wasn't (the window says so meanwhile). */
+static gboolean open_again(gpointer u)
+{
+	(void)u;
+	sqlite3 *db = store_open();
+	if (!store_on_disk(db)) {
+		store_close(db);
+		return G_SOURCE_CONTINUE;
+	}
+	store_close(ui_db);
+	ui_db = db;
+	begin();
+	window_store_opened();
+	return G_SOURCE_REMOVE;
+}
+
 static void on_startup(GApplication *ga, gpointer u)
 {
 	(void)ga;
@@ -550,8 +575,6 @@ static void on_startup(GApplication *ga, gpointer u)
 	damage_said = store_check();
 	store_damaged_hook = on_damaged;
 	ui_db = store_open();
-	store_ops_idle(ui_db);
-	g_timeout_add(1500, ask_later, NULL);
 	notify_init();
 	/* Mail goes when its last window does, but not before what's being sent is (mail_quit) */
 	g_application_hold(ga);
@@ -559,8 +582,10 @@ static void on_startup(GApplication *ga, gpointer u)
 	g_unix_signal_add(SIGTERM, on_term, NULL);
 	g_unix_signal_add(SIGHUP, on_term, NULL);
 	g_signal_connect(g_network_monitor_get_default(), "network-changed", G_CALLBACK(on_network), NULL);
-	for (guint i = 0; i < accounts->len; i++)
-		sync_start(accounts->pdata[i]);
+	if (store_on_disk(ui_db))
+		begin();
+	else
+		g_timeout_add_seconds(STORE_AGAIN, open_again, NULL);
 }
 
 static void on_shutdown(GApplication *ga, gpointer u)

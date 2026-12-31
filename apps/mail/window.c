@@ -2086,7 +2086,8 @@ static void set_view(const char *folders, const char *name, int role, const char
 	g_free(view.key);
 	view.key = g_strdup(key);
 	sent_view = role == ROLE_SENT || role == ROLE_DRAFTS || role == ROLE_OUTBOX;
-	set_setting_str("view", key ? key : "");
+	if (store_on_disk(ui_db))       /* (else what was open last isn't there to be chosen yet) */
+		set_setting_str("view", key ? key : "");
 	/* each account's worker looks at what's shown */
 	for (guint i = 0; i < view.folders->len && !view.flagged; i++) {
 		gint64 f = g_array_index(view.folders, gint64, i);
@@ -2582,7 +2583,7 @@ static void set_status(void)
 	if (!main_window)
 		return;
 	/* the first account with something to say */
-	const char *text = NULL;
+	const char *text = store_on_disk(ui_db) ? NULL : _(STORE_AWAY);
 	gboolean problem = FALSE;
 	for (guint i = 0; i < accounts->len && !text; i++) {
 		Account *a = accounts->pdata[i];
@@ -2788,6 +2789,18 @@ static void on_sent_event(Account *a, Event *e)
 	}
 }
 
+/* Where we were last time, or the Inbox; as soon as there are mailboxes to show. */
+static void first_view(void)
+{
+	if (view.key)
+		return;
+	char *v = setting_str("view", "role:1");
+	select_key(*v ? v : "role:1");
+	if (!view.key)
+		select_key("role:1");
+	g_free(v);
+}
+
 void ui_event(Event *e)
 {
 	Account *a = e->acct ? account_by_id(e->acct) : NULL;
@@ -2835,14 +2848,7 @@ void ui_event(Event *e)
 	case EV_FOLDERS:
 		side_rebuild();
 		update_favourites();
-		/* the first time: show the Inbox */
-		if (!view.key) {
-			char *v = setting_str("view", "role:1");
-			select_key(*v ? v : "role:1");
-			if (!view.key)
-				select_key("role:1");
-			g_free(v);
-		}
+		first_view();
 		break;
 	case EV_FOLDER_CHANGED:
 		if (in_view(e->folder) || view.flagged)
@@ -2930,6 +2936,18 @@ void window_accounts_changed(void)
 	update_title();
 	if (!view.key && accounts->len)
 		select_key("role:1");
+}
+
+/* All that was read from the one that stood in for it is read again. */
+void window_store_opened(void)
+{
+	if (!main_window)
+		return;
+	window_update_counts();
+	gtk_tree_selection_unselect_all(gtk_tree_view_get_selection(GTK_TREE_VIEW(side_view)));
+	g_clear_pointer(&view.key, g_free);
+	first_view();
+	set_status();
 }
 
 void window_show_status(Account *a)
@@ -3591,16 +3609,11 @@ GtkWindow *window_new(void)
 
 	gtk_widget_show_all(win);
 	gtk_widget_set_visible(side_box, setting_bool("show-mailboxes", TRUE));
-	gtk_widget_hide(status_btn);
+	set_status();
 	list_rebuild(FALSE);
 	side_rebuild();
 	update_favourites();
-	/* where we were last time (or the Inbox) */
-	char *v = setting_str("view", "role:1");
-	select_key(*v ? v : "role:1");
-	g_free(v);
-	if (!view.key)
-		select_key("role:1");
+	first_view();
 	update_toolbar();
 	gtk_widget_grab_focus(list_view);
 	if (accounts_unread)
