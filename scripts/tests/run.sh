@@ -117,9 +117,11 @@ one() {      # TEST: run it, and write its result
 	own_group "test-$t" "${G4_WEIGHT:-$w}"
 	n=${t//\//_}; n=${n%.*}; d=$R/$n; mkdir -p "$d/work"; s=$(date +%s)
 	most=$((${limit[$t]/-/600} * ${G4_SLOW:-1})); local how=(bash "$HERE/$t"); [[ $t != *.py ]] || how=(python3 "$HERE/$t")
+	# (--disks before a test's own words in list.txt: it puts disks of its own in and out, and sees them come and go)
+	local disks=() own=${args[$t]}; [[ $own != --disks* ]] || { disks=(--disks); own=${own#--disks}; }
 	# (-k: a test that doesn't end when it's asked to; with it goes its whole system)
-	timeout -k 20 $most nice -n 19 env G4_ISOLATE_DIR="$d/own" bash "$HERE/isolate.sh" dbus-run-session -- \
-		bash "$HERE/run.sh" --inside "$d" "${how[@]}" ${args[$t]} > "$L/$n.log" 2>&1 < /dev/null; rc=$?
+	timeout -k 20 $most nice -n 19 env G4_ISOLATE_DIR="$d/own" bash "$HERE/isolate.sh" ${disks[@]+"${disks[@]}"} dbus-run-session -- \
+		bash "$HERE/run.sh" --inside "$d" "${how[@]}" $own > "$L/$n.log" 2>&1 < /dev/null; rc=$?
 	said=$(grep -aE '^[[:space:]]*(FAIL|FAILED|WRONG|MISSED|NOT OK|not ok)([^A-Za-z]|$)' "$L/$n.log" | head -n 3)
 	case $rc in
 	124 | 137) r="couldn't run|not finished in $most s" ;;

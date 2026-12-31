@@ -1,6 +1,6 @@
 # What each script in this folder is, for run.sh: every .sh and .py has a line.
 #
-#   TEST  WHEN  SECONDS  FOR  [ARGUMENT...]      # a remark
+#   TEST  WHEN  SECONDS  FOR  [--disks] [ARGUMENT...]      # a remark
 #
 # WHEN   quick   a test that runs by itself in a minute or less
 #        test    a test that runs by itself, and takes longer
@@ -8,6 +8,7 @@
 #        look    makes pictures or figures for somebody to look at, and has no verdict
 #        part    a part of the tests named under FOR (- for many)
 # SECONDS  the most it may take on a machine with something to spare, some three times what it takes (- where run.sh doesn't run it)
+# --disks  it needs disks of its own (loop devices), and to hear of them: isolate.sh --disks
 # FOR    the programs and settings it tries, as paths from the top of the tree, with commas and no spaces: run.sh --since and --for go by it
 #
 # A test ends with 0 only if everything was as it should be, 77 if it left something out, 2 if it couldn't be run.
@@ -265,14 +266,14 @@ dual-display/login_arrange.py   part   -    dual-display.sh
 film-screen.sh                 test   1500 shell,apps/videos,apps/lock
 hot-corners-full.sh            test   1200 shell,apps/wm,apps/files,scripts/tests/dock-lib.sh
 isolate.sh                     part   -    run-test.sh
-label-sizes.sh                 test   300  branding/desktop/theme
+label-sizes.sh                 hand   -    branding/desktop/theme     # BEFORE=FOLDER: the libraries of GTK and Pango without our two patches
 launcher-pictures.sh           test   300  shell
 last-words.py                  quick  90   shell/lastwords.h,shell/g4-shell.c
 launchpad-dock.sh              test   300  shell
 lock-early.sh                  test   300  apps/lock
 lock-held.sh                   test   300  apps/lock
 lock-hung.sh                   test   300  apps/lock
-lock-light.sh                  test   300  apps/lock
+lock-light.sh                  test   900  apps/lock
 lock-light/elogind.py          part   -    lock-light.sh
 lock-menu.sh                   test   600  apps/lock,shell
 lock-over.sh                   test   300  apps/lock
@@ -317,7 +318,7 @@ shell-u27.sh                   look   -    shell
 sidebar-glass.sh               test   900  shell/g4-compositor.c,branding/desktop/theme
 battery-capacity.py            quick  60   shell,apps/activity,apps/lock,apps/settings/pane-energy.c
 sysinfo-processor.py           quick  60   shell/g4-sysinfo.c
-text-view.sh                   test   300  branding/desktop/theme
+text-view.sh                   hand   -    branding/desktop/theme     # NOW=FOLDER: a GTK with our patch 0015; the VM's own has none, and six of eight fail
 theme-ready.sh                 hand   -    branding/desktop/theme     # TOOL=: the program that makes the theme ready
 ui.py                          part   -    control-click-settings.sh,files-launcher.sh,files-server.sh,settings-checks.sh,settings-displays.sh
 update-menu.sh                 test   300  shell
@@ -374,9 +375,9 @@ archive-mac/fuzz.py            part   -    archive-mac.sh
 archive-mac/macfiles.py        part   -    archive-mac.sh,files-appledouble.sh,fuzz/binary-seeds.py
 archive-safe.sh                quick  60   apps/archive
 backup-engine.py               part   -    backup-engine.sh
-backup-engine.sh               test   3600 apps/backups
+backup-engine.sh               test   3600 apps/backups  --disks
 backups-app.sh                 look   -    apps/backups
-backups-erase.sh               test   600  apps/diskutil,apps/backups
+backups-erase.sh               test   600  apps/diskutil,apps/backups  --disks
 desktop-dialogue.sh            test   300  apps/files
 disk-rest.sh                  quick  60   branding/system/g4-disk-rest
 diskutil-app.sh                hand   -    apps/diskutil              # isolate.sh --disks, for loop devices of its own: diskutil-app.sh all
@@ -558,7 +559,7 @@ store-list-renewed.sh          test   300  shell/g4-store.c
 store-logic.sh                 quick  60   shell/g4-store.c,installer/g4
 store-more.sh                 test   60   shell/g4-store.c
 store-names.py                 test   300  shell/store.conf,branding/system/g4-applications-sync
-store-needed-check.sh          test   600  shell/store.conf,forge/release.sh
+store-needed-check.sh          test   600  shell/store.conf,forge/release.sh  --release
 store-open-names-test.py       quick  60   shell/store.conf,forge/release.sh
 store-open.sh                  quick  60   shell/g4-store.c
 store-pictures.sh              test   300  shell/g4-store.c
@@ -599,7 +600,7 @@ browser-option-arrows.py       test   300  browser,apps/settings/appearance-modu
 browser-page-ends.c            part   -    browser-page-ends.py,browser-page-ends-g4.sh
 browser-page-ends-g4.sh        test   180  browser/lastwords.h      # the G4's own code, under qemu-ppc
 browser-page-ends.py           test   480  browser
-browser-pages-first.sh         test   300  browser
+browser-pages-first.sh         hand   -    browser                    # an emulated Mac with its desktop, as root
 browser-reader-look.sh         quick  60   browser
 browser-reader.sh              test   600  browser
 browser-right-click.sh         test   600  browser

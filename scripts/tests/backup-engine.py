@@ -12,7 +12,8 @@ ROOT = T + "/root"
 HOMES = T + "/homes"
 IMG = T + "/disk.img"
 MNT = T + "/mnt"
-DM = "g4backup%d" % os.getpid()
+DM = "g4backup%d%s" % (os.getpid(), os.urandom(2).hex())     # (in a system of its own two runs can have the same number)
+SHUT = not os.access("/run/udev/data", os.W_OK)     # in a system of the test's own (isolate.sh --disks): udev is the VM's, and only to be read
 DEV = "/dev/mapper/" + DM
 seed = int(os.environ.get("G4B_SEED", random.randrange(1 << 30)))
 rnd = random.Random(seed)
@@ -40,9 +41,18 @@ def ok(cond, what, extra=""):
 
 
 def sh(*a, check=True, **k):
+    dm = a[0] == "dmsetup"
+    if dm and SHUT:       # udev gives a map its name, but dmsetup never hears from in here that it's done: so it's looked for
+        a = ("dmsetup", "--noudevsync", *a[1:])
     r = subprocess.run(a, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="surrogateescape", **k)
     if check and r.returncode:
         raise SystemExit("%s: %s" % (a, r.stdout))
+    if dm and SHUT and a[2] in ("create", "resume"):
+        until = time.time() + 10
+        while not os.path.islink("/dev/mapper/" + a[3]) and time.time() < until:
+            time.sleep(.02)
+        time.sleep(.1)
+        subprocess.run(["udevadm", "settle"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return r.stdout
 
 
@@ -894,6 +904,9 @@ def t_coarse():
 
 def t_whichdisk():
     """What the list says of a disk, and which disk it is, are of the same one"""
+    if SHUT:
+        print("NOT TESTED: what udev says of another disk (it can't be told anything from in here: start backup-engine.sh whichdisk by itself for that)")
+        return
     fresh_homes(1)
     new_disk(100, opts=("-L", "SECOND"))
     end_disk()
@@ -972,8 +985,8 @@ def t_clock():
 
 
 def t_power():
-    a, b = fresh_homes(30, big=150)
-    u = new_disk(900)
+    a, b = fresh_homes(30, big=300)      # (large enough that it isn't through before it's looked at)
+    u = new_disk(1500)
     g4("setup", u)
     power(False)
     ok(g4("run", "--auto").st == 0 and not snaps(), "on battery it doesn't start by itself")
@@ -2821,7 +2834,7 @@ def t_roomhere():
 
 def second_disk(img):
     """A disk beside the backup disk. Its device, and how to undo it"""
-    lo, name = sh("losetup", "--show", "-f", img).strip(), "g4btwo%d" % os.getpid()
+    lo, name = sh("losetup", "--show", "-f", img).strip(), "g4btwo" + DM[8:]
     sh("dmsetup", "create", name, "--table", "0 %d linear %s 0" % (os.path.getsize(img) // 512, lo))
     dev = "/dev/mapper/" + name
     sh("udevadm", "trigger", "--action=change", "--name-match=" + os.path.realpath(dev), check=False)

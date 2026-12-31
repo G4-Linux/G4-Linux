@@ -12,7 +12,8 @@ for m in $(find . -name Makefile | sort); do make -j"${JOBS:-3}" -k -B -C "${m%/
 # what no Makefile makes by itself (scripts/tests has sources of other projects' kinds: only those that a Makefile makes)
 F=$(for p in gtk+-3.0 gstreamer-1.0 webkit2gtk-4.1 libsoup-3.0 json-glib-1.0 sqlite3 libxml-2.0 x11 xi xrandr libdrm; do pkg-config --cflags $p 2>/dev/null; done | tr '\n' ' ')
 left() { comm -13 <(xargs -r realpath -m < /w/read | sort -u) <(find /w/src -name '*.c' -o -name '*.cc' | sort); }
-for s in $(left); do case $s in */xf86-video-r128/*|/w/src/kernel/*|/w/src/scripts/*) ;; *) (cd "$(dirname "$s")" && /k/cc-check -std=gnu11 -D_GNU_SOURCE $F -I. -I.. -I../.. -I/w/src/apps -I/w/src/shell -c "$(basename "$s")") ;; esac; done
+given() { case $1 in */savers-classic/files/starter.c) echo '-DPROGRAM="saver" -DARGS="1",' ;; esac; }   # what its ebuild gives a source, by name
+for s in $(left); do case $s in */xf86-video-r128/*|/w/src/kernel/*|/w/src/scripts/*) ;; *) (cd "$(dirname "$s")" && /k/cc-check -std=gnu11 -D_GNU_SOURCE $(given "$s") $F -I. -I.. -I../.. -I/w/src/apps -I/w/src/shell -c "$(basename "$s")") ;; esac; done
 # (the shutdown screen's words are drawn by a tool that has to run while it's built; the kernel's and the X driver's own sources need theirs)
 echo "   $(xargs -r realpath -m < /w/read | sort -u | wc -l) sources read"; { xargs -r realpath -m < /w/failed; left; } | sort -u | sed 's|^/w/src/||' | grep -vE '^(scripts/|splash/|kernel/|overlay/x11-drivers/)' > /w/unread; sed 's/^/   not read to its end: /' /w/unread
 grep -hE 'warning:.*\[-Wformat=\]|warning:.*Wformat-extra' /w/said | sort -u | sed 's/^/   the compiler says: /'
