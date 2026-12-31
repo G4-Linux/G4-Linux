@@ -95,6 +95,7 @@ update-image-compare.py        part   -    update-image.sh
 update-image-small.py          test   1200 installer/g4-update-image,installer/g4-update,installer/g4
 update-image-time.sh           look   -    installer/g4-update-image       # on a real Mac, as root: how long an image takes there
 update-image-view.sh           part   -    update-image.sh
+update-no-image.sh             test   300  installer/g4-update,installer/g4-update-pick,installer/g4-update-boot.initd,installer/g4-update-image,installer/g4
 update-pick-test.py            quick  60   installer/g4-update-pick,forge/update-meta.py
 update-size.sh                 test   300  installer/g4-update-needs,apps/settings
 usb-map.sh                     quick  60   forge/usb-map.py

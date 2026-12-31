@@ -443,15 +443,16 @@ if ! image; then
 	emerge --depclean --with-bdeps=n "${stay[@]}" --ask=n --quiet --color=n >/dev/null 2>&1
 	emerge $BINARY $KEEP_LOCAL --ask=n --quiet --color=n @preserved-rebuild >/dev/null 2>&1
 	after_packages
+	rm -rf "${REPOS:?}/gentoo.old" "${REPOS:?}/g4linux.old"
 	# The settings G4 Linux keeps in other packages' files, as this release has them. (And the
 	# plain defaults other packages bring for G4 Linux's own files go: g4-setup's "settled".)
 	/usr/libexec/g4linux/g4-setup --update >/dev/null || say "(could not reapply G4 Linux's settings: run sudo /usr/libexec/g4linux/g4-setup --update)"
 	# Settings a release moves (its migrate.d scripts), once each.
 	[ -x "$LIBEXEC/g4-migrate" ] && "$LIBEXEC/g4-migrate" --system --quiet
-elif ! has_newest && ! own_menu; then
-	unmade=1                                # (the image has tried twice, and has kept the older kernels: g4-update-image)
+else
+	rm -rf "${REPOS:?}/gentoo.old" "${REPOS:?}/g4linux.old"
+	has_newest || own_menu || unmade=1      # (the image has tried twice, and has kept the older kernels: g4-update-image)
 fi
-rm -rf "${REPOS:?}/gentoo.old" "${REPOS:?}/g4linux.old"
 [ -z "$unmade" ] || fail "GRUB's menu could not be made, so this Mac goes on starting the kernel it had. Is the disk full?"
 
 # Which package update this machine now has.

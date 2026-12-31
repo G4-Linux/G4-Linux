@@ -1167,6 +1167,6 @@ if __name__ == "__main__":
     except Cannot as e:
         print(e, file=sys.stderr)
         sys.exit(4)
-    except (OSError, ValueError, KeyError) as e:
+    except Exception as e:                              # (whatever it is: said in a line, and which of these it is told by what's there)
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         sys.exit(4 if not look(HOME + "/journal") else 6 if no_room(e) else 5)
