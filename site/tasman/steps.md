@@ -78,7 +78,7 @@ Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times w
 - Fixed: **iMac G4 of 2002:** Its own graphics chip draws the desktop. The screen used to go dark, and only Safe graphics worked.
 - Fixed: **iMac G4 of 2003:** The screen's light keeps its strength with the chip's own driver.
 - Fixed: **iMac G4:** An empty plug for a second screen isn't taken for a screen.
-- Faster: **Desktop:** On the GeForce FX, windows move at 58 pictures a second, not 30, and open, close and slip into the Dock as smoothly.
+- Faster: **Desktop:** On the GeForce FX, smaller windows move at up to 58 pictures a second, not 30, and open and close as smoothly.
 - Faster: **Films:** Beside a film in full screen the desktop's effects take 1 % of the processor, not 40. In 480p, picture and sound stay together.
 - Fixed: **GeForce FX:** A film or window beside a 3D program no longer lacks parts of its picture: 16 of 100 in our test before, none now.
 - Fixed: **mpv:** The comma key goes one picture back again. It ended mpv.

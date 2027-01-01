@@ -102,7 +102,7 @@ export const IDEAS = [
   { id: "fixed-address", state: "done", title: "A fixed network address",
     detail: "In System Settings, Network, for networks that want one. In update 23." },
   { id: "windows-60", state: "done", title: "Windows that move twice as smoothly",
-    detail: "58 pictures a second instead of 30 on a 1 GHz PowerBook with a GeForce FX, and the Dock's effects with them. In update 23." },
+    detail: "Up to 58 pictures a second instead of 30 on a 1 GHz PowerBook with a GeForce FX; large windows often stay at 30. In update 23." },
   { id: "films-whole", state: "done", title: "Films that are never cut off, and stay with their sound",
     detail: "On a GeForce FX part of a picture could be missing. In full screen the effects took 40 % of the processor, now 1 %. In update 23." },
   { id: "held-key", state: "done", title: "A page that stops when you let go of the key",
