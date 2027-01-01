@@ -891,9 +891,9 @@ be heard in emulation; scripts/tests/sound-models.sh runs g4-sound on pretend Ma
   KEY_POWER on the "PMU" input device. elogind's default for it is a shutdown at once,
   without asking. The desktop asks now (shell/powerkey.h: an inhibitor lock, and the key
   from the X server); a key that only wakes a dark screen does nothing else. Without a
-  desktop (the login window) elogind shuts down as before. Open: while the X server hangs,
-  the desktop holds the lock and the key does nothing, where it used to shut the Mac down
-  in good order; holding it still switches the Mac off. The ADC display's brightness
+  desktop (the login window) elogind shuts down as before, and so it does up to 40 seconds
+  after the X server or the desktop has frozen: a thread asks both twice a minute and lets
+  the lock go when one doesn't answer. Holding the key switches the Mac off. The ADC display's brightness
   buttons are the appledisplay driver's.
 - **pbbuttonsd on the Yikes:** a CUDA Mac has no PMU for it, so it would fail at every
   start. Plan: g4-setup enables it only where /dev/pmu exists, or its conf.d returns early.

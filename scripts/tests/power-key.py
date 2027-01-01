@@ -39,6 +39,10 @@ def until(f, s=10):
 def main():
     shutil.copytree(S / "shell", T / "b"); (T / "data").mkdir(); subprocess.run("cp -as %s/g4linux/. %s/data/" % (BR, T), shell=True, stderr=subprocess.DEVNULL)
     c = T / "b/g4-shell.c"; c.write_text(c.read_text().replace('#define DATA "/usr/share/g4linux"', '#define DATA "%s/data"' % T))
+    h = T / "b/powerkey.h"; x = h.read_text()      # (a quicker thread, and a signal that holds the desktop up for five seconds)
+    for a, b in (("POWER_BEAT_S 30 ", "POWER_BEAT_S 1 "), ("POWER_STILL_MS 10000", "POWER_STILL_MS 1500"), ("static void powerkey_start(void)\n{\n", "static gboolean held(gpointer u) { (void)u; g_usleep(5000000); return TRUE; }\nstatic void powerkey_start(void)\n{\n\tg_unix_signal_add(SIGUSR2, held, NULL);\n")):
+        assert x.count(a) == 1, a; x = x.replace(a, b)
+    h.write_text(x)
     m = subprocess.run(["make", "-C", T / "b", "g4-shell", "CFLAGS=-O1 -g"], capture_output=True, text=True)
     ok("g4-shell builds, without a warning", m.returncode == 0 and "warning" not in m.stderr, m.stderr[-600:])
     if m.returncode: return
@@ -46,7 +50,7 @@ def main():
     (T / "run").chmod(0o700); (T / "home/.config/g4linux/welcomed").touch()
     (T / "bin/loginctl").write_text("#!/bin/sh\necho \"$*\" >> %s/did\n" % T); (T / "bin/loginctl").chmod(0o755)
     (T / "bus.conf").write_text("<busconfig><type>session</type><listen>unix:path=%s/sys</listen><policy context='default'><allow send_destination='*' eavesdrop='true'/><allow eavesdrop='true'/><allow own='*'/></policy></busconfig>" % T)
-    r, w = os.pipe(); start("Xvfb", "-displayfd", w, "-screen", "0", "1024x768x24", "-nolisten", "tcp", pass_fds=(w,), stderr=subprocess.DEVNULL); os.close(w)
+    r, w = os.pipe(); xvfb = start("Xvfb", "-displayfd", w, "-screen", "0", "1024x768x24", "-nolisten", "tcp", pass_fds=(w,), stderr=subprocess.DEVNULL); os.close(w)
     os.environ.update(DISPLAY=":" + os.read(r, 20).decode().strip(), HOME=str(T / "home"), XDG_RUNTIME_DIR=str(T / "run"), XDG_CONFIG_HOME=str(T / "home/.config"), XDG_CACHE_HOME=str(T / "home/.cache"),
                       NO_AT_BRIDGE="1", GTK_A11Y="none", GTK_THEME="G4", XDG_DATA_DIRS="%s:/usr/local/share:/usr/share" % BR, DBUS_SYSTEM_BUS_ADDRESS="unix:path=%s/sys" % T, G4_SHELL_TEST="1", PATH="%s/bin:%s" % (T, os.environ["PATH"]))
     start("dbus-daemon", "--config-file=%s/bus.conf" % T, "--nofork", "--nopidfile", stderr=subprocess.DEVNULL); until(lambda: (T / "sys").exists())
@@ -83,6 +87,14 @@ def main():
     subprocess.run(["setxkbmap", "de"]); time.sleep(1); key("XF86PowerOff"); n = asks(); ok("after a change of the keyboard's layout it asks as before", n == 1, n); key("Escape")
     full = start("xterm", "-fullscreen", "-e", "sleep 60") if shutil.which("xterm") else None
     if full: time.sleep(2); key("XF86PowerOff"); n = asks(); front = out("xdotool", "getactivewindow").strip(); ok("over a program that fills the screen it asks too, in front", n == 1, n); key("Escape"); ok("...and takes the keys (Escape closed it)", asks() == 0); full.kill()
+    one, two = text("elog"), "let go\nasked handle-power-key | G4 Linux | The power key asks first | block\n"; time.sleep(4)
+    ok("nothing frozen: the lock stays where it is", one.count("asked") == 1 and text("elog") == one, text("elog"))
+    xvfb.send_signal(signal.SIGSTOP); ok("the X server frozen: elogind has the key again", until(lambda: text("elog") == one + "let go\n", 8), text("elog"))
+    time.sleep(3); xvfb.send_signal(signal.SIGCONT); ok("...and the desktop once X is back", until(lambda: text("elog") == one + two, 8), text("elog")); time.sleep(.5)
+    key("XF86PowerOff"); n = asks(); ok("...and asks as before", n == 1 and not did(), (n, did())); key("Escape")
+    os.kill(int(out("pgrep", "-g", p.pid, "-x", "g4-shell").split()[0]), signal.SIGUSR2); ok("the desktop itself stuck: elogind has the key", until(lambda: text("elog") == one + two + "let go\n", 5), text("elog"))
+    ok("...and the desktop once it goes on", until(lambda: text("elog") == one + two + two, 10), text("elog")); time.sleep(.5)
+    key("XF86PowerOff"); n = asks(); ok("...and asks as before", n == 1 and not did(), (n, did())); key("Escape")
     os.killpg(p.pid, signal.SIGTERM); ok("the desktop gone: elogind has the key again", until(lambda: text("elog").endswith("let go\n")), text("elog"))
     os.killpg(e.pid, signal.SIGKILL); e.wait(); (T / "did").unlink(missing_ok=True); time.sleep(1); e, p = shell(["refuse"]); key("XF86PowerOff"); n = asks()
     ok("elogind says no: the key stays its own, and the desktop doesn't ask as well", n == 0 and not did() and "keeps the power key" in text("log"), (n, did()))
