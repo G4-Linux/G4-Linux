@@ -42,6 +42,8 @@ DEPEND="
 	x11-libs/libXext
 	x11-libs/libXi
 	x11-libs/libXrandr
+	x11-libs/libXScrnSaver
+	x11-libs/libxcb
 	media-libs/libglvnd[X]
 	media-libs/alsa-lib
 "

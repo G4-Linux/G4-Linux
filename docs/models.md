@@ -888,13 +888,13 @@ be heard in emulation; scripts/tests/sound-models.sh runs g4-sound on pretend Ma
   G4 Linux starts from; on a Power Mac they're often on another internal disk. Plan: look
   at every internal disk (the Option-key picker finds them meanwhile).
 - **The ADC display's power button** (and every PMU Mac's own): the PMU's power event,
-  KEY_POWER on the "PMU" input device. elogind tags every keyboard and switch as a power
-  switch, and G4 Linux sets no HandlePowerKey, so its default, poweroff, applies: pressing
-  it shuts the Mac down at once, cleanly, without asking. Plan, for whoever owns the shell
-  and the login window: `HandlePowerKey=ignore` in apps/lock/logind-g4linux.conf, and
-  g4-shell (and g4-login) take XF86PowerOff to the Shut Down question (Restart, Sleep,
-  Cancel, Shut Down). It changes the 12-inch's button too, so it
-  waits for a decision. The ADC display's brightness buttons are the appledisplay driver's.
+  KEY_POWER on the "PMU" input device. elogind's default for it is a shutdown at once,
+  without asking. The desktop asks now (shell/powerkey.h: an inhibitor lock, and the key
+  from the X server); a key that only wakes a dark screen does nothing else. Without a
+  desktop (the login window) elogind shuts down as before, and so it does up to 40 seconds
+  after the X server or the desktop has frozen: a thread asks both twice a minute and lets
+  the lock go when one doesn't answer. Holding the key switches the Mac off. The ADC display's brightness
+  buttons are the appledisplay driver's.
 - **pbbuttonsd on the Yikes:** a CUDA Mac has no PMU for it, so it would fail at every
   start. Plan: g4-setup enables it only where /dev/pmu exists, or its conf.d returns early.
 

@@ -2619,10 +2619,18 @@ static void style_menu(GtkWidget *menu)
 
 static void on_run(GtkMenuItem *m, const char *cmd) { (void)m; run(cmd); }
 
-static gboolean confirm(const char *question, const char *detail, const char *yes)
+/* A question, with Cancel and a button that does it; for the power key (powerkey.h) with Restart and Sleep too. */
+enum { ANSWER_RESTART = 1, ANSWER_SLEEP };
+static int questions;         /* how many are open */
+static gboolean mac_can_sleep(void);
+static int question(const char *what, const char *detail, const char *yes, gboolean power)
 {
-	GtkWidget *d = gtk_message_dialog_new(NULL, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", question);
+	GtkWidget *d = gtk_message_dialog_new(NULL, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", what);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", detail);
+	if (power) {
+		gtk_dialog_add_button(GTK_DIALOG(d), _("Restart"), ANSWER_RESTART);
+		gtk_widget_set_sensitive(gtk_dialog_add_button(GTK_DIALOG(d), _("Sleep"), ANSWER_SLEEP), mac_can_sleep());
+	}
 	gtk_dialog_add_button(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL);
 	GtkWidget *b = gtk_dialog_add_button(GTK_DIALOG(d), yes, GTK_RESPONSE_OK);
 	gtk_style_context_add_class(gtk_widget_get_style_context(b), "suggested-action");
@@ -2634,9 +2642,15 @@ static gboolean confirm(const char *question, const char *detail, const char *ye
 	 * last click in the program in front, and g4-wm leave the keyboard, and Return, to that program.) */
 	gtk_widget_realize(d);
 	gdk_x11_window_set_user_time(gtk_widget_get_window(d), gdk_x11_get_server_time(gtk_widget_get_window(d)));
+	questions++;
 	int r = gtk_dialog_run(GTK_DIALOG(d));
+	questions--;
 	gtk_widget_destroy(d);
-	return r == GTK_RESPONSE_OK;
+	return r;
+}
+static gboolean confirm(const char *what, const char *detail, const char *yes)
+{
+	return question(what, detail, yes, FALSE) == GTK_RESPONSE_OK;
 }
 static const char *machine_kind(void);
 static char *about_label(void);
@@ -5997,6 +6011,7 @@ static GtkWidget *panel(const char *role)
 #include "stacks.h"
 #include "badges.h"
 #include "keepawake.h"
+#include "powerkey.h"
 #include "hotcorners.h"
 #include "globalmenu.h"
 #include "controlclick.h"
@@ -6516,6 +6531,8 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 	(void)e; (void)u;
 	XEvent *ev = (XEvent *)x;
 	static gboolean waiting;
+	if (powerkey_event(ev))
+		return GDK_FILTER_REMOVE;
 	if (ev->type == KeyPress && ev->xkey.keycode &&
 	    (ev->xkey.keycode == key_up || ev->xkey.keycode == key_down || ev->xkey.keycode == key_mute)) {
 		volume_key(ev->xkey.keycode);
@@ -6627,12 +6644,14 @@ static GdkFilterReturn on_any_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 {
 	(void)e; (void)u;
 	XEvent *ev = (XEvent *)x;
+	powerkey_woke(ev);
 	if (ev->type == PropertyNotify)
 		cc_property(&ev->xproperty);
 	if (ev->type == MappingNotify && ev->xmapping.request != MappingPointer) {
 		XRefreshKeyboardMapping(&ev->xmapping);
 		XUngrabKey(dpy, AnyKey, AnyModifier, root);
 		grab_volume_keys();
+		powerkey_grab();
 		grab_desktop_keys();
 	}
 	return GDK_FILTER_CONTINUE;
@@ -6732,6 +6751,7 @@ static void make_dock(void)
 	stacks_accept_drops();
 	badges_start();                   /* counts on the icons (badges.h) */
 	keepawake_start();                /* the screen stays on during a film (keepawake.h) */
+	powerkey_start();                 /* the power key asks first (powerkey.h) */
 	launchpad_warm_later();           /* Launchpad's pictures made ahead, once (launchpad.h) */
 
 }
